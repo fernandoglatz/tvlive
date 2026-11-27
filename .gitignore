@@ -1,0 +1,11 @@
+# Personal notes and deployment files (not published)
+local/
+.superpowers/
+.env
+*.db
+*.db-shm
+*.db-wal
+*.wgt
+node_modules/
+server/tvlive
+.vscode/

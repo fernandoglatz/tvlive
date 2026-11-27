@@ -1,0 +1,14 @@
+{{template "head" .}}
+<section class="card auth">
+  <h1>{{t .Lang "auth.signIn"}}</h1>
+  {{if .Recovered}}<div class="notice"><span class="icon">check_circle</span>{{t .Lang "auth.recovered"}}</div>{{end}}
+  {{if .Err}}<div class="notice err"><span class="icon">error</span>{{t .Lang .Err}}</div>{{end}}
+  <form method="post" action="/login">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <label class="field"><span>{{t .Lang "auth.email"}}</span><input type="email" name="email" value="{{.Email}}" autocomplete="username" required autofocus></label>
+    <label class="field"><span>{{t .Lang "auth.password"}}</span><input type="password" name="password" autocomplete="current-password" required></label>
+    <button class="filled"><span class="icon">login</span>{{t .Lang "auth.signIn"}}</button>
+  </form>
+  <div class="links small"><a href="/forgot">{{t .Lang "auth.forgot"}}</a></div>
+</section>
+{{template "foot"}}

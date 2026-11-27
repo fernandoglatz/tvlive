@@ -1,0 +1,16 @@
+{{template "head" .}}
+<section class="card auth">
+  <h1>{{t .Lang "forgot.title"}}</h1>
+  <p class="muted small">{{t .Lang "forgot.help"}}</p>
+  {{if .Err}}<div class="notice err"><span class="icon">error</span>{{t .Lang .Err}}</div>{{end}}
+  <form method="post" action="/forgot">
+    <label class="field"><span>{{t .Lang "auth.email"}}</span><input type="email" name="email" value="{{.Email}}" autocomplete="username" required autofocus></label>
+    <label class="field"><span>{{t .Lang "forgot.code"}}</span><input type="text" name="code" autocomplete="one-time-code" placeholder="abcde-fghjk" required></label>
+    <label class="field"><span>{{t .Lang "auth.newPassword"}}</span><input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+    <label class="field"><span>{{t .Lang "auth.repeatPassword"}}</span><input type="password" name="password2" autocomplete="new-password" minlength="8" required></label>
+    <button class="filled"><span class="icon">lock_reset</span>{{t .Lang "forgot.submit"}}</button>
+  </form>
+  <div class="links small"><a href="/login">{{t .Lang "forgot.back"}}</a></div>
+  <p class="muted small">{{t .Lang "forgot.admin"}}</p>
+</section>
+{{template "foot"}}

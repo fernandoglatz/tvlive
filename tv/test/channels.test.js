@@ -1,0 +1,137 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { load, memoryStorage } = require('./helpers');
+
+const W = load(['channels.js']);
+const Channels = W.TvLive.Channels;
+const NumberEntry = W.TvLive.NumberEntry;
+
+const LIST = [
+    { number: 1, name: 'Câmera 01', kind: 'camera', url: 'wss://x/1' },
+    { number: 2, name: 'Câmera 02', kind: 'camera', url: 'wss://x/2' },
+    { number: 3, name: 'News', kind: 'stream', url: 'http://x/3.ts' }
+];
+
+test('starts on the first channel without memory', () => {
+    const c = Channels.create(LIST, memoryStorage());
+    assert.equal(c.current().number, 1);
+});
+
+test('next and prev wrap around and are remembered', () => {
+    const storage = memoryStorage();
+    const c = Channels.create(LIST, storage);
+    assert.equal(c.prev().number, 3);
+    assert.equal(storage.getItem('tvlive.lastChannel'), '3');
+    assert.equal(c.next().number, 1);
+    assert.equal(c.next().number, 2);
+    assert.equal(storage.getItem('tvlive.lastChannel'), '2');
+});
+
+test('restores the last channel from storage', () => {
+    const c = Channels.create(LIST, memoryStorage({ 'tvlive.lastChannel': '3' }));
+    assert.equal(c.current().name, 'News');
+});
+
+test('byNumber selects existing channels only', () => {
+    const c = Channels.create(LIST, memoryStorage());
+    assert.equal(c.byNumber(2).name, 'Câmera 02');
+    assert.equal(c.byNumber(9), null);
+    assert.equal(c.current().number, 2);
+});
+
+test('load keeps the current channel when its number still exists, else goes to the first', () => {
+    const c = Channels.create(LIST, memoryStorage());
+    c.byNumber(2);
+    c.load([{ number: 1, name: 'A' }, { number: 2, name: 'B renamed' }]);
+    assert.equal(c.current().name, 'B renamed');
+    c.load([{ number: 1, name: 'Only' }]);
+    assert.equal(c.current().name, 'Only');
+});
+
+test('empty list has no current channel and navigation returns null', () => {
+    const c = Channels.create([], memoryStorage());
+    assert.equal(c.current(), null);
+    assert.equal(c.next(), null);
+    assert.equal(c.prev(), null);
+});
+
+function fakeTimers() {
+    const timers = [];
+    return {
+        set: (fn, ms) => { timers.push({ fn, ms, alive: true }); return timers.length - 1; },
+        clear: (id) => { if (timers[id]) timers[id].alive = false; },
+        fire: () => timers.filter((t) => t.alive).forEach((t) => { t.alive = false; t.fn(); }),
+        timers
+    };
+}
+
+test('number entry commits after three digits', () => {
+    const t = fakeTimers();
+    const commits = [];
+    const n = NumberEntry.create((v) => commits.push(v), t.set, t.clear);
+    n.press(1); n.press(0);
+    assert.equal(n.pending(), '10');
+    n.press(5);
+    assert.deepEqual(commits, [105]);
+    assert.equal(n.pending(), '');
+});
+
+test('number entry commits after the idle timeout', () => {
+    const t = fakeTimers();
+    const commits = [];
+    const n = NumberEntry.create((v) => commits.push(v), t.set, t.clear);
+    n.press(7);
+    assert.equal(t.timers[0].ms, 1500);
+    t.fire();
+    assert.deepEqual(commits, [7]);
+});
+
+test('number entry restarts the timeout on each digit', () => {
+    const t = fakeTimers();
+    const commits = [];
+    const n = NumberEntry.create((v) => commits.push(v), t.set, t.clear);
+    n.press(1);
+    n.press(2);
+    assert.equal(t.timers.filter((x) => x.alive).length, 1);
+    t.fire();
+    assert.deepEqual(commits, [12]);
+});
+
+const GROUPED = [
+    { number: 1, name: 'Câmera 01', group: 'Câmeras' },
+    { number: 2, name: 'Câmera 02', group: 'Câmeras' },
+    { number: 3, name: 'News', group: 'Notícias' },
+    { number: 4, name: 'Kids', group: 'Infantil' },
+    { number: 5, name: 'News 2', group: 'Notícias' }
+];
+
+test('groups lists group names in order of first appearance', () => {
+    const c = Channels.create(GROUPED, memoryStorage());
+    assert.equal(c.groups().join('|'), 'Câmeras|Notícias|Infantil');
+});
+
+test('nextGroup/prevGroup jump to the first channel of the neighbouring group and wrap', () => {
+    const c = Channels.create(GROUPED, memoryStorage());
+    c.byNumber(2);
+    assert.equal(c.nextGroup().number, 3);
+    assert.equal(c.nextGroup().number, 4);
+    assert.equal(c.nextGroup().number, 1);
+    assert.equal(c.prevGroup().number, 4);
+    c.byNumber(5);
+    assert.equal(c.prevGroup().number, 1, 'from News 2 (Notícias) back to Câmeras');
+});
+
+test('groupStart returns the index of the first channel of the group after/before an index', () => {
+    const c = Channels.create(GROUPED, memoryStorage());
+    assert.equal(c.groupStart(1, 1), 2);
+    assert.equal(c.groupStart(2, -1), 0);
+    assert.equal(c.groupStart(3, 1), 0);
+});
+
+test('a single group or empty list keeps the selection', () => {
+    const c = Channels.create([{ number: 1, group: 'A' }, { number: 2, group: 'A' }], memoryStorage());
+    c.byNumber(2);
+    assert.equal(c.nextGroup().number, 1);
+    assert.equal(Channels.create([], memoryStorage()).nextGroup(), null);
+});

@@ -1,0 +1,385 @@
+{{template "head" .}}
+<style>
+.filters{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.js .filters .apply{display:none}
+.bulk{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:16px}
+#results{transition:opacity .15s}
+#results.loading{opacity:.55;pointer-events:none}
+/* Contextual action bar: shows up while channels are selected. */
+#sel{position:sticky;top:72px;z-index:4;display:none;flex-wrap:wrap;align-items:center;gap:8px 16px;
+  margin-bottom:16px;padding:8px 16px 8px 8px;border-radius:16px;background:var(--primary-container);color:var(--on-primary-container);
+  box-shadow:var(--shadow)}
+#sel.show{display:flex}
+#sel .count{font-size:16px;font-weight:500;margin-right:8px}
+#sel .group{display:flex;align-items:center;gap:8px}
+#sel input{border-color:color-mix(in srgb,var(--on-primary-container) 45%,transparent);color:var(--on-primary-container);height:36px}
+#sel button{height:36px}
+#sel button.icon-btn{color:var(--on-primary-container)}
+#sel .divider{width:1px;align-self:stretch;background:color-mix(in srgb,var(--on-primary-container) 25%,transparent)}
+.chs td.pick,.chs th.pick{width:44px;padding-right:0}
+.chs td.num{width:48px;color:var(--on-surface-variant);font-variant-numeric:tabular-nums}
+/* Inline edit: name and position read as text until hovered or focused. */
+.chs .name{width:38%}
+.chs .name input,.chs .pos input{border-color:transparent;height:36px;padding:0 8px;margin-left:-8px}
+.chs .name input{width:min(320px,100%);font-size:15px;font-weight:500}
+.chs .name input::placeholder{color:var(--on-surface);opacity:1}
+.chs tr:hover .name input,.chs tr:hover .pos input{border-color:var(--outline-variant)}
+.chs .name input:focus,.chs .pos input:focus{border-color:var(--primary)}
+.chs .name form,.chs .pos form{width:100%}
+.chs .name button,.chs .pos button{visibility:hidden}
+.chs tr:hover .name button,.chs tr:hover .pos button,.chs form:focus-within button{visibility:visible}
+.chs .ref{display:block;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chs .state{white-space:nowrap}
+.chs .state .tag{margin-right:4px}
+.chs .pos{width:130px}
+.chs .pos input{width:72px}
+.chs tr.off .name input,.chs tr.off .name input::placeholder,.chs tr.off td.grp,.chs tr.off td.src,.chs tr.off .ref{color:var(--on-surface-variant);opacity:.75}
+.chs tr.picked td{background:color-mix(in srgb,var(--primary) 12%,transparent)}
+.chs .fav.on{color:#e3a008}
+/* Paginator (Material data table footer) */
+.pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px 24px;min-height:56px;padding:4px 12px;
+  border-top:1px solid var(--outline-variant);color:var(--on-surface-variant)}
+.pager label{display:flex;align-items:center;gap:8px}
+.pager select{height:32px;border-color:var(--outline-variant)}
+.pager .nav{display:flex;gap:4px}
+.pager a.icon-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:20px;color:var(--on-surface-variant);text-decoration:none}
+.pager a.icon-btn:hover{background:color-mix(in srgb,var(--on-surface) 8%,transparent)}
+.pager a.icon-btn[aria-disabled=true]{opacity:.38;pointer-events:none}
+/* Phones: rows become cards, the selection bar sits at the bottom of the screen. */
+@media (max-width:760px){
+  .filters .search{flex:1 1 100%}
+  .filters select{flex:1 1 40%;min-width:0}
+  .chs thead{display:none}
+  .chs,.chs tbody{display:block}
+  .chs tr{display:grid;grid-template-columns:32px minmax(0,1fr) auto;
+    grid-template-areas:"pick name num" "pick grp state" "pick src state" "pick guide guide";gap:0 8px;align-items:center;
+    padding:8px 12px;border-bottom:1px solid var(--outline-variant)}
+  /* Whole-card highlight instead of per-cell backgrounds. */
+  .chs tbody tr:hover td,.chs tr.picked td{background:transparent}
+  .chs tr.picked{background:color-mix(in srgb,var(--primary) 12%,transparent)}
+  .chs tr:last-child{border-bottom:0}
+  .chs td{display:block;height:auto;padding:0;border:0;width:auto}
+  .chs td.pick{grid-area:pick}
+  .chs td.num{grid-area:num;text-align:right}
+  .chs td.num::before{content:"#"}
+  .chs td.name{grid-area:name;width:auto}
+  .chs td.grp{grid-area:grp}
+  .chs td.src{grid-area:src;display:flex;gap:6px;align-items:baseline}
+  .chs td.state{grid-area:state;justify-self:end}
+  .chs td.pos{display:none}
+  .chs td.guide{grid-area:guide;max-width:none;margin-top:6px}
+  .chs td.guide > .muted{display:none}
+  .chs .name input{width:100%}
+  .chs .ref{max-width:100%}
+  .chs td.empty{grid-column:1/-1}
+  #sel{position:fixed;left:8px;right:8px;bottom:8px;top:auto;margin:0;gap:8px;padding:8px}
+  #sel .count{margin-right:auto}
+  #sel .divider{display:none}
+  #sel .lbl{display:none}
+  #sel button{padding:0 14px}
+  #sel button .icon{margin:0}
+  #sel .group{flex:1 1 auto}
+  #sel .group input[name=group]{flex:1;min-width:0;width:auto}
+  main{padding-bottom:160px}
+  .pager{justify-content:center;gap:4px 16px}
+}
+.guide{min-width:200px;max-width:280px}
+.guide-cell{all:unset;display:flex;flex-direction:column;gap:3px;width:100%;cursor:pointer;border-radius:8px;padding:4px 6px;margin:-4px -6px}
+.guide-cell:hover{background:color-mix(in srgb,var(--primary) 8%,transparent)}
+.guide-cell .on{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.guide-cell .next{font-size:12px;color:var(--on-surface-variant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.guide-cell .t{font-variant-numeric:tabular-nums;color:var(--primary)}
+.guide-cell .next .t{color:inherit}
+.guide-cell .bar{height:3px;border-radius:2px;background:var(--outline-variant);overflow:hidden}
+.guide-cell .bar span{display:block;height:100%;background:var(--primary)}
+dialog.schedule{border:0;border-radius:24px;padding:0;max-width:560px;width:calc(100% - 32px);background:var(--surface-low);color:var(--on-surface);box-shadow:var(--shadow)}
+dialog.schedule::backdrop{background:rgba(0,0,0,.4)}
+dialog.schedule header{display:flex;align-items:center;gap:8px;padding:20px 24px 8px}
+dialog.schedule h2{margin:0;font-size:22px;font-weight:400;flex:1}
+dialog.schedule ol{list-style:none;margin:0;padding:0 24px 20px;max-height:60vh;overflow:auto}
+dialog.schedule li{display:grid;grid-template-columns:96px 1fr;gap:4px 12px;padding:10px 0;border-top:1px solid var(--outline-variant)}
+dialog.schedule li .when{font-variant-numeric:tabular-nums;color:var(--primary)}
+dialog.schedule li .d{grid-column:2;font-size:13px;color:var(--on-surface-variant)}
+</style>
+
+<section class="card">
+  <form method="get" action="/" class="filters" id="filters">
+    <label class="search"><span class="icon">search</span>
+      <input type="search" name="q" value="{{.Q}}" placeholder="{{t .Lang "ch.search"}}" autocomplete="off"></label>
+    <select name="show" title="{{t .Lang "ch.visibility"}}">
+      <option value="all" {{if eq .Show "all"}}selected{{end}}>{{t .Lang "ch.show.all"}}</option>
+      <option value="visible" {{if eq .Show "visible"}}selected{{end}}>{{t .Lang "ch.show.visible"}}</option>
+      <option value="hidden" {{if eq .Show "hidden"}}selected{{end}}>{{t .Lang "ch.show.hidden"}}</option>
+      <option value="favorites" {{if eq .Show "favorites"}}selected{{end}}>{{t .Lang "ch.show.favorites"}}</option>
+    </select>
+    <select name="source" title="{{t .Lang "ch.source"}}"><option value="0">{{t .Lang "ch.allSources"}}</option>
+      {{range .Sources}}<option value="{{.ID}}" {{if eq $.SourceID .ID}}selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+    <select name="group" title="{{t .Lang "ch.group"}}"><option value="">{{t .Lang "ch.allGroups"}}</option>
+      {{range .Groups}}<option value="{{.}}" {{if eq $.Group .}}selected{{end}}>{{.}}</option>{{end}}
+    </select>
+    <button class="filled apply"><span class="icon">filter_list</span>{{t .Lang "ch.filter"}}</button>
+    <a class="muted small" href="/" id="clear-filters">{{t .Lang "ch.clearFilters"}}</a>
+  </form>
+</section>
+
+<div id="results">
+<div class="page-head">
+  <h1>{{t .Lang "nav.channels"}}</h1>
+  <span class="muted">{{t .Lang "ch.summary" .Matched .Total}}</span>
+</div>
+
+{{if .Filtered}}
+<form method="post" action="/bulk-channels" class="bulk" onsubmit="return confirm('{{t .Lang "ch.bulk.confirm" .Matched}}')">
+  <input type="hidden" name="q" value="{{.Q}}"><input type="hidden" name="source" value="{{.SourceID}}">
+  <input type="hidden" name="group" value="{{.Group}}"><input type="hidden" name="return" value="{{.Return}}">
+  <span class="muted">{{t .Lang "ch.bulk.label" .Matched}}</span>
+  <button name="action" value="show" title="{{t .Lang "ch.bulk.showTitle"}}"><span class="icon">visibility</span>{{t .Lang "ch.showAll"}}</button>
+  <button name="action" value="hide" class="outlined"><span class="icon">visibility_off</span>{{t .Lang "ch.hideAll"}}</button>
+</form>
+{{end}}
+
+<form method="post" action="/channels/selected" id="sel">
+  <input type="hidden" name="return" value="{{.Return}}">
+  <button type="button" class="icon-btn" id="sel-clear" title="{{t .Lang "sel.clear"}}"><span class="icon">close</span></button>
+  <span class="count"><span id="sel-count">0</span> {{t .Lang "sel.selected"}}</span>
+  <span class="group">
+    <input type="text" name="group" list="groups" placeholder="{{t .Lang "sel.groupHint"}}" size="22">
+    <button name="action" value="group" class="filled" title="{{t .Lang "sel.moveGroup"}}"><span class="icon">drive_file_move</span><span class="lbl">{{t .Lang "sel.moveGroup"}}</span></button>
+  </span>
+  <span class="divider"></span>
+  <button name="action" value="show" title="{{t .Lang "sel.show"}}"><span class="icon">visibility</span><span class="lbl">{{t .Lang "sel.show"}}</span></button>
+  <button name="action" value="hide" title="{{t .Lang "sel.hide"}}"><span class="icon">visibility_off</span><span class="lbl">{{t .Lang "sel.hide"}}</span></button>
+  <span class="divider"></span>
+  <span class="group">
+    <input type="number" name="position" min="1" placeholder="#" style="width:80px">
+    <button name="action" value="move" title="{{t .Lang "sel.movePos"}}"><span class="icon">swap_vert</span><span class="lbl">{{t .Lang "sel.movePos"}}</span></button>
+  </span>
+</form>
+
+<section class="card flat">
+<div class="table-wrap">
+<table class="chs">
+<thead><tr>
+  <th class="pick"><input type="checkbox" id="pick-all" title="{{t .Lang "tbl.selectAll"}}"></th>
+  <th>#</th><th>{{t .Lang "tbl.name"}}</th><th>{{t .Lang "tbl.group"}}</th><th>{{t .Lang "tbl.source"}}</th><th>{{t .Lang "tbl.guide"}}</th><th>{{t .Lang "tbl.state"}}</th><th>{{t .Lang "tbl.position"}}</th>
+</tr></thead>
+<tbody>
+{{range .Rows}}
+<tr{{if or .Hidden .Missing}} class="off"{{end}}>
+  <td class="pick"><input type="checkbox" class="pick" name="id" value="{{.ID}}" form="sel"></td>
+  <td class="num">{{.Position}}</td>
+  <td class="name"><form method="post" action="/channels/{{.ID}}">
+    <input type="hidden" name="return" value="{{$.Return}}">
+    <input type="text" name="name" value="{{.CustomName}}" placeholder="{{.OriginalName}}" title="{{t $.Lang "row.rename"}}">
+    <input type="hidden" name="hidden" value="{{if .Hidden}}1{{end}}">
+    <button class="icon-btn" title="{{t $.Lang "row.saveName"}}"><span class="icon">check</span></button></form>
+    <span class="ref muted small" title="{{.StreamRef}}">{{.StreamRef}}</span></td>
+  <td class="grp">{{.TVGroup}}{{if .CustomGroup}}<div class="muted small">{{t $.Lang "row.sourceGroup" (or .OriginalGroup .Source)}}</div>{{end}}</td>
+  <td class="src">{{.Source}}<div class="muted small">{{t $.Lang (printf "kind.%s" .Kind)}}</div></td>
+  <td class="guide" data-label="{{t $.Lang "tbl.guide"}}">{{if and .Guide .Guide.Missing}}<span class="muted small" title="{{t $.Lang "guide.missingHelp"}}">{{t $.Lang "guide.missing"}}</span>{{else if and .Guide .Guide.Empty}}<span class="muted small" title="{{t $.Lang "guide.emptyHelp"}}">{{t $.Lang "guide.empty"}}</span>{{else if .Guide}}<button type="button" class="guide-cell" data-id="{{.ID}}" title="{{t $.Lang "guide.open"}}">
+    {{with .Guide.Now}}<span class="on"><span class="t">{{.Start}}</span> {{.Title}}</span>{{end}}
+    {{if .Guide.Now}}<span class="bar"><span style="width:{{.Guide.Progress}}%"></span></span>{{end}}
+    {{with .Guide.Next}}<span class="next"><span class="t">{{.Start}}</span> {{.Title}}</span>{{end}}
+  </button>{{else}}<span class="muted small">—</span>{{end}}</td>
+  <td class="state">
+    {{if .Missing}}<span class="tag err">{{t $.Lang "tag.missing"}}</span>{{end}}
+    {{if .Duplicate}}<span class="tag dup" title="{{t $.Lang "tag.duplicateTitle"}}">{{t $.Lang "tag.duplicate"}}</span>{{end}}
+    {{if .Hidden}}<span class="tag">{{t $.Lang "tag.hidden"}}</span>{{end}}
+    <form method="post" action="/channels/{{.ID}}">
+      <input type="hidden" name="return" value="{{$.Return}}">
+      <input type="hidden" name="name" value="{{.CustomName}}">
+      {{if .Hidden}}<input type="hidden" name="hidden" value=""><button class="icon-btn" title="{{t $.Lang "row.showOnTVs"}}"><span class="icon">visibility</span></button>
+      {{else}}<input type="hidden" name="hidden" value="1"><button class="icon-btn" title="{{t $.Lang "row.hideFromTVs"}}"><span class="icon">visibility_off</span></button>{{end}}
+    </form>
+    <form method="post" action="/channels/{{.ID}}/favorite">
+      <input type="hidden" name="return" value="{{$.Return}}">
+      {{if .Favorite}}<input type="hidden" name="favorite" value=""><button class="icon-btn fav on" title="{{t $.Lang "row.unfavorite"}}"><span class="icon fill">star</span></button>
+      {{else}}<input type="hidden" name="favorite" value="1"><button class="icon-btn fav" title="{{t $.Lang "row.favorite"}}"><span class="icon">star</span></button>{{end}}
+    </form>
+  </td>
+  <td class="pos"><form method="post" action="/channels/{{.ID}}/move">
+    <input type="hidden" name="return" value="{{$.Return}}">
+    <input type="number" name="position" value="{{.Position}}" min="1" title="{{t $.Lang "row.newPos"}}">
+    <button class="icon-btn" title="{{t $.Lang "row.move"}}"><span class="icon">swap_vert</span></button></form></td>
+</tr>
+{{else}}<tr><td colspan="8" class="empty">{{t .Lang "ch.empty"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</div>
+<nav class="pager">
+  <label>{{t .Lang "pg.rows"}}
+    <select name="per" form="filters">{{range .PerOptions}}<option value="{{.}}" {{if eq . $.Paging.Per}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <span>{{t .Lang "pg.range" (or .Range "0") .Matched}}</span>
+  <span class="nav">
+    <a class="icon-btn page-link" href="{{.First}}" title="{{t .Lang "pg.first"}}" {{if eq .Paging.Page 1}}aria-disabled="true"{{end}}><span class="icon">first_page</span></a>
+    <a class="icon-btn page-link" href="{{.Prev}}" title="{{t .Lang "pg.prev"}}" {{if eq .Paging.Page 1}}aria-disabled="true"{{end}}><span class="icon">chevron_left</span></a>
+    <span class="muted small" style="align-self:center">{{t .Lang "pg.page" .Paging.Page .Paging.Pages}}</span>
+    <a class="icon-btn page-link" href="{{.Next}}" title="{{t .Lang "pg.next"}}" {{if eq .Paging.Page .Paging.Pages}}aria-disabled="true"{{end}}><span class="icon">chevron_right</span></a>
+    <a class="icon-btn page-link" href="{{.Last}}" title="{{t .Lang "pg.last"}}" {{if eq .Paging.Page .Paging.Pages}}aria-disabled="true"{{end}}><span class="icon">last_page</span></a>
+  </span>
+</nav>
+</section>
+<datalist id="groups">{{range .Groups}}<option value="{{.}}">{{end}}</datalist>
+</div>
+
+<script>
+document.documentElement.classList.add('js');
+
+// Selection, the action bar and row clicks; runs again after the results are replaced.
+function initResults() {
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('input.pick'));
+  var all = document.getElementById('pick-all');
+  var bar = document.getElementById('sel');
+  var count = document.getElementById('sel-count');
+  var last = -1;
+
+  function sync() {
+    var n = 0;
+    boxes.forEach(function (b) {
+      if (b.checked) { n++; }
+      b.closest('tr').classList.toggle('picked', b.checked);
+    });
+    count.textContent = n;
+    bar.classList.toggle('show', n > 0);
+    all.checked = n > 0 && n === boxes.length;
+    all.indeterminate = n > 0 && n < boxes.length;
+  }
+
+  // Ticks box i; with shift, gives every box between the last one and i the same state.
+  function pick(i, checked, shift) {
+    if (shift && last >= 0) {
+      for (var j = Math.min(last, i); j <= Math.max(last, i); j++) { boxes[j].checked = checked; }
+    }
+    boxes[i].checked = checked;
+    last = i;
+    sync();
+  }
+
+  boxes.forEach(function (b, i) {
+    b.addEventListener('click', function (e) { pick(i, b.checked, e.shiftKey); });
+    // A click anywhere on the row outside its controls toggles it too.
+    b.closest('tr').addEventListener('click', function (e) {
+      if (!e.target.closest('input,button,select,a,form')) {
+        if (e.shiftKey) { e.preventDefault(); }
+        pick(i, !b.checked, e.shiftKey);
+      }
+    });
+  });
+  all.addEventListener('change', function () {
+    boxes.forEach(function (b) { b.checked = all.checked; });
+    last = -1;
+    sync();
+  });
+  document.getElementById('sel-clear').addEventListener('click', function () {
+    boxes.forEach(function (b) { b.checked = false; });
+    last = -1;
+    sync();
+  });
+  // Enter in the position box means "move", not the form's first button (group).
+  document.querySelector('#sel input[name=position]').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      document.querySelector('#sel button[value=move]').click();
+    }
+  });
+  bar.addEventListener('submit', function (e) {
+    var action = e.submitter && e.submitter.value;
+    if (action === 'move' && !this.elements.position.value) { e.preventDefault(); alert({{t .Lang "sel.posMissing"}}); }
+  });
+  sync();
+}
+
+// Filters apply as they change: the results are fetched and swapped in place, so the
+// search box keeps its focus. Without JS (or if a fetch fails) it is a normal page load.
+(function () {
+  var form = document.getElementById('filters');
+  var results = document.getElementById('results');
+  var timer = null;
+  var seq = 0;
+
+  function filterURL() {
+    var params = new URLSearchParams();
+    new FormData(form).forEach(function (v, k) {
+      if (v !== '' && !(k === 'source' && v === '0')) { params.set(k, v); }
+    });
+    var qs = params.toString();
+    return '/' + (qs ? '?' + qs : '');
+  }
+
+  function apply(url) {
+    clearTimeout(timer);
+    var mine = ++seq;
+    results.classList.add('loading');
+    fetch(url, { credentials: 'same-origin' }).then(function (r) {
+      if (!r.ok) { throw new Error('HTTP ' + r.status); }
+      return r.text();
+    }).then(function (html) {
+      if (mine !== seq) { return; } // a newer filter is on its way
+      var fresh = new DOMParser().parseFromString(html, 'text/html').getElementById('results');
+      if (!fresh) { throw new Error('no results'); }
+      results.innerHTML = fresh.innerHTML;
+      results.classList.remove('loading');
+      history.replaceState(null, '', url);
+      initResults();
+    }).catch(function () { if (mine === seq) { location.href = url; } });
+  }
+
+  document.addEventListener('change', function (e) {
+    if (e.target.form === form && e.target.name !== 'q') { apply(filterURL()); }
+  });
+  form.elements.q.addEventListener('input', function () {
+    clearTimeout(timer);
+    timer = setTimeout(function () { apply(filterURL()); }, 400);
+  });
+  form.addEventListener('submit', function (e) { e.preventDefault(); apply(filterURL()); });
+  document.getElementById('clear-filters').addEventListener('click', function (e) {
+    e.preventDefault();
+    form.reset();
+    form.elements.q.value = '';
+    Array.prototype.forEach.call(form.querySelectorAll('select'), function (s) { s.selectedIndex = 0; });
+    apply('/');
+  });
+  results.addEventListener('click', function (e) {
+    var a = e.target.closest('a.page-link');
+    if (a && !e.ctrlKey && !e.metaKey) { e.preventDefault(); apply(a.getAttribute('href')); }
+  });
+  initResults();
+})();
+</script>
+<dialog class="schedule" id="schedule" data-none="{{t .Lang "guide.none"}}">
+  <header><span class="icon" style="color:var(--primary)">event_note</span><h2 id="schedule-name"></h2>
+    <form method="dialog"><button class="icon-btn" title="{{t .Lang "guide.close"}}"><span class="icon">close</span></button></form></header>
+  <ol id="schedule-list"></ol>
+</dialog>
+<script>
+// The Guide column: a click opens the channel's next programmes.
+(function () {
+  var dlg = document.getElementById('schedule');
+  if (!dlg || !window.fetch) return;
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  document.addEventListener('click', function (ev) {
+    var cell = ev.target.closest && ev.target.closest('.guide-cell');
+    if (!cell) return;
+    fetch('/channels/' + cell.dataset.id + '/guide', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (g) {
+        document.getElementById('schedule-name').textContent = g.name || '';
+        var list = document.getElementById('schedule-list');
+        list.textContent = '';
+        (g.programmes || []).forEach(function (p) {
+          var li = el('li');
+          li.appendChild(el('span', 'when', p.start + '–' + p.stop));
+          li.appendChild(el('span', 'title', p.title));
+          if (p.desc) li.appendChild(el('span', 'd', p.desc));
+          list.appendChild(li);
+        });
+        if (!list.children.length) list.appendChild(el('li', 'muted', dlg.dataset.none));
+        dlg.showModal();
+      })
+      .catch(function () {});
+  });
+})();
+</script>
+{{template "foot"}}

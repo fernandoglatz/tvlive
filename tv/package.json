@@ -1,0 +1,9 @@
+{
+  "name": "tvlive-tv",
+  "version": "0.1.0",
+  "private": true,
+  "description": "tvlive Samsung Tizen app (ES5 sources, tested with node --test)",
+  "scripts": {
+    "test": "node --test 'test/*.test.js'"
+  }
+}

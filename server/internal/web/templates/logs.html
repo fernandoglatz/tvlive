@@ -1,0 +1,95 @@
+{{template "head" .}}
+<style>
+.log-filters{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-bottom:16px}
+.log-filters .field{flex:0 1 200px}
+.log-filters .grow{flex:1 1 260px}
+.log-filters .live{display:flex;align-items:center;gap:6px;color:var(--on-surface-variant);font-size:13px;margin-left:auto}
+#log-table td{vertical-align:top}
+#log-table .when{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--on-surface-variant)}
+#log-table .src{white-space:nowrap}
+#log-table .msg{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;word-break:break-word;white-space:pre-wrap}
+.lvl{display:inline-block;min-width:52px;text-align:center;padding:2px 8px;border-radius:8px;font-size:12px;font-weight:600;text-transform:uppercase}
+.lvl.info{background:var(--surface-high,#e7e8ee);color:var(--on-surface-variant)}
+.lvl.warn{background:#ffe08a;color:#3d2e00}
+.lvl.error{background:var(--error-container,#ffdad6);color:var(--on-error-container,#410002)}
+</style>
+
+<div class="page-head">
+  <h1>{{t .Lang "nav.logs"}}</h1>
+  <span class="muted">{{t .Lang "logs.subtitle"}}</span>
+</div>
+
+<div class="log-filters">
+  <label class="field"><span>{{t .Lang "logs.level"}}</span>
+    <select id="f-level">
+      <option value="">{{t .Lang "logs.all"}}</option>
+      <option value="warn">{{t .Lang "logs.warnUp"}}</option>
+      <option value="error">{{t .Lang "logs.errors"}}</option>
+    </select></label>
+  <label class="field"><span>{{t .Lang "logs.source"}}</span>
+    <select id="f-source">
+      <option value="">{{t .Lang "logs.everything"}}</option>
+      <option value="-">{{t .Lang "logs.server"}}</option>
+      {{range .Sources}}<option value="{{.}}">{{.}}</option>
+      {{end}}
+    </select></label>
+  <label class="field grow"><span>{{t .Lang "logs.search"}}</span><input type="search" id="f-q" placeholder="{{t .Lang "logs.searchHint"}}"></label>
+  <span class="live"><span class="icon">autorenew</span>{{t .Lang "logs.live"}}</span>
+</div>
+
+<section class="card flat">
+<div class="table-wrap">
+<table class="stack" id="log-table" data-server="{{t .Lang "logs.server"}}" data-empty="{{t .Lang "logs.empty"}}">
+<thead><tr><th>{{t .Lang "logs.time"}}</th><th>{{t .Lang "logs.level"}}</th><th>{{t .Lang "logs.source"}}</th><th>{{t .Lang "logs.message"}}</th></tr></thead>
+<tbody><tr><td colspan="4" class="empty">{{t .Lang "logs.loading"}}</td></tr></tbody>
+</table>
+</div>
+</section>
+<script>
+// The entries, newest first, asked again every 3 s with the filters.
+(function () {
+  var table = document.getElementById('log-table');
+  if (!table || !window.fetch) return;
+  var L = table.dataset, body = table.querySelector('tbody');
+  var level = document.getElementById('f-level'), source = document.getElementById('f-source'), q = document.getElementById('f-q');
+  var seq = 0;
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function when(ms) {
+    var d = new Date(ms);
+    return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds());
+  }
+  function sources(list) {
+    var have = {};
+    Array.prototype.forEach.call(source.options, function (o) { have[o.value] = true; });
+    list.forEach(function (name) { if (!have[name]) { var o = el('option', null, name); o.value = name; source.appendChild(o); } });
+  }
+  function draw(entries) {
+    body.textContent = '';
+    if (!entries.length) { var tr = el('tr'), td = el('td', 'empty', L.empty); td.colSpan = 4; tr.appendChild(td); body.appendChild(tr); return; }
+    entries.forEach(function (e) {
+      var tr = el('tr');
+      tr.appendChild(el('td', 'when', when(e.time)));
+      var lv = el('td'); lv.appendChild(el('span', 'lvl ' + e.level, e.level)); tr.appendChild(lv);
+      tr.appendChild(el('td', 'src', e.source || L.server));
+      tr.appendChild(el('td', 'msg', e.message));
+      body.appendChild(tr);
+    });
+  }
+  function load() {
+    var mine = ++seq;
+    var url = '/logs/data?level=' + encodeURIComponent(level.value) + '&source=' + encodeURIComponent(source.value) + '&q=' + encodeURIComponent(q.value);
+    fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d && mine === seq) { sources(d.sources || []); draw(d.entries || []); } })
+      .catch(function () {});
+  }
+  level.addEventListener('change', load);
+  source.addEventListener('change', load);
+  var typing = null;
+  q.addEventListener('input', function () { clearTimeout(typing); typing = setTimeout(load, 250); });
+  load();
+  setInterval(function () { if (!document.hidden) load(); }, 3000);
+})();
+</script>
+{{template "foot"}}

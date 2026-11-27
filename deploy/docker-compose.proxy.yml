@@ -1,0 +1,38 @@
+# tvlive behind Traefik with an OAuth proxy (e.g. oauth2-proxy or traefik-forward-auth)
+# that signs people in and forwards their e-mail. Adjust hosts, networks and the
+# middleware name to your setup.
+#
+# .env needs, besides the usual settings:
+#   TVLIVE_AUTH=proxy
+#   TVLIVE_TRUSTED_PROXIES=172.18.0.0/16       # the Traefik network (docker network inspect)
+#   TVLIVE_AUTH_HEADER=X-Forwarded-User         # the header your OAuth middleware sets
+#   TVLIVE_ADMIN_URL=https://tvlive.example.com # shown on the TVs as a QR code
+services:
+  tvlive:
+    build: ../server
+    image: tvlive:local
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - TVLIVE_DB=/data/tvlive.db
+    volumes:
+      - tvlive-data:/data
+    networks:
+      - traefik
+    labels:
+      - "traefik.enable=true"
+      # Admin pages: everything behind the OAuth middleware.
+      - "traefik.http.routers.tvlive-admin.rule=Host(`tvlive.example.com`)"
+      - "traefik.http.routers.tvlive-admin.middlewares=oauth@docker"
+      - "traefik.http.routers.tvlive-admin.service=tvlive"
+      # TV API and camera streams: no OAuth (the TVs use their own tokens).
+      - "traefik.http.routers.tvlive-tv.rule=Host(`tvlive.example.com`) && (PathPrefix(`/api/tv`) || Path(`/api/ws`) || Path(`/healthz`))"
+      - "traefik.http.routers.tvlive-tv.service=tvlive"
+      - "traefik.http.services.tvlive.loadbalancer.server.port=8080"
+
+volumes:
+  tvlive-data:
+
+networks:
+  traefik:
+    external: true

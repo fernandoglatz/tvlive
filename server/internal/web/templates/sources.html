@@ -1,0 +1,178 @@
+{{template "head" .}}
+<style>
+.src-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:16px}
+.src-head h2{margin:0;font-size:22px;line-height:28px;font-weight:400}
+.src-head form{display:inline-flex;margin:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px 16px;align-items:end}
+.grid .wide{grid-column:span 2}
+.actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-top:16px}
+.status{display:flex;align-items:center;gap:6px}
+.status .icon{font-size:18px}
+.status.err .icon,.status.err{color:var(--error)}
+@media (max-width:720px){.grid .wide{grid-column:auto}}
+.test-result{margin-top:16px;padding:10px 14px;border-radius:12px;font-size:14px;white-space:pre-line;word-break:break-word}
+.test-result.busy{background:var(--surface-high,#e7e8ee);color:var(--on-surface-variant)}
+.test-result.ok{background:color-mix(in srgb,#2e9d4f 16%,transparent);color:inherit}
+.test-result.err{background:var(--error-container,#ffdad6);color:var(--on-error-container,#410002)}
+.savebar{position:sticky;bottom:0;z-index:5;display:flex;justify-content:flex-end;align-items:center;gap:12px;padding:12px 0;margin-bottom:16px;background:var(--surface)}
+.savebar .unsaved{display:flex;align-items:center;gap:6px;color:var(--primary);font-size:14px}
+.savebar .unsaved[hidden]{display:none}
+.saved{display:flex;align-items:center;gap:8px;margin-bottom:16px;padding:10px 14px;border-radius:12px;background:color-mix(in srgb,#2e9d4f 16%,transparent)}
+.saved .icon{color:#2e9d4f}
+</style>
+
+<div class="page-head">
+  <h1>{{t .Lang "nav.sources"}}</h1>
+  <span class="muted">{{t .Lang "src.subtitle"}}</span>
+</div>
+
+{{if .Saved}}<div class="saved"><span class="icon">check_circle</span>{{t .Lang "src.saved"}}</div>{{end}}
+
+<form id="sources-form" method="post" action="/sources/save"
+  data-testing="{{t .Lang "src.testing"}}" data-ok="{{t .Lang "src.testOK"}}" data-dups="{{t .Lang "src.testDups"}}"
+  data-failed="{{t .Lang "src.testFailed"}}" data-guide-ok="{{t .Lang "src.testGuideOK"}}" data-no-guide="{{t .Lang "src.testNoGuide"}}">
+{{range .Sources}}
+{{$p := printf "src-%d-" .ID}}
+<section class="card">
+  <input type="hidden" name="id" value="{{.ID}}">
+  <input type="hidden" name="{{$p}}kind" value="{{.Kind}}">
+  <div class="src-head">
+    <span class="icon fill" style="font-size:28px;color:var(--primary)">{{if eq .Kind "go2rtc"}}videocam{{else}}playlist_play{{end}}</span>
+    <h2>{{.Name}}</h2>
+    <span class="tag">{{.Kind}}</span>
+    <span class="status muted small{{if .LastError}} err{{end}}">
+      <span class="icon">{{if .LastError}}error{{else}}schedule{{end}}</span>
+      {{t $.Lang "src.refreshed" (ago $.Lang .LastRefresh)}}{{if .LastError}} · {{.LastError}}{{end}}
+    </span>
+    <span class="spacer"></span>
+    <button type="button" class="outlined" data-test="{{$p}}"><span class="icon">network_check</span>{{t $.Lang "src.test"}}</button>
+    <button type="submit" class="outlined" form="refresh-{{.ID}}"><span class="icon">refresh</span>{{t $.Lang "src.refreshNow"}}</button>
+    <button type="submit" class="text danger" form="delete-{{.ID}}" onclick="return confirm('{{t $.Lang "src.deleteConfirm" .Name}}')"><span class="icon">delete</span>{{t $.Lang "src.delete"}}</button>
+  </div>
+  <div class="grid">
+    <label class="field"><span>{{t $.Lang "src.name"}}</span><input type="text" name="{{$p}}name" value="{{.Name}}" required></label>
+    <label class="field wide"><span>{{t $.Lang "src.url"}}</span><input type="text" name="{{$p}}url" value="{{.URL}}" required></label>
+    <label class="field"><span>{{t $.Lang "src.refreshHours"}}</span><input type="number" name="{{$p}}refresh_hours" value="{{.RefreshHours}}" min="1"></label>
+    {{if eq .Kind "m3u"}}
+    <label class="field wide"><span>{{t $.Lang "src.includeGroups"}}</span>
+      <input type="text" name="{{$p}}include_groups" value="{{.IncludeGroups}}" placeholder="{{t $.Lang "src.allGroups"}}"></label>
+    <label class="field"><span>{{t $.Lang "src.excludeNames"}}</span><input type="text" name="{{$p}}exclude_names" value="{{.ExcludeNames}}" placeholder="{{t $.Lang "src.none"}}"></label>
+    <label class="field"><span>{{t $.Lang "src.maxStreams"}}</span><input type="number" name="{{$p}}max_streams" value="{{.MaxStreams}}" min="0"></label>
+    <label class="check"><input type="checkbox" name="{{$p}}dedupe" value="1" {{if .Dedupe}}checked{{end}}> {{t $.Lang "src.dedupe"}}</label>
+    {{end}}
+  </div>
+  <div class="test-result" id="test-{{$p}}" hidden></div>
+</section>
+{{else}}
+<section class="card empty">{{t .Lang "src.empty"}}</section>
+{{end}}
+
+<section class="card">
+  <div class="src-head">
+    <span class="icon fill" style="font-size:28px;color:var(--primary)">event_note</span>
+    <h2>{{t .Lang "epg.title"}}</h2>
+    <span class="status muted small{{if .EPG.Err}} err{{end}}">
+      <span class="icon">{{if .EPG.Err}}error{{else}}schedule{{end}}</span>
+      {{if .EPG.Channels}}{{t .Lang "epg.status" (ago .Lang .EPG.Fetched) .EPG.Channels}}{{if not .EPG.Next.IsZero}} · {{t .Lang "epg.next" (.EPG.Next.Format "02/01 15:04")}}{{end}} · {{t .Lang "epg.coverage" .EPGMatched .EPGVisible}}{{else}}{{t .Lang "epg.none"}}{{end}}{{if .EPG.Err}} · {{.EPG.Err}}{{end}}
+    </span>
+    <span class="spacer"></span>
+    <button type="button" class="outlined" data-test-guide><span class="icon">network_check</span>{{t .Lang "src.test"}}</button>
+    <button type="submit" class="outlined" form="epg-refresh"><span class="icon">refresh</span>{{t .Lang "src.refreshNow"}}</button>
+  </div>
+  <div class="grid">
+    <label class="field wide"><span>{{t .Lang "epg.url"}}</span><textarea name="epg_url" rows="3" placeholder="https://…/guide.xml.gz">{{.EPGURL}}</textarea></label>
+    <label class="field"><span>{{t .Lang "src.refreshHours"}}</span><input type="number" name="epg_refresh_hours" value="{{.EPGHours}}" min="1"></label>
+  </div>
+  <div class="test-result" id="test-guide" hidden></div>
+  <p class="muted small">{{t .Lang "epg.help"}}</p>
+</section>
+
+<div class="savebar">
+  <span class="unsaved" hidden><span class="icon">edit</span>{{t .Lang "src.unsaved"}}</span>
+  <button class="filled" type="submit"><span class="icon">save</span>{{t .Lang "src.save"}}</button>
+</div>
+</form>
+
+{{range .Sources}}<form id="refresh-{{.ID}}" method="post" action="/sources/{{.ID}}/refresh"></form><form id="delete-{{.ID}}" method="post" action="/sources/{{.ID}}/delete"></form>
+{{end}}<form id="epg-refresh" method="post" action="/epg/refresh"></form>
+
+<section class="card outlined">
+  <h2>{{t .Lang "src.add"}}</h2>
+  <form method="post" action="/sources">
+    <div class="grid">
+      <label class="field"><span>{{t .Lang "src.kind"}}</span>
+        <select name="kind"><option value="go2rtc">{{t .Lang "src.kind.go2rtc"}}</option><option value="m3u">{{t .Lang "src.kind.m3u"}}</option></select></label>
+      <label class="field"><span>{{t .Lang "src.name"}}</span><input type="text" name="name" required></label>
+      <label class="field wide"><span>{{t .Lang "src.url"}}</span>
+        <input type="url" name="url" placeholder="{{if .Go2rtcURL}}{{t .Lang "src.urlHint" .Go2rtcURL}}{{else}}URL{{end}}" required></label>
+      <label class="field"><span>{{t .Lang "src.refreshHours"}}</span><input type="number" name="refresh_hours" value="6" min="1"></label>
+      <label class="field wide"><span>{{t .Lang "src.m3uIncludeGroups"}}</span><input type="text" name="include_groups" placeholder="{{t .Lang "src.allGroups"}}"></label>
+      <label class="field"><span>{{t .Lang "src.m3uExclude"}}</span><input type="text" name="exclude_names" placeholder="{{t .Lang "src.none"}}"></label>
+      <label class="field"><span>{{t .Lang "src.maxStreams"}}</span><input type="number" name="max_streams" value="0" min="0"></label>
+      <label class="check"><input type="checkbox" name="dedupe" value="1"> {{t .Lang "src.m3uDedupe"}}</label>
+    </div>
+    <div class="actions"><button class="filled"><span class="icon">add</span>{{t .Lang "src.addButton"}}</button></div>
+  </form>
+  <p class="muted small">{{t .Lang "src.help"}}</p>
+</section>
+<script>
+// Test buttons (the fields as typed, nothing saved) and the unsaved-changes mark.
+(function () {
+  var form = document.getElementById('sources-form');
+  if (!form || !window.fetch || !window.URLSearchParams) return;
+  var L = form.dataset, dirty = false, saving = false;
+  var bar = form.querySelector('.savebar .unsaved');
+  function fmt(s) { var a = arguments; return s.replace(/\{(\d)\}/g, function (m, i) { return a[+i + 1]; }); }
+  function fields(prefix) {
+    var p = new URLSearchParams();
+    Array.prototype.forEach.call(form.elements, function (f) {
+      if (!f.name || f.name.indexOf(prefix) !== 0 || (f.type === 'checkbox' && !f.checked)) return;
+      p.append(f.name.slice(prefix.length), f.value);
+    });
+    return p;
+  }
+  function run(url, body, box, button, render) {
+    button.disabled = true;
+    box.hidden = false;
+    box.className = 'test-result busy';
+    box.textContent = L.testing;
+    fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() })
+      .then(function (r) { return r.json(); })
+      .then(function (d) { render(box, d); })
+      .catch(function () { box.className = 'test-result err'; box.textContent = '✗ ' + L.failed; })
+      .then(function () { button.disabled = false; });
+  }
+  function source(box, d) {
+    if (!d.ok) { box.className = 'test-result err'; box.textContent = '✗ ' + (d.error || L.failed); return; }
+    box.className = 'test-result ok';
+    var text = '✓ ' + fmt(L.ok, d.channels, d.groups);
+    if (d.duplicates) text += ' · ' + fmt(L.dups, d.duplicates);
+    if (d.sample && d.sample.length) text += '\n' + d.sample.join(', ') + (d.channels > d.sample.length ? ', …' : '');
+    box.textContent = text;
+  }
+  function guide(box, d) {
+    var rs = d.results || [];
+    if (!rs.length) { box.className = 'test-result err'; box.textContent = L.noGuide; return; }
+    var failed = rs.some(function (r) { return r.error; });
+    box.className = 'test-result ' + (failed ? 'err' : 'ok');
+    box.textContent = rs.map(function (r) { return (r.error ? '✗ ' + r.url + ': ' + r.error : '✓ ' + r.url + ': ' + fmt(L.guideOk, r.channels)); }).join('\n');
+  }
+  form.addEventListener('click', function (ev) {
+    var b = ev.target.closest && ev.target.closest('[data-test]');
+    if (b) { ev.preventDefault(); run('/sources/test', fields(b.dataset.test), document.getElementById('test-' + b.dataset.test), b, source); return; }
+    var g = ev.target.closest && ev.target.closest('[data-test-guide]');
+    if (g) {
+      ev.preventDefault();
+      var p = new URLSearchParams();
+      p.append('url', form.elements.epg_url.value);
+      run('/epg/test', p, document.getElementById('test-guide'), g, guide);
+    }
+  });
+  function changed() { dirty = true; bar.hidden = false; }
+  form.addEventListener('input', changed);
+  form.addEventListener('change', changed);
+  form.addEventListener('submit', function () { saving = true; });
+  window.addEventListener('beforeunload', function (ev) { if (dirty && !saving) { ev.preventDefault(); ev.returnValue = ''; } });
+})();
+</script>
+{{template "foot"}}

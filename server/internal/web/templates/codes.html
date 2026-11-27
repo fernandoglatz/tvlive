@@ -1,0 +1,9 @@
+{{template "head" .}}
+<section class="card auth">
+  <h1>{{t .Lang "codes.title"}}</h1>
+  <p>{{t .Lang "codes.help" .For}}</p>
+  <div class="codes">{{range .Codes}}<span>{{.}}</span>{{end}}</div>
+  <p class="muted small">{{t .Lang "codes.once"}}</p>
+  <a class="btn filled" href="{{.Next}}" style="text-decoration:none"><span class="icon">check</span>{{t .Lang "codes.saved"}}</a>
+</section>
+{{template "foot"}}

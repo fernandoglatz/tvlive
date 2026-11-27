@@ -1,0 +1,61 @@
+{{template "head" .}}
+<style>
+.users-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start}
+.users-grid form{display:flex;flex-direction:column;gap:12px;margin-top:12px}
+.users-grid h2{margin:0;font-size:20px;line-height:28px;font-weight:400}
+.tvname{display:flex;align-items:center;gap:12px}
+.tvname .icon{font-size:24px;color:var(--on-surface-variant)}
+</style>
+<div class="page-head">
+  <h1>{{t .Lang "nav.users"}}</h1>
+  <span class="muted">{{t .Lang "users.subtitle"}}</span>
+</div>
+{{if .Notice}}<div class="notice{{if eq .Notice "users.mustChange" "users.notSelf"}} err{{end}}"><span class="icon">info</span>{{t .Lang .Notice}}</div>{{end}}
+
+<div class="users-grid">
+<section class="card">
+  <h2>{{t .Lang "users.you" .Me}}</h2>
+  {{if .PwErr}}<div class="notice err"><span class="icon">error</span>{{t .Lang .PwErr}}</div>{{end}}
+  <form method="post" action="/users/password">
+    <label class="field"><span>{{t .Lang "users.current"}}</span><input type="password" name="current" autocomplete="current-password" required></label>
+    <label class="field"><span>{{t .Lang "auth.newPassword"}}</span><input type="password" name="new" autocomplete="new-password" minlength="8" required></label>
+    <label class="field"><span>{{t .Lang "auth.repeatPassword"}}</span><input type="password" name="new2" autocomplete="new-password" minlength="8" required></label>
+    <button class="filled"><span class="icon">password</span>{{t .Lang "users.changePassword"}}</button>
+  </form>
+  <form method="post" action="/users/codes" onsubmit="return confirm('{{t .Lang "users.newCodesConfirm"}}')">
+    <span class="muted small">{{t .Lang "users.codesLeft" .CodesLeft}}</span>
+    <button class="outlined"><span class="icon">key</span>{{t .Lang "users.newCodes"}}</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>{{t .Lang "users.add"}}</h2>
+  <p class="muted small" style="margin:4px 0 0">{{t .Lang "users.addHelp"}}</p>
+  {{if .AddErr}}<div class="notice err"><span class="icon">error</span>{{t .Lang .AddErr}}</div>{{end}}
+  <form method="post" action="/users">
+    <label class="field"><span>{{t .Lang "auth.email"}}</span><input type="email" name="email" value="{{.AddEmail}}" autocomplete="off" required></label>
+    <label class="field"><span>{{t .Lang "auth.newPassword"}}</span><input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+    <label class="field"><span>{{t .Lang "auth.repeatPassword"}}</span><input type="password" name="password2" autocomplete="new-password" minlength="8" required></label>
+    <button class="filled"><span class="icon">person_add</span>{{t .Lang "users.addButton"}}</button>
+  </form>
+</section>
+</div>
+
+<h2 style="margin-top:24px">{{t .Lang "users.people"}}</h2>
+<section class="card flat">
+<div class="table-wrap">
+<table class="stack">
+<thead><tr><th>{{t .Lang "auth.email"}}</th><th>{{t .Lang "users.since"}}</th><th></th></tr></thead>
+<tbody>
+{{range .Users}}
+<tr><td><span class="tvname"><span class="icon">person</span>{{.Email}}</span></td>
+  <td data-label="{{t $.Lang "users.since"}}">{{.CreatedAt.Format "2006-01-02"}}</td>
+  <td style="text-align:right">{{if ne .Email $.Me}}<form method="post" action="/users/delete" onsubmit="return confirm('{{t $.Lang "users.deleteConfirm" .Email}}')">
+    <input type="hidden" name="email" value="{{.Email}}">
+    <button class="text danger"><span class="icon">person_remove</span>{{t $.Lang "users.delete"}}</button></form>{{end}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</div>
+</section>
+{{template "foot"}}

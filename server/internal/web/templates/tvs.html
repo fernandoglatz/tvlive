@@ -1,0 +1,146 @@
+{{template "head" .}}
+<style>
+.pending{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.pending .card{margin:0;background:var(--primary-container);color:var(--on-primary-container)}
+.pending form{display:flex;gap:8px;margin-top:12px}
+.pending input{flex:1;border-color:color-mix(in srgb,var(--on-primary-container) 45%,transparent);color:var(--on-primary-container)}
+.tvname{display:flex;align-items:center;gap:12px}
+.tvname .icon{font-size:24px;color:var(--on-surface-variant)}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--outline-variant);flex:none}
+.dot.on{background:#2e9d4f;box-shadow:0 0 0 3px color-mix(in srgb,#2e9d4f 25%,transparent)}
+.now{display:flex;align-items:center;gap:10px;min-width:0}
+.now img{width:40px;height:28px;object-fit:contain;flex:none;border-radius:4px;background:var(--surface)}
+.now .icon{font-size:22px;color:var(--primary);flex:none}
+.now .what{min-width:0;display:flex;flex-direction:column}
+.now .ch{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.now .sub{font-size:12px;color:var(--on-surface-variant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.link form{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-top:12px}
+.link .field{flex:1 1 200px}
+.link input[name=code]{font-size:24px;letter-spacing:6px;font-variant-numeric:tabular-nums}
+.link .err{color:var(--error);display:flex;align-items:center;gap:6px;margin-top:8px}
+.actions{display:flex;justify-content:flex-end;align-items:center;gap:4px}
+.actions form{margin:0}
+.ver{font-variant-numeric:tabular-nums}
+dialog.device{border:0;border-radius:24px;padding:0;max-width:520px;width:calc(100% - 32px);background:var(--surface-low);color:var(--on-surface);box-shadow:var(--shadow)}
+dialog.device::backdrop{background:rgba(0,0,0,.4)}
+dialog.device header{display:flex;align-items:center;gap:8px;padding:20px 24px 8px}
+dialog.device h2{margin:0;font-size:22px;font-weight:400;flex:1}
+dialog.device dl{display:grid;grid-template-columns:auto 1fr;gap:0 16px;margin:0;padding:0 24px 8px;max-height:60vh;overflow:auto}
+dialog.device dt,dialog.device dd{margin:0;padding:8px 0;border-top:1px solid var(--outline-variant)}
+dialog.device dt{color:var(--on-surface-variant)}
+dialog.device dd{font-variant-numeric:tabular-nums;word-break:break-all;user-select:all}
+dialog.device .foot{padding:8px 24px 20px}
+</style>
+
+<div class="page-head">
+  <h1>{{t .Lang "nav.tvs"}}</h1>
+  <span class="muted">{{t .Lang "tvs.subtitle"}}</span>
+</div>
+
+<section class="card link" id="link">
+  <h2 style="margin:0">{{t .Lang "tvs.link"}}</h2>
+  <p class="muted small" style="margin:4px 0 0">{{if .User}}{{t .Lang "tvs.linkHelp" .User}}{{else}}{{t .Lang "tvs.linkHelpNoUser"}}{{end}}</p>
+  <form method="post" action="/tvs/approve">
+    <label class="field"><span>{{t .Lang "tvs.code"}}</span>
+      <input type="text" name="code" value="{{.Code}}" inputmode="numeric" autocomplete="off" pattern="[0-9 ]{6,7}" maxlength="7" placeholder="123 456" required {{if not .Code}}autofocus{{end}}></label>
+    <label class="field"><span>{{t .Lang "tvs.name"}}</span>
+      <input type="text" name="name" placeholder="{{t .Lang "tvs.nameOptional"}}" {{if .Code}}autofocus{{end}}></label>
+    <button class="filled"><span class="icon">link</span>{{t .Lang "tvs.linkButton"}}</button>
+  </form>
+  {{if .BadCode}}<div class="err small"><span class="icon">error</span>{{t .Lang "tvs.badCode"}}</div>{{end}}
+</section>
+
+<h2 style="margin-top:24px">{{t .Lang "tvs.waiting"}}</h2>
+{{if .Pending}}
+<div class="pending">
+{{range .Pending}}
+  <section class="card">
+    <div class="code">{{.Code}}</div>
+    <div class="small">{{t $.Lang "tvs.expires" .Label (.ExpiresAt.Format "15:04:05")}}</div>
+    <form method="post" action="/tvs/approve"><input type="hidden" name="code" value="{{.Code}}">
+      <input type="text" name="name" placeholder="{{t $.Lang "tvs.nameHint"}}" required>
+      <button class="filled"><span class="icon">check</span>{{t $.Lang "tvs.approve"}}</button></form>
+  </section>
+{{end}}
+</div>
+{{else}}
+<section class="card empty"><span class="icon">tv_options_input_settings</span> {{t .Lang "tvs.noneWaiting"}}</section>
+{{end}}
+
+<h2 style="margin-top:24px">{{t .Lang "tvs.paired"}}</h2>
+<section class="card flat">
+<div class="table-wrap">
+<table class="stack" id="tv-table" data-offline="{{t .Lang "tvs.offline"}}" data-idle="{{t .Lang "tvs.idle"}}" data-camera="{{t .Lang "tvs.camera"}}" data-now="{{t .Lang "tvs.justNow"}}">
+<thead><tr><th>{{t .Lang "tvs.name"}}</th><th>{{t .Lang "tvs.account"}}</th><th>{{t .Lang "tvs.watching"}}</th><th>{{t .Lang "tvs.app"}}</th><th>{{t .Lang "tvs.pairedAt"}}</th><th>{{t .Lang "tvs.lastSeen"}}</th><th>{{t .Lang "tvs.state"}}</th><th></th></tr></thead>
+<tbody>
+{{range .TVs}}
+{{$st := index $.Status .ID}}
+<tr data-tv="{{.ID}}"><td><span class="tvname"><span class="dot{{if $st.Online}} on{{end}}" title="{{if $st.Online}}{{t $.Lang "tvs.online"}}{{else}}{{t $.Lang "tvs.offline"}}{{end}}"></span><span class="icon">tv</span>{{.Name}}</span></td>
+  <td data-label="{{t $.Lang "tvs.account"}}">{{if .Owner}}{{.Owner}}{{else}}<span class="muted">—</span>{{end}}</td>
+  <td data-label="{{t $.Lang "tvs.watching"}}" class="watching">{{if $st.ChannelID}}<span class="now">{{if $st.Logo}}<img src="{{$st.Logo}}" alt="" loading="lazy">{{else}}<span class="icon">{{if $st.Camera}}videocam{{else}}play_circle{{end}}</span>{{end}}<span class="what"><span class="ch">{{if $st.Number}}{{$st.Number}} · {{end}}{{$st.Channel}}</span>{{if $st.Programme}}<span class="sub">{{$st.Programme}}</span>{{end}}</span></span>{{else}}<span class="muted">{{if $st.Online}}{{t $.Lang "tvs.idle"}}{{else}}{{t $.Lang "tvs.offline"}}{{end}}</span>{{end}}</td>
+  <td data-label="{{t $.Lang "tvs.app"}}" class="ver">{{with .Device.App}}{{.}}{{else}}<span class="muted">—</span>{{end}}</td>
+  <td data-label="{{t $.Lang "tvs.pairedAt"}}">{{.CreatedAt.Format "2006-01-02 15:04"}}</td><td data-label="{{t $.Lang "tvs.lastSeen"}}">{{if .LastSeen.IsZero}}<span class="muted">—</span>{{else}}{{.LastSeen.Format "2006-01-02 15:04"}}{{end}}</td>
+  <td>{{if .Revoked}}<span class="tag err">{{t $.Lang "tvs.revoked"}}</span>{{else}}<span class="tag ok">{{t $.Lang "tvs.active"}}</span>{{end}}</td>
+  <td><span class="actions"><button type="button" class="icon-btn" title="{{t $.Lang "tvs.details"}}" aria-label="{{t $.Lang "tvs.details"}}" onclick="document.getElementById('tv-info-{{.ID}}').showModal()"><span class="icon">info</span></button>
+    {{if not .Revoked}}<form method="post" action="/tvs/{{.ID}}/revoke" onsubmit="return confirm('{{t $.Lang "tvs.revokeConfirm" .Name}}')">
+    <button class="text danger"><span class="icon">block</span>{{t $.Lang "tvs.revoke"}}</button></form>{{end}}</span>
+  <dialog class="device" id="tv-info-{{.ID}}">
+    <header><span class="icon" style="color:var(--primary)">tv</span><h2>{{.Name}}</h2>
+      <form method="dialog"><button class="icon-btn" title="{{t $.Lang "guide.close"}}"><span class="icon">close</span></button></form></header>
+    <dl>
+      {{range deviceRows .Device}}<dt>{{t $.Lang .Key}}</dt><dd>{{.Value}}</dd>
+      {{end}}<dt>{{t $.Lang "tvs.account"}}</dt><dd>{{if .Owner}}{{.Owner}}{{else}}—{{end}}</dd>
+      <dt>{{t $.Lang "tvs.pairedAt"}}</dt><dd>{{.CreatedAt.Format "2006-01-02 15:04"}}</dd>
+      <dt>{{t $.Lang "tvs.lastSeen"}}</dt><dd>{{if .LastSeen.IsZero}}—{{else}}{{.LastSeen.Format "2006-01-02 15:04:05"}}{{end}}</dd>
+      <dt>{{t $.Lang "tvs.dev.id"}}</dt><dd>{{.ID}}</dd>
+    </dl>
+    <p class="foot muted small">{{if .Device.ReportedAt.IsZero}}{{t $.Lang "tvs.noReport"}}{{else}}{{t $.Lang "tvs.reported" (ago $.Lang .Device.ReportedAt)}}{{end}}</p>
+  </dialog></td></tr>
+{{else}}<tr><td colspan="8" class="empty">{{t .Lang "tvs.empty"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</div>
+</section>
+<script>
+// Live status: what each TV plays and whether it is online, every 2 s.
+(function () {
+  var table = document.getElementById('tv-table');
+  if (!table || !window.fetch) return;
+  var L = table.dataset;
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function elapsed(since) {
+    if (!since) return '';
+    var m = Math.floor((Date.now() / 1000 - since) / 60);
+    if (m < 1) return L.now;
+    return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min';
+  }
+  function draw(st) {
+    var row = table.querySelector('tr[data-tv="' + st.id + '"]');
+    if (!row) return;
+    var dot = row.querySelector('.dot');
+    dot.className = 'dot' + (st.online ? ' on' : '');
+    var cell = row.querySelector('td.watching');
+    cell.textContent = '';
+    if (!st.channelId) { cell.appendChild(el('span', 'muted', st.online ? L.idle : L.offline)); return; }
+    var now = el('span', 'now');
+    if (st.logo) { var img = el('img'); img.src = st.logo; img.alt = ''; now.appendChild(img); }
+    else now.appendChild(el('span', 'icon', st.camera ? 'videocam' : 'play_circle'));
+    var what = el('span', 'what');
+    what.appendChild(el('span', 'ch', (st.number ? st.number + ' · ' : '') + st.channel));
+    var sub = [st.programme, elapsed(st.since)].filter(Boolean).join(' · ');
+    if (sub) what.appendChild(el('span', 'sub', sub));
+    now.appendChild(what);
+    cell.appendChild(now);
+  }
+  function tick() {
+    fetch('/tvs/status', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (list) { list.forEach(draw); })
+      .catch(function () {});
+  }
+  tick();
+  setInterval(tick, 2000);
+})();
+</script>
+{{template "foot"}}

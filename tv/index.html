@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>tvlive</title>
+<link rel="stylesheet" href="src/ui.css">
+<script src="$WEBAPIS/webapis/webapis.js"></script>
+</head>
+<body>
+<object id="av" type="application/avplayer"></object>
+<video id="cam"></video>
+<video id="direct"></video>
+<div id="loading"><div class="spinner"></div><div class="text" data-i18n="loading">Carregando…</div><div id="loading-channel"></div></div>
+
+<div id="pairing" style="display:none">
+  <div class="title">tvlive</div>
+  <div class="steps">
+    <div id="pair-scan">
+      <img id="pair-qr" alt="">
+      <div data-i18n="pair.scan">Escaneie com o celular para vincular esta TV</div>
+    </div>
+    <div class="by-code">
+      <div data-i18n="pair.approve">Ou digite este código em tvlive › TVs:</div>
+      <div id="pair-code"></div>
+    </div>
+  </div>
+</div>
+<div id="banner" style="display:none"><div id="banner-group"></div><span id="banner-number"></span><span id="banner-name"></span></div>
+<div id="digits" style="display:none"></div>
+<div id="shift" style="display:none"><span class="mark">&#9664;&#9664;</span><span id="shift-text"></span></div>
+<div id="message" style="display:none"></div>
+<div id="info" style="display:none">
+  <div class="clock"><span id="clock-time"></span><span id="clock-date"></span></div>
+  <div class="head"><span id="guide-head"></span><span data-i18n="epg.title">Guia</span></div>
+  <ul id="info-guide"></ul>
+  <div id="guide-note"></div>
+  <div class="setup">
+    <img id="info-qr" alt="">
+    <div class="text">
+      <div class="hint" data-i18n="info.hint">Aponte a câmera do celular para abrir o painel do tvlive</div>
+      <div id="info-url"></div>
+      <div id="info-versions"></div>
+    </div>
+  </div>
+</div>
+<div id="stats" style="display:none"><div class="head" data-i18n="stats.title">Sinal</div><ul id="stats-lines"></ul></div>
+<div id="exit" style="display:none">
+  <div class="box">
+    <div class="title" data-i18n="exit.title">Sair do tvlive?</div>
+    <div class="buttons"><span id="exit-yes" data-i18n="exit.yes">Sair</span><span id="exit-no" data-i18n="exit.no">Cancelar</span></div>
+  </div>
+</div>
+<div id="choice" style="display:none">
+  <div class="box">
+    <div class="title" id="choice-title"></div>
+    <div class="text" id="choice-text"></div>
+    <ul id="choice-options"></ul>
+  </div>
+</div>
+<div id="list" style="display:none">
+  <div class="col menu">
+    <div class="head">tvlive</div>
+    <ul id="list-menu"></ul>
+  </div>
+  <div class="col channels">
+    <div class="head"><span id="list-group"></span><span id="list-pos"></span></div>
+    <input id="search-input" type="text" autocomplete="off" style="display:none">
+    <div class="more" id="ch-up">&#9650;</div><ul id="list-items"></ul><div id="list-empty" class="empty"></div><div class="more" id="ch-down">&#9660;</div>
+  </div>
+  <div class="col groups">
+    <div class="head" data-i18n="list.groups">Grupos</div>
+    <div class="more" id="gr-up">&#9650;</div><ul id="list-groups"></ul><div class="more" id="gr-down">&#9660;</div>
+  </div>
+</div>
+
+<script src="src/config.js"></script>
+<script src="src/i18n.js"></script>
+<script src="src/channels.js"></script>
+<script src="src/api.js"></script>
+<script src="src/msePlayer.js"></script>
+<script src="src/avPlayer.js"></script>
+<script src="src/htmlPlayer.js"></script>
+<script src="src/player.js"></script>
+<script src="src/ui.js"></script>
+<script src="src/app.js"></script>
+<script src="src/probe.js"></script>
+<script src="src/platform.js"></script>
+<script src="src/main.js"></script>
+</body>
+</html>
