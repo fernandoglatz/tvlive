@@ -91,6 +91,32 @@ func (s *Server) tvRename(c *gin.Context) {
 	redirect(c, "/tvs")
 }
 
+// tvDelete removes a revoked TV, with its history (the TVs page's Remove).
+func (s *Server) tvDelete(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	tv, err := s.tvByID(id)
+	if err == nil {
+		err = s.Store.DeleteTV(id)
+	}
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		c.String(http.StatusNotFound, err.Error())
+		return
+	case errors.Is(err, store.ErrNotRevoked):
+		c.String(http.StatusConflict, "revoke the TV first")
+		return
+	case err != nil:
+		c.String(http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.Presence.Forget(id)
+	s.Logs.Add(logs.Info, "", fmt.Sprintf("TV %q removed", tv.Name))
+	redirect(c, "/tvs")
+}
+
 // historySession is one line of a TV's history for the TVs page.
 type historySession struct {
 	ChannelID int64  `json:"channelId"`

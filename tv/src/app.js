@@ -56,6 +56,7 @@
         var guideCache = {};     // channel id → {at, programmes}
         var mode = 'all';        // list overlay contents: 'all' | 'favorites' | 'recent' | 'tvs' | 'search'
         var recentIds = [];      // the channels this TV played last (ids, newest first), from the server
+        var startPending = deps.startChannelId != null; // the web player opened on a channel: play it first
         var others = [];         // the other TVs: [{tv, online, playing, channelId, channel}]
         var othersId = 0;        // bumps when Outras TVs is shown again; stale refreshes stop
         var query = '';          // search text
@@ -440,9 +441,19 @@
                     ui.message(t('msg.empty'));
                     return;
                 }
+                // The web player opened from "Watch here" (TVs page) starts on that TV's channel.
+                var startMissing = false;
+                if (first && startPending) {
+                    startPending = false;
+                    var want = byId(deps.startChannelId);
+                    startMissing = !(want && chs.byNumber(want.number));
+                }
                 var cur = chs.current();
                 if (first || !cur || cur.url !== playingUrl) {
                     playCurrent();
+                }
+                if (startMissing) {
+                    ui.message(t('msg.startGone'));
                 }
                 if (first) {
                     watch(++watchId, null);

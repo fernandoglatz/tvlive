@@ -270,3 +270,25 @@ func TestTVKindDefaultsToTVAndCanBeBrowser(t *testing.T) {
 		t.Errorf("unknown TV: %v", err)
 	}
 }
+
+func TestDeleteTVOnlyWhenRevoked(t *testing.T) {
+	s := openTemp(t)
+	tv := mustTV(t, s, "Sala")
+	mustPlay(t, s, tv.ID, 1, "Globo", t0)
+	if err := s.DeleteTV(tv.ID); !errors.Is(err, ErrNotRevoked) {
+		t.Fatalf("an active TV: %v", err)
+	}
+	s.RevokeTV(tv.ID)
+	if err := s.DeleteTV(tv.ID); err != nil {
+		t.Fatal(err)
+	}
+	if tvs, _ := s.ListTVs(); len(tvs) != 0 {
+		t.Errorf("tvs = %+v", tvs)
+	}
+	if h := mustHistory(t, s, tv.ID, time.Time{}); len(h) != 0 {
+		t.Errorf("its history stays: %+v", h)
+	}
+	if err := s.DeleteTV(tv.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("deleted twice: %v", err)
+	}
+}

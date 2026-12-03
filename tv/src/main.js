@@ -222,6 +222,7 @@
     // The app starts once the TV has said what it is (its name pairs it), or after
     // PLATFORM_WAIT_MS at most.
     var started = false;
+    var startChannelId = null; // the web player: the channel in ?channel= (web.startChannel)
     function boot() {
         if (started) {
             return;
@@ -240,6 +241,7 @@
             numberEntry: root.TvLive.NumberEntry,
             storage: root.localStorage,
             linkOnly: !!web, // a browser is linked by the page, never with a code
+            startChannelId: startChannelId,
             setTimeout: timeout,
             clearTimeout: clear,
             exit: platform.exit,
@@ -251,6 +253,12 @@
     }
     if (web) {
         webSetup();
+        // Opened from "Watch here" on the TVs page: start on that channel, once (a reload
+        // keeps what is on, so the address forgets it).
+        startChannelId = web.startChannel(root.location && root.location.search);
+        if (startChannelId !== null && root.history && root.history.replaceState) {
+            root.history.replaceState(null, '', root.location.pathname);
+        }
         // The browser links itself to the signed-in account (the page's session) first;
         // a token another account linked is dropped first.
         web.forAccount(root.localStorage, root.TvLiveWatch && root.TvLiveWatch.account);

@@ -90,3 +90,13 @@ func TestConfigWatchDir(t *testing.T) {
 		t.Errorf("WatchDir = %q %v", c.WatchDir, err)
 	}
 }
+
+func TestConfigAlertWebhook(t *testing.T) {
+	t.Setenv("TVLIVE_DB", "/tmp/x.db")
+	t.Setenv("TVLIVE_ALERT_URL", " https://n8n.example/webhook/tvlive ")
+	t.Setenv("TVLIVE_ALERT_TOKEN", "s3cret")
+	c, err := Load()
+	if err != nil || c.AlertURL != "https://n8n.example/webhook/tvlive" || c.AlertToken != "s3cret" {
+		t.Errorf("alert = %q %q %v", c.AlertURL, c.AlertToken, err)
+	}
+}

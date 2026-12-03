@@ -161,7 +161,15 @@
         return null;
     }
 
+    // startChannel(search): the channel id in "?channel=<id>" (the TVs page's "Watch here"),
+    // null when there is none.
+    function startChannel(search) {
+        var m = /[?&]channel=(\d+)(?:&|$)/.exec(String(search || ''));
+        var id = m ? parseInt(m[1], 10) : 0;
+        return id > 0 ? id : null;
+    }
+
     root.TvLive = root.TvLive || {};
-    root.TvLive.Web = { fitScale: fitScale, fit: fit, gestures: gestures, noDirect: noDirect,
+    root.TvLive.Web = { startChannel: startChannel, fitScale: fitScale, fit: fit, gestures: gestures, noDirect: noDirect,
         cannotPlay: cannotPlay, keyAllowed: keyAllowed, forAccount: forAccount, searchDoneKey: searchDoneKey, mediaSource: mediaSource };
 })(typeof window !== 'undefined' ? window : this);

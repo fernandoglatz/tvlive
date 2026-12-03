@@ -201,6 +201,25 @@ func (s *Store) SetTVKind(id int64, kind string) error {
 	return affected(s.db.Exec(`UPDATE tvs SET kind=? WHERE id=?`, kind, id))
 }
 
+// ErrNotRevoked: only a revoked TV can be deleted.
+var ErrNotRevoked = errors.New("the TV is not revoked")
+
+// DeleteTV removes a revoked TV; its history and pairings go with it (ON DELETE CASCADE).
+func (s *Store) DeleteTV(id int64) error {
+	var revoked bool
+	err := s.db.QueryRow(`SELECT revoked FROM tvs WHERE id=?`, id).Scan(&revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !revoked {
+		return ErrNotRevoked
+	}
+	return affected(s.db.Exec(`DELETE FROM tvs WHERE id=? AND revoked=1`, id))
+}
+
 // RenameTV changes a TV's name.
 func (s *Store) RenameTV(id int64, name string) error {
 	return affected(s.db.Exec(`UPDATE tvs SET name=? WHERE id=?`, name, id))

@@ -150,3 +150,13 @@ test('shortcuts with Ctrl, Cmd or Alt stay the browser\'s', () => {
     assert.equal(Web.keyAllowed({ target: { tagName: 'BODY' }, altKey: true }), false);
     assert.equal(Web.keyAllowed({ target: { tagName: 'BODY' }, shiftKey: true }), true);
 });
+
+test('the channel to start on comes from ?channel= in the page address', () => {
+    assert.equal(Web.startChannel('?channel=14'), 14);
+    assert.equal(Web.startChannel('?x=1&channel=7'), 7);
+    assert.equal(Web.startChannel(''), null);
+    assert.equal(Web.startChannel('?channel='), null);
+    assert.equal(Web.startChannel('?channel=abc'), null);
+    assert.equal(Web.startChannel('?channel=-3'), null);
+    assert.equal(Web.startChannel(undefined), null);
+});

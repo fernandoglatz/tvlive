@@ -8,19 +8,21 @@ package main
 import (
 	"context"
 	"errors"
-	"fernandoglatz/tvlive/internal/logs"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"fernandoglatz/tvlive/internal/alert"
 	"fernandoglatz/tvlive/internal/auth"
 	"fernandoglatz/tvlive/internal/config"
 	"fernandoglatz/tvlive/internal/epg"
+	"fernandoglatz/tvlive/internal/logs"
 	"fernandoglatz/tvlive/internal/sources"
 	"fernandoglatz/tvlive/internal/store"
 	"fernandoglatz/tvlive/internal/web"
@@ -54,7 +56,18 @@ func main() {
 		Every: func() time.Duration { return web.EPGEvery(st) }}
 	go guide.Run(ctx)
 
-	refresher := &sources.Refresher{Store: st, HTTP: &http.Client{Timeout: 60 * time.Second}, Cfg: cfg, Now: time.Now}
+	alerts := newAlerts(cfg, book)
+	refresher := &sources.Refresher{Store: st, HTTP: &http.Client{Timeout: 60 * time.Second}, Cfg: cfg, Now: time.Now,
+		OnResult: func(src store.Source, err error) {
+			if src.Kind != "m3u" {
+				return // cameras are not IPTV
+			}
+			reason := ""
+			if err != nil {
+				reason = err.Error()
+			}
+			alerts.Playlist(src.Name, reason)
+		}}
 	go refresher.Run(ctx)
 
 	authz := &auth.StreamAuthorizer{Store: st, Extra: cfg.ProbeTiles, Input: cfg.Go2rtcInput}
@@ -74,6 +87,7 @@ func main() {
 			Cfg:       cfg,
 			EPG:       guide,
 			Logs:      book,
+			Alerts:    alerts,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -90,6 +104,47 @@ func main() {
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("http: %v", err)
 	}
+}
+
+// newAlerts watches for IPTV outages: each change goes to the Logs page and, with
+// TVLIVE_ALERT_URL set, to that webhook (n8n → Telegram), retried in the background.
+func newAlerts(cfg config.Config, book *logs.Book) *alert.Monitor {
+	return newAlertsWith(cfg, book, 10*time.Second)
+}
+
+// newAlertsWith is newAlerts with the wait between webhook tries.
+func newAlertsWith(cfg config.Config, book *logs.Book, wait time.Duration) *alert.Monitor {
+	var hook *alert.Webhook
+	if cfg.AlertURL != "" {
+		hook = &alert.Webhook{URL: cfg.AlertURL, Token: cfg.AlertToken, HTTP: &http.Client{Timeout: 15 * time.Second}, Wait: wait}
+	}
+	// One sender, in order: a "down" still being retried is never overtaken by its "up".
+	var queue chan alert.Event
+	if hook != nil {
+		queue = make(chan alert.Event, 32)
+		go func() {
+			for e := range queue {
+				if err := hook.Deliver(e); err != nil {
+					book.Add(logs.Warn, "", fmt.Sprintf("alert webhook: %v", err))
+				}
+			}
+		}()
+	}
+	return &alert.Monitor{Now: time.Now, Notify: func(e alert.Event) {
+		if e.Kind == "down" {
+			book.Add(logs.Warn, "", "IPTV down: "+strings.Join(e.Reasons, "; "))
+		} else {
+			book.Add(logs.Info, "", "IPTV back up, after "+alert.Duration(time.Since(e.Since)))
+		}
+		if queue == nil {
+			return
+		}
+		select {
+		case queue <- e:
+		default: // the webhook is far behind: the log keeps it
+			book.Add(logs.Warn, "", "alert webhook: queue full, "+e.Kind+" not sent")
+		}
+	}}
 }
 
 // command runs a maintenance command and returns the exit code.

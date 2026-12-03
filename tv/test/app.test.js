@@ -137,6 +137,7 @@ function harness(opts) {
         clearTimeout: () => {},
         exit: () => exits.push(1),
         linkOnly: !!opts.linkOnly,
+        startChannelId: opts.startChannelId || null,
         label: 'Samsung TV',
         now: () => clock.t,
         appVersion: '0.5.0-tv',
@@ -1648,4 +1649,34 @@ test('a channel that cannot play stops its player and frees its place', async ()
     assert.deepEqual(h.api.tuneCalls.slice(-1), [[0, false]], 'the playlist place is freed');
     assert.ok(h.log.includes('message Este canal não toca neste navegador'));
     assert.ok(h.api.logs.slice(-1)[0].indexOf('codecs not matched') > 0, 'the reason reaches the server log');
+});
+
+test('the web player opened on a channel (Watch here on the TVs page) plays it first', async () => {
+    const h = harness({ token: 't', channelAnswers: [copyFavs()], storage: { 'tvlive.lastChannel': '2' }, startChannelId: 14 });
+    h.app.start();
+    await tick();
+    assert.deepEqual(h.player.played, [4], 'Globo News, not the remembered Garagem');
+    h.app.key('Back');
+    fire(h, 400);
+    assert.deepEqual(h.player.played, [4], 'nothing before it to go back to');
+    h.app.key('ChannelUp');
+    assert.deepEqual(h.player.played.slice(-1), [1], 'zapping goes on from there');
+});
+
+test('a start channel no longer listed says so and plays the remembered one', async () => {
+    const h = harness({ token: 't', channelAnswers: [copyFavs()], storage: { 'tvlive.lastChannel': '2' }, startChannelId: 999 });
+    h.app.start();
+    await tick();
+    assert.deepEqual(h.player.played, [2]);
+    assert.ok(h.log.includes('message O canal da TV não está nesta lista'), h.log.join('\n'));
+});
+
+test('the start channel only counts once: a reload keeps what is on', async () => {
+    const h = harness({ token: 't', channelAnswers: [copyFavs()], storage: { 'tvlive.lastChannel': '2' }, startChannelId: 14 });
+    h.app.start();
+    await tick();
+    h.app.key('ChannelDown'); // 3
+    h.app.refresh();
+    await tick();
+    assert.deepEqual(h.player.played, [4, 3]);
 });

@@ -205,3 +205,30 @@ func TestTestFetchesASourceWithoutStoringAnything(t *testing.T) {
 		t.Error("an unknown kind fails")
 	}
 }
+
+func TestRefreshReportsEachResult(t *testing.T) {
+	ok := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !ok {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.Write([]byte(twoChannels))
+	}))
+	defer srv.Close()
+	s := newStore(t)
+	src, _ := s.CreateSource(store.Source{Kind: "m3u", Name: "list", URL: srv.URL})
+	type result struct {
+		name string
+		err  error
+	}
+	var got []result
+	r := &Refresher{Store: s, HTTP: srv.Client(), Now: time.Now,
+		OnResult: func(src store.Source, err error) { got = append(got, result{src.Name, err}) }}
+	r.RefreshSource(context.Background(), src.ID)
+	ok = false
+	r.RefreshSource(context.Background(), src.ID)
+	if len(got) != 2 || got[0].name != "list" || got[0].err != nil || got[1].err == nil {
+		t.Fatalf("results = %+v", got)
+	}
+}

@@ -143,9 +143,13 @@ func (s *Server) tvChanges(c *gin.Context) {
 	}
 	s.Presence.PollStart(tv.ID, tv.Name) // online while this poll is open
 	defer s.Presence.PollEnd(tv.ID)
-	// Each poll confirms that the TV still plays what it played (its history).
+	// Each poll confirms that the TV still plays what it played (its history), and a
+	// playlist channel playing tells the alerts that IPTV works.
 	if err := s.Store.TouchPlay(tv.ID, s.now()); err != nil {
 		s.Logs.Add(logs.Warn, "", fmt.Sprintf("TV %q: history: %v", tv.Name, err))
+	}
+	if p := s.Presence.NowPlaying(tv.ID); p.Kind == "stream" && !p.Since.IsZero() {
+		s.Alerts.Playing(tv.Name, p.Name, p.Since)
 	}
 	since, _ := strconv.ParseUint(c.Query("since"), 10, 64)
 	wait := s.ChangesWait
@@ -458,7 +462,42 @@ func (s *Server) tvLog(c *gin.Context) {
 	}
 	body, _ := io.ReadAll(io.LimitReader(c.Request.Body, 4096))
 	s.Logs.Add(c.Query("level"), tv.Name, string(body))
+	if c.Query("level") == logs.Error {
+		s.playerFailure(tv, string(body))
+	}
 	c.Status(http.StatusNoContent)
+}
+
+// playerFailure tells the alerts about a TV's "player error on <number> <name>: <what>"
+// line when it is a playlist channel (cameras are not IPTV) that failed for a reason
+// other than this browser lacking the codec.
+func (s *Server) playerFailure(tv store.TV, line string) {
+	if s.Alerts == nil {
+		return
+	}
+	rest, ok := strings.CutPrefix(line, "player error on ")
+	if !ok {
+		return
+	}
+	what, reason, ok := strings.Cut(rest, ": ")
+	if !ok || strings.HasPrefix(reason, "unsupported") {
+		return
+	}
+	num, _, _ := strings.Cut(what, " ")
+	n, err := strconv.Atoi(num)
+	if err != nil {
+		return
+	}
+	_, list, err := s.visibleChannels()
+	if err != nil {
+		return
+	}
+	for _, ch := range list {
+		if ch.Number == n && ch.Kind == "stream" {
+			s.Alerts.Failure(tv.Name, what, reason)
+			return
+		}
+	}
 }
 
 // tvFavorite stars or unstars a channel for the TV's account: every TV of that account

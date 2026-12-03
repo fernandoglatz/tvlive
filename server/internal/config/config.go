@@ -46,6 +46,11 @@ type Config struct {
 	// WatchDir (TVLIVE_WATCH_DIR, optional): the TV app's folder (index.html, icon.png, src/),
 	// served at /watch/ as the web player; without it there is no web player.
 	WatchDir string
+	// AlertURL (TVLIVE_ALERT_URL, optional): a webhook (e.g. n8n → Telegram) told when IPTV
+	// stops working and when it works again; AlertToken (TVLIVE_ALERT_TOKEN) is sent with it
+	// in the X-Tvlive-Token header.
+	AlertURL   string
+	AlertToken string
 }
 
 // Load reads the configuration and validates the required values.
@@ -62,6 +67,8 @@ func Load() (Config, error) {
 		Auth:        strings.ToLower(strings.TrimSpace(os.Getenv("TVLIVE_AUTH"))),
 		AuthHeader:  strings.TrimSpace(os.Getenv("TVLIVE_AUTH_HEADER")),
 		WatchDir:    strings.TrimSpace(os.Getenv("TVLIVE_WATCH_DIR")),
+		AlertURL:    strings.TrimSpace(os.Getenv("TVLIVE_ALERT_URL")),
+		AlertToken:  strings.TrimSpace(os.Getenv("TVLIVE_ALERT_TOKEN")),
 	}
 	for _, s := range strings.Split(os.Getenv("TVLIVE_PROBE_TILES"), ",") {
 		if s = strings.TrimSpace(s); s != "" {

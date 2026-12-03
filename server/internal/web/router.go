@@ -4,6 +4,7 @@ package web
 import (
 	"context"
 	"embed"
+	"fernandoglatz/tvlive/internal/alert"
 	"fernandoglatz/tvlive/internal/logs"
 	"html/template"
 	"net/http"
@@ -57,6 +58,9 @@ type Server struct {
 	Presence *presence.Board
 	// TakeOverWait caps how long taking a channel place waits for the other TV (6 s).
 	TakeOverWait time.Duration
+	// Alerts hears playlist channels failing on the TVs and TVs playing them, to tell
+	// when IPTV stops working (nil: no alerts).
+	Alerts *alert.Monitor
 	// Logs keeps the latest server and TV log lines for the Logs page (created when nil).
 	Logs *logs.Book
 }
@@ -141,6 +145,7 @@ func NewRouter(s *Server) *gin.Engine {
 	admin.GET("/tvs/channels", s.tvsChannels)
 	admin.POST("/tvs/:id/revoke", s.tvRevoke)
 	admin.POST("/tvs/:id/rename", s.tvRename)
+	admin.POST("/tvs/:id/delete", s.tvDelete)
 	admin.POST("/tvs/:id/tune", s.tvRemoteTune)
 	admin.GET("/tvs/:id/history", s.tvHistory)
 	admin.GET("/watch", func(c *gin.Context) { c.Redirect(http.StatusMovedPermanently, "/watch/") })

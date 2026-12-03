@@ -9,3 +9,8 @@ local/
 node_modules/
 server/tvlive
 .vscode/
+
+# Signing certificates for the TV installs (apps2samsung data: keys and passwords). Never commit.
+certificates/
+*.p12
+*.a2scert

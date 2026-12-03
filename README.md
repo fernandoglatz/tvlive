@@ -25,7 +25,7 @@ All channels, programmes, TVs and accounts below are made up.
 
 **The admin** (`/`, behind sign-in):
 
-| Channels: order, visibility, favorites, guide | TVs: what each one plays, live |
+| Channels: order, visibility, favorites, guide | TVs: what each one plays, live; watch it here, history, remove |
 | --- | --- |
 | ![The Channels page](docs/images/admin-channels.png) | ![The TVs page](docs/images/admin-tvs.png) |
 | **A TV's history:** time per channel and sessions | **Change a TV's channel** from the page |
@@ -120,6 +120,10 @@ IP and MAC address, connection (Wi-Fi network), gateway, DNS and DUID.
 - **Change channel** (online TVs): pick a channel by name or number; the TV tunes it and says
   who changed it. When the playlist's channels at once are all in use, the page asks before
   taking the place from the other TV.
+- **Watch here** (TVs playing something): opens the [web player](#the-web-player) in a new tab
+  on that TV's channel (a playlist channel shares the TV's connection, so it takes no extra place).
+- **Remove** (revoked TVs): deletes the TV and its history; a TV removed by mistake links again
+  with a new code.
 - **History:** what the TV played, when and for how long, and the time per channel, for the
   last 24 hours, 7, 30 or 90 days. Kept for 90 days; channels zapped past in under 10 s are
   left out. A TV that loses power ends its session at its last contact with the server.
@@ -181,6 +185,22 @@ renamed or revoked, and takes a playlist's "channels at once" place like a TV.
 The Docker image includes the player. Running the binary yourself, point `TVLIVE_WATCH_DIR` at the
 repository's `tv/` folder.
 
+## IPTV alerts
+
+tvlive tells when IPTV stops working, and when it works again, as the TVs see it:
+
+- **Down:** 3 or more playlist channels failing to start on the TVs within 10 minutes, on at
+  least two channels or two TVs (one channel failing on one TV is that channel), or a playlist
+  that does not load. One message per outage, with the latest errors.
+- **Up:** a TV playing a playlist channel for a minute with no error of its own (or the playlist
+  loading again, when that was the cause), with how long it was down.
+
+Cameras do not count, nor channels a browser cannot decode. Every change shows on the Logs
+page; with `TVLIVE_ALERT_URL` set it is also POSTed there as JSON
+(`{"event": "down"|"up", "text": "<Telegram HTML>", "since", "reasons"}`, header
+`X-Tvlive-Token: $TVLIVE_ALERT_TOKEN`), e.g. to an n8n webhook that sends `text` to Telegram.
+TVs only see failures while someone watches: keep a separate check of the provider for the rest.
+
 ## Signing in
 
 Set `TVLIVE_AUTH` to choose how people sign in to the admin pages.
@@ -218,6 +238,7 @@ and favorites belong to the account.
 | `TVLIVE_LAN_BASE_URL` | address the TV used | where TVs open camera streams (`/api/ws`); with trusted proxies set, a TV that connects straight to tvlive (not through the proxy) gets the address it used |
 | `GO2RTC_URL`, `GO2RTC_USER`, `GO2RTC_PASS` | | go2rtc API, for camera sources and streams |
 | `TVLIVE_GO2RTC_INPUT` | | an ffmpeg input template from go2rtc's config, for channels (see above) |
+| `TVLIVE_ALERT_URL`, `TVLIVE_ALERT_TOKEN` | | webhook told when IPTV stops and starts working (see above), and its secret |
 | `TVLIVE_WATCH_DIR` | `/watch` in the image | the TV app's folder, served as the web player at `/watch/` |
 | `TZ` | `UTC` | time zone for times shown in the admin |
 

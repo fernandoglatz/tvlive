@@ -33,6 +33,9 @@ dialog.device .foot{padding:8px 24px 20px}
 .small-btn{width:32px;height:32px;min-height:0}
 .small-btn .icon{font-size:18px}
 button.icon-btn:disabled{opacity:.38;cursor:default;background:transparent}
+a.icon-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:20px;color:var(--on-surface-variant);text-decoration:none}
+a.icon-btn:hover{background:color-mix(in srgb,var(--on-surface) 8%,transparent)}
+a.icon-btn[hidden]{display:none}
 form.rename{display:flex;gap:12px;align-items:flex-end;padding:8px 24px 20px}
 form.rename .field{flex:1}
 .pick-search{padding:0 24px 8px}
@@ -117,11 +120,13 @@ dialog.history{max-width:640px}
   <td data-label="{{t $.Lang "tvs.app"}}" class="ver">{{with .Device.App}}{{.}}{{else}}<span class="muted">—</span>{{end}}</td>
   <td data-label="{{t $.Lang "tvs.pairedAt"}}">{{.CreatedAt.Format "2006-01-02 15:04"}}</td><td data-label="{{t $.Lang "tvs.lastSeen"}}">{{if .LastSeen.IsZero}}<span class="muted">—</span>{{else}}{{.LastSeen.Format "2006-01-02 15:04"}}{{end}}</td>
   <td>{{if .Revoked}}<span class="tag err">{{t $.Lang "tvs.revoked"}}</span>{{else}}<span class="tag ok">{{t $.Lang "tvs.active"}}</span>{{end}}</td>
-  <td><span class="actions">{{if not .Revoked}}<button type="button" class="icon-btn tune" title="{{t $.Lang "tvs.changeChannel"}}" aria-label="{{t $.Lang "tvs.changeChannel"}}" {{if not $st.Online}}disabled{{end}}><span class="icon">live_tv</span></button>{{end}}
+  <td><span class="actions"><a class="icon-btn watch-tv"{{if not $st.ChannelID}} hidden{{end}} href="/watch/?channel={{$st.ChannelID}}" target="_blank" rel="noopener" title="{{t $.Lang "tvs.watchHere"}}" aria-label="{{t $.Lang "tvs.watchHere"}}"><span class="icon">open_in_new</span></a>
+    {{if not .Revoked}}<button type="button" class="icon-btn tune" title="{{t $.Lang "tvs.changeChannel"}}" aria-label="{{t $.Lang "tvs.changeChannel"}}" {{if not $st.Online}}disabled{{end}}><span class="icon">live_tv</span></button>{{end}}
     <button type="button" class="icon-btn hist" title="{{t $.Lang "tvs.history"}}" aria-label="{{t $.Lang "tvs.history"}}"><span class="icon">history</span></button>
     <button type="button" class="icon-btn" title="{{t $.Lang "tvs.details"}}" aria-label="{{t $.Lang "tvs.details"}}" onclick="document.getElementById('tv-info-{{.ID}}').showModal()"><span class="icon">info</span></button>
     {{if not .Revoked}}<form method="post" action="/tvs/{{.ID}}/revoke" onsubmit="return confirm('{{t $.Lang "tvs.revokeConfirm" .Name}}')">
-    <button class="text danger"><span class="icon">block</span>{{t $.Lang "tvs.revoke"}}</button></form>{{end}}</span>
+    <button class="text danger"><span class="icon">block</span>{{t $.Lang "tvs.revoke"}}</button></form>{{else}}<form method="post" action="/tvs/{{.ID}}/delete" onsubmit="return confirm('{{t $.Lang "tvs.removeConfirm" .Name}}')">
+    <button class="text danger"><span class="icon">delete</span>{{t $.Lang "tvs.remove"}}</button></form>{{end}}</span>
   <dialog class="device" id="tv-info-{{.ID}}">
     <header><span class="icon" style="color:var(--primary)">tv</span><h2>{{.Name}}</h2>
       <form method="dialog"><button class="icon-btn" title="{{t $.Lang "guide.close"}}"><span class="icon">close</span></button></form></header>
@@ -317,6 +322,11 @@ dialog.history{max-width:640px}
     dot.className = 'dot' + (st.online ? ' on' : '');
     var tuneBtn = row.querySelector('button.tune');
     if (tuneBtn) tuneBtn.disabled = !st.online;
+    var watchTv = row.querySelector('a.watch-tv');
+    if (watchTv) {
+      watchTv.hidden = !st.channelId;
+      if (st.channelId) watchTv.href = '/watch/?channel=' + st.channelId;
+    }
     row.dataset.playing = st.channelId || '';
     var cell = row.querySelector('td.watching');
     cell.textContent = '';

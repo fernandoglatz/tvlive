@@ -19,6 +19,8 @@ type Refresher struct {
 	HTTP  *http.Client
 	Cfg   config.Config
 	Now   func() time.Time
+	// OnResult, when set, hears every refresh: err nil when the source loaded.
+	OnResult func(src store.Source, err error)
 }
 
 // RefreshSource reloads one source. On failure the existing channels stay as they
@@ -44,6 +46,9 @@ func (r *Refresher) RefreshSource(ctx context.Context, id int64) error {
 	}
 	if uerr := r.Store.UpdateSource(src); uerr != nil && err == nil {
 		err = uerr
+	}
+	if r.OnResult != nil {
+		r.OnResult(src, err)
 	}
 	return err
 }

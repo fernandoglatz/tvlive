@@ -296,6 +296,13 @@ func (b *Board) Send(id int64, n Notice) {
 	e.wake = make(chan struct{})
 }
 
+// Forget drops a TV (deleted from the admin).
+func (b *Board) Forget(id int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.tvs, id)
+}
+
 // Wake is closed when a notice for TV id arrives (for its long-poll).
 func (b *Board) Wake(id int64) <-chan struct{} {
 	b.mu.Lock()

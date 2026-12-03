@@ -247,3 +247,13 @@ func TestSendWakesTheTVWithItsNoticeOnce(t *testing.T) {
 		t.Errorf("unseen TV notice = %+v", n)
 	}
 }
+
+func TestForgetDropsATV(t *testing.T) {
+	b := &Board{}
+	b.Play(1, "Sala", stream(10, 2, "Globo"))
+	b.Forget(1)
+	if _, ok := b.States()[1]; ok {
+		t.Error("a forgotten TV stays")
+	}
+	b.Forget(99) // unknown: nothing happens
+}
