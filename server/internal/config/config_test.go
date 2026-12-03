@@ -81,3 +81,12 @@ func TestConfigProbeTiles(t *testing.T) {
 		t.Errorf("unset = %q", c.ProbeTiles)
 	}
 }
+
+func TestConfigWatchDir(t *testing.T) {
+	t.Setenv("TVLIVE_DB", "/tmp/x.db")
+	t.Setenv("TVLIVE_WATCH_DIR", " /watch ")
+	c, err := Load()
+	if err != nil || c.WatchDir != "/watch" {
+		t.Errorf("WatchDir = %q %v", c.WatchDir, err)
+	}
+}

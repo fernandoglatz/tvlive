@@ -86,3 +86,53 @@ test('webOS pointer show/hide events are not keys to report', () => {
     assert.deepEqual([1536, 1537, 412].map((c) => lg.ignoredKey(c)), [true, true, false]);
     assert.equal(Platform.detect({ tizen: {} }).ignoredKey(1536), false);
 });
+
+const UA = {
+    chromeAndroid: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+    safariIphone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+    firefoxLinux: 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0',
+    edgeWindows: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
+    chromeMac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+};
+
+const browserRoot = (extra) => Object.assign({ TvLiveWatch: { version: '0.9.0' }, navigator: { userAgent: UA.firefoxLinux, language: 'pt-BR' },
+    location: { href: '/watch/' } }, extra || {});
+
+test('detects the browser only on the web player page', () => {
+    assert.equal(Platform.detect({ navigator: { userAgent: UA.firefoxLinux } }), null, 'a plain page is not the player');
+    assert.equal(Platform.detect(browserRoot()).name, 'browser');
+    assert.equal(Platform.detect(browserRoot({ tizen: {} })).name, 'tizen', 'a TV stays a TV');
+});
+
+test('browser keys', () => {
+    const p = Platform.detect(browserRoot());
+    assert.deepEqual([33, 34, 27, 8, 70, 71, 49, 37, 13, 65].map((c) => p.keyName(c)),
+        ['ChannelUp', 'ChannelDown', 'Back', 'Back', 'Fullscreen', 'Guide', '1', 'ArrowLeft', 'Enter', undefined]);
+    assert.equal(p.isBackKey(27), true);
+    assert.equal(p.isBackKey(8), true);
+    assert.equal(p.isBackKey(13), false);
+    assert.equal(p.ignoredKey(27), false);
+});
+
+test('browser label from the user agent', () => {
+    const label = Platform.browserLabel;
+    assert.equal(label(UA.chromeAndroid), 'Chrome · Android');
+    assert.equal(label(UA.safariIphone), 'Safari · iOS');
+    assert.equal(label(UA.firefoxLinux), 'Firefox · Linux');
+    assert.equal(label(UA.edgeWindows), 'Edge · Windows');
+    assert.equal(label(UA.chromeMac), 'Chrome · Mac');
+    assert.equal(label(''), 'Browser · Browser');
+    assert.equal(Platform.detect(browserRoot({ navigator: { userAgent: UA.chromeAndroid } })).label(), 'Chrome · Android');
+});
+
+test('browser device, version, start and exit', async () => {
+    const root = browserRoot();
+    const p = Platform.detect(root);
+    assert.equal(p.appVersion(), '0.9.0');
+    assert.deepEqual(plain(p.device()), { platform: 'Browser', model: 'Firefox · Linux', language: 'pt-BR' });
+    p.setup();
+    await p.start();
+    p.exit();
+    assert.equal(root.location.href, '/', 'exit goes back to the admin');
+    assert.equal(Platform.detect(browserRoot({ TvLiveWatch: {} })).appVersion(), null);
+});

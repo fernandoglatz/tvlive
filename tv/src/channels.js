@@ -164,9 +164,9 @@
         return Math.max(0, Math.min(start, length - rows));
     }
 
-    var MENU = ['search', 'favorites', 'tvs', 'all'];
+    var MENU = ['search', 'favorites', 'recent', 'tvs', 'all'];
 
-    // ListNav: the list overlay's columns. Left: a menu (search, favorites, other TVs, all channels);
+    // ListNav: the list overlay's columns. Left: a menu (search, favorites, recent, other TVs, all channels);
     // middle: the channels of one group, each with a star in front ('star' focus: OK
     // stars or unstars that row); right: the groups. Only a window of rows is rendered
     // (view), so big lists stay cheap on the TV.

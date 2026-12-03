@@ -18,21 +18,30 @@
     platform.setup();
     // Per-platform styles (ui.css): e.g. webOS hides the video under the loading screen.
     root.document.documentElement.className += ' ' + platform.name;
+    // The web player (a browser): screen fitting, touch, no direct playback (web.js).
+    var web = platform.name === 'browser' ? root.TvLive.Web : null;
+    // MediaSource on a blob URL; in a browser without it, iPhone's ManagedMediaSource.
+    var media = web ? web.mediaSource(root) : null;
+    var noPlayback = web && !media; // e.g. iPhone before iOS 17.1
+    if (!media) {
+        media = { ctor: root.MediaSource, attach: function (v, ms) { v.src = root.URL.createObjectURL(ms); } };
+    }
 
     var codecs = [];
     for (var c = 0; c < CANDIDATE_CODECS.length; c++) {
         var mime = (CANDIDATE_CODECS[c].indexOf('mp4a') === 0 ? 'audio' : 'video') + '/mp4; codecs="' + CANDIDATE_CODECS[c] + '"';
-        if (root.MediaSource && root.MediaSource.isTypeSupported(mime)) {
+        if (media.ctor && media.ctor.isTypeSupported(mime)) {
             codecs.push(CANDIDATE_CODECS[c]);
         }
     }
 
     var doc = root.document;
-    var mse = root.TvLive.MsePlayer.create(doc.getElementById('cam'), root.WebSocket, root.MediaSource, codecs,
-        function (ms) { return root.URL.createObjectURL(ms); });
+    var mse = root.TvLive.MsePlayer.create(doc.getElementById('cam'), root.WebSocket, media.ctor, codecs, media.attach);
     // Direct playback (channels without go2rtc, or that fail through it): Samsung's
     // AVPlay, or a plain <video> elsewhere.
-    var av = platform.name === 'tizen' ?
+    // A browser cannot play playlist addresses itself: everything goes through go2rtc.
+    var av = web ? web.noDirect(function (fn, ms) { return root.setTimeout(fn, ms); }) :
+        platform.name === 'tizen' ?
         root.TvLive.AvPlayer.create(root.webapis.avplay, { width: 1920, height: 1080 }, { bufferSeconds: 2 }) :
         root.TvLive.HtmlPlayer.create(doc.getElementById('direct'));
     var engines = root.TvLive.Player.create(mse, av);
@@ -59,7 +68,14 @@
     var t = root.TvLive.I18n.create(lang);
     doc.documentElement.lang = lang === 'pt' ? 'pt-BR' : 'en';
 
-    if (!SERVER) {
+    if (noPlayback) {
+        var why = doc.getElementById('message');
+        why.textContent = t('msg.noPlayback');
+        why.style.display = '';
+        doc.getElementById('loading').style.display = 'none';
+        return;
+    }
+    if (!SERVER && !web) { // the web player talks to the server that served it
         var missing = doc.getElementById('message');
         missing.textContent = 'tvlive: no server address. Build the app with TVLIVE_SERVER=http://<server>:8080 (scripts/package-wgt.sh or package-webos.sh)';
         missing.style.display = '';
@@ -72,6 +88,14 @@
     var label = platform.label();
     // A channel that cannot start through go2rtc plays directly instead.
     mse.onError = function (what) {
+        if (web) {
+            // No direct playback to fall back to: a codec this browser lacks cannot play;
+            // anything else (the provider, ffmpeg starting) is retried.
+            if (app) {
+                app.playerError(web.cannotPlay(what) ? 'unsupported: ' + what : what);
+            }
+            return;
+        }
         if (engines.fallback()) {
             api.log(label + ' go2rtc failed (' + what + '): the channel plays directly, without rewind', 'warn')
                 .then(null, function () { /* best effort */ });
@@ -94,7 +118,9 @@
     var IME_CANCEL = 65385;
     search.addEventListener('input', function () { if (app) { app.searchInput(search.value); } });
     search.addEventListener('keydown', function (ev) {
-        if (ev.keyCode === IME_DONE || ev.keyCode === 13 || ev.keyCode === IME_CANCEL || platform.isBackKey(ev.keyCode)) {
+        var done = web ? web.searchDoneKey(ev.keyCode) : // Backspace edits the text there
+            ev.keyCode === IME_DONE || ev.keyCode === 13 || ev.keyCode === IME_CANCEL || platform.isBackKey(ev.keyCode);
+        if (done) {
             ev.preventDefault();
             if (app) {
                 app.searchDone();
@@ -106,7 +132,15 @@
 
     var keyName = platform.keyName;
     doc.addEventListener('keydown', function (ev) {
+        if (web && !web.keyAllowed(ev)) { // a text field's keys, or a browser shortcut
+            return;
+        }
         var name = keyName(ev.keyCode);
+        if (name === 'Fullscreen') {
+            ev.preventDefault();
+            toggleFullscreen();
+            return;
+        }
         if (name) {
             ev.preventDefault();
             if (app) {
@@ -136,7 +170,7 @@
     } catch (e) { /* not a Tizen TV */ }
     var lastReport = 0;
     doc.addEventListener('keydown', function (ev) {
-        if (keyName(ev.keyCode) || platform.ignoredKey(ev.keyCode) || !api.hasToken() || ev.timeStamp - lastReport < 300) {
+        if (web || keyName(ev.keyCode) || platform.ignoredKey(ev.keyCode) || !api.hasToken() || ev.timeStamp - lastReport < 300) {
             return;
         }
         lastReport = ev.timeStamp;
@@ -174,7 +208,7 @@
     });
 
     doc.addEventListener('visibilitychange', function () {
-        if (!app) {
+        if (!app || web) { // a hidden browser tab keeps playing
             return;
         }
         if (doc.hidden) {
@@ -205,6 +239,7 @@
             device: platform.device,
             numberEntry: root.TvLive.NumberEntry,
             storage: root.localStorage,
+            linkOnly: !!web, // a browser is linked by the page, never with a code
             setTimeout: timeout,
             clearTimeout: clear,
             exit: platform.exit,
@@ -214,12 +249,127 @@
         app.start();
         probe();
     }
-    platform.start().then(boot, boot);
-    timeout(boot, PLATFORM_WAIT_MS);
+    if (web) {
+        webSetup();
+        // The browser links itself to the signed-in account (the page's session) first;
+        // a token another account linked is dropped first.
+        web.forAccount(root.localStorage, root.TvLiveWatch && root.TvLiveWatch.account);
+        var go = function () { platform.start().then(boot, boot); };
+        if (api.hasToken()) {
+            go();
+        } else {
+            api.link(platform.label()).then(go, function () {
+                var m = doc.getElementById('message');
+                m.textContent = t('msg.offline');
+                m.style.display = '';
+                doc.getElementById('loading').style.display = 'none';
+            });
+        }
+    } else {
+        platform.start().then(boot, boot);
+        timeout(boot, PLATFORM_WAIT_MS);
+    }
+
+    // Full screen on or off (F, a double tap); phones turn sideways where allowed.
+    function toggleFullscreen() {
+        var el = doc.documentElement;
+        var exit = doc.exitFullscreen || doc.webkitExitFullscreen;
+        var enter = el.requestFullscreen || el.webkitRequestFullscreen;
+        try {
+            if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+                exit.call(doc);
+                return;
+            }
+            if (!enter) {
+                return; // iPhone: no full screen for pages
+            }
+            var p = enter.call(el);
+            var lock = function () {
+                var o = root.screen && root.screen.orientation;
+                if (o && o.lock) {
+                    o.lock('landscape').then(null, function () { /* not allowed here */ });
+                }
+            };
+            if (p && p.then) {
+                p.then(lock, function () { /* refused */ });
+            } else {
+                lock();
+            }
+        } catch (e) { /* not supported */ }
+    }
+
+    // The web player's page: the canvas scaled to the window, touch gestures, and the
+    // sound button when the browser made playback start muted.
+    function webSetup() {
+        var body = doc.body;
+        function fit() {
+            // The visible area (phones: the visual viewport, without the browser's bars).
+            var vv = root.visualViewport;
+            var f = web.fit(vv ? vv.width : root.innerWidth, vv ? vv.height : root.innerHeight);
+            body.style.transform = 'translate(' + f.x + 'px,' + f.y + 'px) scale(' + f.scale + ')';
+        }
+        fit();
+        root.addEventListener('resize', fit);
+        root.addEventListener('orientationchange', fit);
+        if (root.visualViewport) {
+            root.visualViewport.addEventListener('resize', fit);
+        }
+
+        var listEl = doc.getElementById('list');
+        var touch = web.gestures({
+            tap: function () { /* the click that follows acts */ },
+            doubleTap: toggleFullscreen,
+            swipe: function (dy) { if (app) { app.key(dy < 0 ? 'ChannelUp' : 'ChannelDown'); } },
+            scroll: function (dy) { if (app) { app.wheel(-dy); } },
+            listOpen: function () { return listEl.style.display !== 'none'; }
+        }, function () { return new Date().getTime(); });
+        function one(ev) { return ev.touches && ev.touches.length === 1 ? ev.touches[0] : null; }
+        var tracking = false;
+        doc.addEventListener('touchstart', function (ev) {
+            var p = one(ev);
+            tracking = !!p;
+            if (p) {
+                touch.start(p.clientX, p.clientY);
+            }
+        }, { passive: true });
+        doc.addEventListener('touchmove', function (ev) {
+            var p = one(ev);
+            if (tracking && p) {
+                touch.move(p.clientX, p.clientY);
+            } else {
+                tracking = false; // a second finger: not a gesture of ours
+            }
+        }, { passive: true });
+        doc.addEventListener('touchend', function (ev) {
+            var p = ev.changedTouches && ev.changedTouches[0];
+            if (tracking && p) {
+                touch.end(p.clientX, p.clientY);
+            }
+            tracking = false;
+        }, { passive: true });
+
+        var sound = doc.getElementById('sound');
+        mse.onMuted = function () { sound.style.display = ''; };
+        function unmute() {
+            if (sound.style.display === 'none') {
+                return;
+            }
+            sound.style.display = 'none';
+            mse.unmute();
+        }
+        sound.addEventListener('click', function (ev) {
+            ev.stopPropagation(); // the click is for the sound, not the list
+            unmute();
+        });
+        // Any click, tap or key counts as the interaction browsers wait for.
+        doc.addEventListener('mousedown', unmute, true);
+        doc.addEventListener('touchend', unmute, true);
+        doc.addEventListener('keydown', unmute, true);
+    }
 
     // Decoder probe: only when the server lists probe tiles (TVLIVE_PROBE_TILES).
     function probe() {
-        if (api.hasToken()) {
+        if (!web && api.hasToken()) {
             api.info().then(function (info) {
                 if (!info || !info.probeTiles || !info.probeTiles.length) {
                     return;
@@ -232,8 +382,7 @@
                     tiles: info.probeTiles,
                     setTimeout: timeout,
                     createPlayer: function (video) {
-                        return root.TvLive.MsePlayer.create(video, root.WebSocket, root.MediaSource, codecs,
-                            function (ms) { return root.URL.createObjectURL(ms); });
+                        return root.TvLive.MsePlayer.create(video, root.WebSocket, media.ctor, codecs, media.attach);
                     },
                     report: report,
                     done: function () {

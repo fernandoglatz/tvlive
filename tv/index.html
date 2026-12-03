@@ -8,8 +8,8 @@
 </head>
 <body>
 <object id="av" type="application/avplayer"></object>
-<video id="cam"></video>
-<video id="direct"></video>
+<video id="cam" playsinline></video>
+<video id="direct" playsinline></video>
 <div id="loading"><div class="spinner"></div><div class="text" data-i18n="loading">Carregando…</div><div id="loading-channel"></div></div>
 
 <div id="pairing" style="display:none">
@@ -29,6 +29,7 @@
 <div id="digits" style="display:none"></div>
 <div id="shift" style="display:none"><span class="mark">&#9664;&#9664;</span><span id="shift-text"></span></div>
 <div id="message" style="display:none"></div>
+<button id="sound" type="button" style="display:none" data-i18n="sound.on">Clique para ativar o som</button>
 <div id="info" style="display:none">
   <div class="clock"><span id="clock-time"></span><span id="clock-date"></span></div>
   <div class="head"><span id="guide-head"></span><span data-i18n="epg.title">Guia</span></div>
@@ -85,6 +86,7 @@
 <script src="src/app.js"></script>
 <script src="src/probe.js"></script>
 <script src="src/platform.js"></script>
+<script src="src/web.js"></script>
 <script src="src/main.js"></script>
 </body>
 </html>

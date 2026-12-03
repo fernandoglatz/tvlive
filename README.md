@@ -11,6 +11,28 @@ channel switching, favorites, a program guide (XMLTV) and an admin page to organ
   the browser's video element on LG).
 - `deploy/`: Docker Compose examples (standalone, or behind Traefik with an OAuth proxy).
 
+![The channel list on the TV: menu, channels, groups and the program guide](docs/images/tv-list.jpg)
+
+## Screenshots
+
+All channels, programmes, TVs and accounts below are made up.
+
+**On the TV** (1920×1080):
+
+| Changing channel | Outras TVs: what each other TV watches |
+| --- | --- |
+| ![The channel banner over the picture](docs/images/tv-banner.jpg) | ![The list of other TVs, each tagged with its name](docs/images/tv-other-tvs.jpg) |
+
+**The admin** (`/`, behind sign-in):
+
+| Channels: order, visibility, favorites, guide | TVs: what each one plays, live |
+| --- | --- |
+| ![The Channels page](docs/images/admin-channels.png) | ![The TVs page](docs/images/admin-tvs.png) |
+| **A TV's history:** time per channel and sessions | **Change a TV's channel** from the page |
+| ![The history dialog of a TV](docs/images/admin-history.png) | ![The channel picker of a TV](docs/images/admin-change-channel.png) |
+
+The [web player](#the-web-player) shows the same TV app in a browser.
+
 ## Quick start
 
 ```sh
@@ -76,6 +98,8 @@ On the TV:
   the list).
 - **OK:** the list (menu, channels, groups, guide). **←** on a channel reaches its ☆:
   OK there adds or removes the favorite.
+- **Recentes** (in the list's menu): the last 10 channels this TV played, newest first (channels
+  zapped past in under 10 s are left out).
 - **Outras TVs** (in the list's menu): every other TV with what it is watching, or watched last
   when it is off; OK on one watches the same.
 - **Back:** the previous channel; twice: exit.
@@ -91,6 +115,14 @@ On the TV:
 Lists the paired TVs: online or not, what each one is watching, and its app version. The ⓘ
 button shows what the TV reported when the app last started: model, firmware, Tizen version,
 IP and MAC address, connection (Wi-Fi network), gateway, DNS and DUID.
+
+- **✎ next to the name:** rename the TV (the other TVs see the new name at once).
+- **Change channel** (online TVs): pick a channel by name or number; the TV tunes it and says
+  who changed it. When the playlist's channels at once are all in use, the page asks before
+  taking the place from the other TV.
+- **History:** what the TV played, when and for how long, and the time per channel, for the
+  last 24 hours, 7, 30 or 90 days. Kept for 90 days; channels zapped past in under 10 s are
+  left out. A TV that loses power ends its session at its last contact with the server.
 
 ### Logs
 
@@ -126,6 +158,28 @@ ffmpeg:
 ```
 
 and `TVLIVE_GO2RTC_INPUT=tvlive` for tvlive.
+
+## The web player
+
+**Watch** in the admin's top bar (`/watch/`) opens the TV app in the browser: the same list,
+groups, favorites, guide, Recentes, Outras TVs and rewind. The first visit links the browser to
+your account as one more TV (no code to type): it shows on the TVs page, where it can be
+renamed or revoked, and takes a playlist's "channels at once" place like a TV.
+
+- **Keys:** arrows, Enter (OK), Esc or Backspace (Back), PageUp/PageDown (CH+/CH−), digits,
+  G (guide), F (full screen). **Mouse:** as the LG pointer: hover, click, wheel.
+- **Touch:** tap opens or closes the list and picks; swipe over the list scrolls it; swipe up or
+  down on the picture changes channel; double-tap goes full screen (landscape on Android).
+- **Browsers:** Chrome, Edge and Firefox on computers, Chrome on Android, Safari on iPhone and
+  iPad from iOS 17.1.
+- Everything plays through go2rtc, so **playlist channels need `GO2RTC_URL`**: browsers cannot
+  play the playlists' own `.ts` addresses. go2rtc passes the video through: a channel whose
+  video the browser cannot decode (MPEG-2; HEVC on most browsers) says so.
+- Browsers block sound until you click or tap the page: the picture then plays muted with a
+  **Click for sound** button.
+
+The Docker image includes the player. Running the binary yourself, point `TVLIVE_WATCH_DIR` at the
+repository's `tv/` folder.
 
 ## Signing in
 
@@ -164,6 +218,7 @@ and favorites belong to the account.
 | `TVLIVE_LAN_BASE_URL` | address the TV used | where TVs open camera streams (`/api/ws`); with trusted proxies set, a TV that connects straight to tvlive (not through the proxy) gets the address it used |
 | `GO2RTC_URL`, `GO2RTC_USER`, `GO2RTC_PASS` | | go2rtc API, for camera sources and streams |
 | `TVLIVE_GO2RTC_INPUT` | | an ffmpeg input template from go2rtc's config, for channels (see above) |
+| `TVLIVE_WATCH_DIR` | `/watch` in the image | the TV app's folder, served as the web player at `/watch/` |
 | `TZ` | `UTC` | time zone for times shown in the admin |
 
 ## How it fits together
@@ -173,9 +228,14 @@ TV app ──► tvlive  /api/tv/*  pairing, channel list, favorites, guide (TV 
                    /api/ws    cameras and channels: token checked, passed through to go2rtc
 TV app ──► M3U stream URLs directly (without go2rtc, or as the fallback)
 Browser ─► tvlive  admin pages (built-in accounts, or an OAuth proxy in front)
+                   /watch/    the web player: the TV app, linked as a TV of the account
 ```
 
 ## Development
+
+The Docker image is built from the repository root (`docker build -f server/Dockerfile .`): it
+takes the server and the TV app. To run the server with the web player:
+`cd server && TVLIVE_WATCH_DIR=../tv TVLIVE_DB=/tmp/tvlive.db go run .`
 
 ```sh
 cd server && go test ./... && go vet ./...

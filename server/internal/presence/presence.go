@@ -44,12 +44,16 @@ type Watch struct {
 }
 
 // Notice tells a TV that another one took its channel's place, or, with Follow, that a
-// TV it shared the channel with changed it and this one follows.
+// TV it shared the channel with changed it and this one follows, or, with Remote, that
+// someone in the admin (By) changed its channel; Force then takes the playlist's place
+// from other TVs, as the admin confirmed.
 type Notice struct {
 	By        string `json:"by"`
 	ChannelID int64  `json:"channelId"`
 	Channel   string `json:"channel"`
 	Follow    bool   `json:"follow,omitempty"`
+	Remote    bool   `json:"remote,omitempty"`
+	Force     bool   `json:"force,omitempty"`
 }
 
 type entry struct {
@@ -273,6 +277,23 @@ func (b *Board) released(victims []Watch) bool {
 		}
 	}
 	return true
+}
+
+// Send gives TV id a notice and wakes its long-poll (no waiting, unlike TakeOver).
+func (b *Board) Send(id int64, n Notice) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.tvs == nil {
+		b.tvs = map[int64]*entry{}
+	}
+	e := b.tvs[id]
+	if e == nil { // kept for its next poll, without marking it online
+		e = &entry{wake: make(chan struct{})}
+		b.tvs[id] = e
+	}
+	e.notice = &n
+	close(e.wake)
+	e.wake = make(chan struct{})
 }
 
 // Wake is closed when a notice for TV id arrives (for its long-poll).

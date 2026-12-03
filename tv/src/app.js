@@ -54,7 +54,8 @@
         var guide = null;        // {name, number, loading, failed, programmes} of the highlighted channel
         var guideSeq = 0;        // bumps on every cursor move; late guide answers check it
         var guideCache = {};     // channel id → {at, programmes}
-        var mode = 'all';        // list overlay contents: 'all' | 'favorites' | 'tvs' | 'search'
+        var mode = 'all';        // list overlay contents: 'all' | 'favorites' | 'recent' | 'tvs' | 'search'
+        var recentIds = [];      // the channels this TV played last (ids, newest first), from the server
         var others = [];         // the other TVs: [{tv, online, playing, channelId, channel}]
         var othersId = 0;        // bumps when Outras TVs is shown again; stale refreshes stop
         var query = '';          // search text
@@ -259,6 +260,41 @@
             }, FOLLOW_MSG_MS);
         }
 
+        // Someone changed this TV's channel in the admin: close what is open, tune it (force:
+        // they already agreed to take the playlist's place) and say who did.
+        function remoted(notice) {
+            var target = byId(notice.channelId);
+            if (!target) {
+                ui.message(t('msg.remoteMissing', { channel: notice.channel }));
+                return;
+            }
+            if (choice) {
+                choice = null;
+                ui.hideChoice();
+            }
+            if (exitChoice !== null) {
+                exitChoice = null;
+                ui.hideExit();
+            }
+            if (nav && ui.isListOpen()) {
+                closeList();
+            }
+            zapFavorites = false;
+            var cur = chs.current();
+            if (!cur || cur.number !== target.number || cur.url !== playingUrl) {
+                if (chs.byNumber(target.number)) {
+                    playCurrent(!!notice.force);
+                }
+            }
+            ui.notice(t('remote.changed', { by: notice.by, channel: notice.channel }));
+            var id = ++followMsgId;
+            deps.setTimeout(function () {
+                if (id === followMsgId) {
+                    ui.clearNotice();
+                }
+            }, FOLLOW_MSG_MS);
+        }
+
         function openChoice(dialog, pick) {
             if (nav && ui.isListOpen()) {
                 closeList();
@@ -299,7 +335,9 @@
                 }
                 var v = r.version;
                 if (r.notice) {
-                    if (r.notice.follow) {
+                    if (r.notice.remote) {
+                        remoted(r.notice);
+                    } else if (r.notice.follow) {
                         followed(r.notice);
                     } else {
                         taken(r.notice);
@@ -321,7 +359,23 @@
             });
         }
 
+        // A browser (the web player) is linked by the page, never with a code: when its
+        // token is gone or revoked it stops and says how to link it again.
+        function unlinked() {
+            watchId++;
+            pairingId++;
+            chs = null;
+            playingUrl = null;
+            player.stop();
+            ui.hideLoading();
+            ui.message(t('msg.unlinked'));
+        }
+
         function pair() {
+            if (deps.linkOnly) {
+                unlinked();
+                return;
+            }
             watchId++; // a revoked or re-pairing TV stops watching
             var id = ++pairingId;
             chs = null;
@@ -486,6 +540,16 @@
             if (mode === 'favorites') {
                 return list.filter(function (c) { return c.favorite; });
             }
+            if (mode === 'recent') {
+                var recent = [];
+                for (var r = 0; r < recentIds.length; r++) {
+                    var rc = byId(recentIds[r]);
+                    if (rc) {
+                        recent.push(rc);
+                    }
+                }
+                return recent;
+            }
             if (mode === 'tvs') {
                 // One row per other TV: the channel it plays, or played last when off, tagged
                 // with the TV's name; a TV with no channel (or one this TV lacks) has no row.
@@ -531,7 +595,8 @@
                 }
             }
             var menuAt = nav ? nav.menuIndex() : 0;
-            var flat = mode === 'favorites' ? t('list.favorites') : mode === 'tvs' ? t('list.tvs') : null;
+            var flat = mode === 'favorites' ? t('list.favorites') : mode === 'recent' ? t('list.recent') :
+                mode === 'tvs' ? t('list.tvs') : null;
             nav = deps.listNav.create(items, at, flat ? { flat: flat } : null);
             nav.setMenu(menuAt);
             updateGuide(true);
@@ -611,6 +676,24 @@
             if (next === 'tvs') {
                 othersLoop(++othersId);
             }
+            if (next === 'recent') {
+                loadRecent();
+            }
+        }
+
+        // Recentes: the server keeps what this TV played; asked each time the list is shown.
+        function loadRecent() {
+            if (!api.recent) {
+                return;
+            }
+            api.recent().then(function (ids) {
+                recentIds = ids || [];
+                if (nav && ui.isListOpen() && mode === 'recent') {
+                    nav.reload(itemsFor());
+                    updateGuide(false);
+                    drawList();
+                }
+            }, function () { /* keep what we have */ });
         }
 
         // While Outras TVs is shown, what the other TVs play is asked again every few seconds.
@@ -727,7 +810,7 @@
             drawList();
         }
 
-        // A menu item under the cursor (Favoritos / Outras TVs / Todos os canais) shows its
+        // A menu item under the cursor (Favoritos / Recentes / Outras TVs / Todos os canais) shows its
         // list at once; true when it did (and drew it).
         function hoverMenu() {
             var view = nav.view(1);
@@ -735,7 +818,7 @@
                 return false;
             }
             var hovered = view.menu.items.filter(function (m) { return m.selected; })[0].id;
-            if ((hovered === 'favorites' || hovered === 'tvs' || hovered === 'all') && hovered !== mode) {
+            if ((hovered === 'favorites' || hovered === 'recent' || hovered === 'tvs' || hovered === 'all') && hovered !== mode) {
                 switchMode(hovered, true);
                 return true;
             }
@@ -873,7 +956,7 @@
             armIdle();
         }
 
-        // The list menu: search, favorites, what the other TVs watch, every channel.
+        // The list menu: search, favorites, recent channels, what the other TVs watch, every channel.
         function menu(id) {
             if (id === 'search') {
                 searching = true;
@@ -881,7 +964,7 @@
                 drawList();
                 return;
             }
-            switchMode(id === 'favorites' || id === 'tvs' ? id : 'all', false);
+            switchMode(id === 'favorites' || id === 'recent' || id === 'tvs' ? id : 'all', false);
         }
 
         // Stars or unstars a row of the list (OK on its star): shown at once, undone if
@@ -1048,6 +1131,14 @@
                 api.log(line, 'error').then(null, function () {});
             }
             ui.hideLoading();
+            if (String(what).indexOf('unsupported') === 0) {
+                // Cannot play in this browser (no go2rtc for it, or a codec it lacks): no retry;
+                // its go2rtc connection closes and the playlist place is freed.
+                player.stop();
+                tell(0);
+                ui.message(t('msg.browserUnsupported'));
+                return;
+            }
             ui.message(t('msg.noSignal', { what: what }));
             deps.setTimeout(function () {
                 if (failed && failed === playingUrl) {

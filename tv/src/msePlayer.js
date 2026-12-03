@@ -45,11 +45,14 @@
         return out;
     }
 
-    // create(video, WebSocketCtor, MediaSourceCtor, codecs, createObjectURL, now)
-    function create(video, WebSocketCtor, MediaSourceCtor, codecs, createObjectURL, now) {
+    // create(video, WebSocketCtor, MediaSourceCtor, codecs, attach, now): attach(video, ms)
+    // puts the media source on the video (a blob URL; srcObject for iPhone's
+    // ManagedMediaSource). onMuted() is called when playback had to start muted (sound
+    // refused until the person interacts); unmute() then brings the sound back.
+    function create(video, WebSocketCtor, MediaSourceCtor, codecs, attach, now) {
         now = now || function () { return new Date().getTime(); };
         var session = null;
-        var self = { onError: null, onStarted: null };
+        var self = { onError: null, onStarted: null, onMuted: null };
 
         // The first frame of a session is on screen: tell the app once per session.
         if (typeof video.addEventListener === 'function') {
@@ -268,6 +271,9 @@
                                 return;
                             }
                             video.muted = true;
+                            if (typeof self.onMuted === 'function') {
+                                self.onMuted();
+                            }
                             var retry = video.play();
                             if (retry && retry.catch) {
                                 retry.catch(function () { /* surfaces as no picture */ });
@@ -292,6 +298,9 @@
                 try { s.ms.endOfStream(); } catch (e) { /* ignore */ }
             }
             video.removeAttribute('src');
+            if (video.srcObject) {
+                video.srcObject = null;
+            }
             try { video.load(); } catch (e) { /* ignore */ }
         }
 
@@ -306,7 +315,7 @@
 
             s.ms = new MediaSourceCtor();
             s.ms.addEventListener('sourceopen', function () { createBuffer(s); });
-            video.src = createObjectURL(s.ms);
+            attach(video, s.ms);
 
             s.ws = new WebSocketCtor(url);
             s.ws.binaryType = 'arraybuffer';
@@ -372,6 +381,14 @@
 
         self.play = play;
         self.stop = stop;
+        // unmute(): sound on after a muted start (call it from a click, tap or key).
+        self.unmute = function () {
+            video.muted = false;
+            var p = video.play();
+            if (p && p.catch) {
+                p.catch(function () { /* still refused: stays as it was */ });
+            }
+        };
         self.stats = stats;
         self.seekBy = seekBy;
         self.status = status;

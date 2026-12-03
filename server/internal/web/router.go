@@ -48,7 +48,7 @@ type Server struct {
 	Cfg       config.Config
 	// EPG serves the program guide (nil: no guide).
 	EPG *epg.Service
-	// Now is the clock for the guide (default time.Now).
+	// Now is the clock for the guide and the TVs' history (default time.Now).
 	Now func() time.Time
 	// ChangesWait is how long /api/tv/changes holds a request open (default 10 s,
 	// below the TV client's timeout).
@@ -101,6 +101,7 @@ func NewRouter(s *Server) *gin.Engine {
 	tv.POST("/tune", s.tvTune)
 	tv.GET("/watching", s.tvWatching)
 	tv.GET("/others", s.tvOthers)
+	tv.GET("/recent", s.tvRecent)
 
 	r.GET("/auth/stream", func(c *gin.Context) { c.Status(s.Authz.Check(c.GetHeader("X-Forwarded-Uri"))) })
 	r.GET("/api/ws", s.cameraStream)
@@ -137,7 +138,16 @@ func NewRouter(s *Server) *gin.Engine {
 	admin.GET("/tvs", s.tvsPage)
 	admin.GET("/tvs/status", s.tvsStatus)
 	admin.POST("/tvs/approve", s.tvApprove)
+	admin.GET("/tvs/channels", s.tvsChannels)
 	admin.POST("/tvs/:id/revoke", s.tvRevoke)
+	admin.POST("/tvs/:id/rename", s.tvRename)
+	admin.POST("/tvs/:id/tune", s.tvRemoteTune)
+	admin.GET("/tvs/:id/history", s.tvHistory)
+	admin.GET("/watch", func(c *gin.Context) { c.Redirect(http.StatusMovedPermanently, "/watch/") })
+	admin.GET("/watch/", s.watchPage)
+	admin.GET("/watch/icon.png", s.watchIcon)
+	admin.GET("/watch/src/*path", s.watchFile)
+	admin.POST("/watch/link", s.watchLink)
 	admin.GET("/logs", s.logsPage)
 	admin.GET("/logs/data", s.logsData)
 	users := admin.Group("/users", s.localOnly)

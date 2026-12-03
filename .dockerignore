@@ -1,0 +1,13 @@
+.git
+.superpowers
+.code-review-graph
+.vscode
+local
+docs
+deploy
+tv/test
+tv/node_modules
+tv/scripts
+**/*.wgt
+**/*.ipk
+**/*.db

@@ -85,4 +85,19 @@ var migrations = []string{
 	ALTER TABLE tvs ADD COLUMN device_at INTEGER NOT NULL DEFAULT 0;`,
 	// 9: the channel each TV played last (shown on the other TVs while it is off).
 	`ALTER TABLE tvs ADD COLUMN last_channel INTEGER NOT NULL DEFAULT 0;`,
+	// 10: what each TV played and for how long (TVs page history, the TV's Recents).
+	// The channel's name is kept so the history outlives the channel.
+	`CREATE TABLE tv_history (
+		id         INTEGER PRIMARY KEY,
+		tv_id      INTEGER NOT NULL REFERENCES tvs(id) ON DELETE CASCADE,
+		channel_id INTEGER NOT NULL,
+		channel    TEXT    NOT NULL,
+		started_at INTEGER NOT NULL,
+		ended_at   INTEGER NOT NULL,
+		open       INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX tv_history_tv ON tv_history(tv_id, ended_at);
+	CREATE INDEX tv_history_ended ON tv_history(ended_at);`,
+	// 11: what a TV is: a television ('tv') or a web browser linked from /watch ('browser').
+	`ALTER TABLE tvs ADD COLUMN kind TEXT NOT NULL DEFAULT 'tv';`,
 }

@@ -5,7 +5,9 @@
 # TVLIVE_SERVER=http://<this machine>:8080 (see the README).
 services:
   tvlive:
-    build: ../server
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
     image: tvlive:local
     restart: unless-stopped
     env_file: .env

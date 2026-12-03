@@ -158,6 +158,7 @@ td form{display:inline-flex;align-items:center;gap:4px;margin:0}
     <a href="/"{{if eq .Page "channels"}} aria-current="page"{{end}}><span class="icon">format_list_numbered</span><span class="label">{{t .Lang "nav.channels"}}</span></a>
     <a href="/sources"{{if eq .Page "sources"}} aria-current="page"{{end}}><span class="icon">dns</span><span class="label">{{t .Lang "nav.sources"}}</span></a>
     <a href="/tvs"{{if eq .Page "tvs"}} aria-current="page"{{end}}><span class="icon">tv</span><span class="label">{{t .Lang "nav.tvs"}}</span></a>
+    <a href="/watch/"><span class="icon">live_tv</span><span class="label">{{t .Lang "nav.watch"}}</span></a>
     <a href="/logs"{{if eq .Page "logs"}} aria-current="page"{{end}}><span class="icon">receipt_long</span><span class="label">{{t .Lang "nav.logs"}}</span></a>
     {{if .LocalAuth}}<a href="/users"{{if eq .Page "users"}} aria-current="page"{{end}}><span class="icon">group</span><span class="label">{{t .Lang "nav.users"}}</span></a>{{end}}
   </nav>{{end}}

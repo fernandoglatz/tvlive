@@ -109,13 +109,14 @@ func (s *Server) tvChannels(c *gin.Context) {
 		return
 	}
 	_ = s.Store.TouchTV(tv.ID, time.Now())
-	list := channels.BuildTVList(chs, s.lanBase(c.Request), token, names)
+	base := s.streamBase(c.Request, tv)
+	list := channels.BuildTVList(chs, base, token, names)
 	byID := make(map[int64]store.Channel, len(chs))
 	for _, ch := range chs {
 		byID[ch.ID] = ch
 	}
 	guide, now := s.EPG.Guide(), s.now()
-	lan := s.lanBase(c.Request)
+	lan := base
 	for i := range list {
 		list[i].Favorite = favs[list[i].ID]
 		if ch, ok := byID[list[i].ID]; ok && ch.Kind == "stream" {
@@ -142,6 +143,10 @@ func (s *Server) tvChanges(c *gin.Context) {
 	}
 	s.Presence.PollStart(tv.ID, tv.Name) // online while this poll is open
 	defer s.Presence.PollEnd(tv.ID)
+	// Each poll confirms that the TV still plays what it played (its history).
+	if err := s.Store.TouchPlay(tv.ID, s.now()); err != nil {
+		s.Logs.Add(logs.Warn, "", fmt.Sprintf("TV %q: history: %v", tv.Name, err))
+	}
 	since, _ := strconv.ParseUint(c.Query("since"), 10, 64)
 	wait := s.ChangesWait
 	if wait <= 0 {
@@ -195,7 +200,7 @@ func (s *Server) tvTune(c *gin.Context) {
 		return
 	}
 	if body.ChannelID == 0 {
-		s.Presence.Play(tv.ID, tv.Name, presence.Playing{})
+		s.played(tv, presence.Playing{}) // stopped: closes its history session too
 		c.Status(http.StatusNoContent)
 		return
 	}
@@ -247,12 +252,15 @@ func (s *Server) tvTune(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-// played records what a TV plays now, and keeps it as its last channel (for Outras TVs
-// while it is off).
+// played records what a TV plays now, keeps it as its last channel (for Outras TVs
+// while it is off) and in its history.
 func (s *Server) played(tv store.TV, p presence.Playing) {
 	s.Presence.Play(tv.ID, tv.Name, p)
 	if err := s.Store.SetTVLastChannel(tv.ID, p.ChannelID); err != nil {
 		s.Logs.Add(logs.Warn, "", fmt.Sprintf("TV %q: keep last channel: %v", tv.Name, err))
+	}
+	if err := s.Store.RecordPlay(tv.ID, p.ChannelID, p.Name, s.now()); err != nil {
+		s.Logs.Add(logs.Warn, "", fmt.Sprintf("TV %q: history: %v", tv.Name, err))
 	}
 }
 

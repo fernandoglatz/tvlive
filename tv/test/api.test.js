@@ -211,3 +211,47 @@ test('log sends the level; others lists every other TV', async () => {
     const broken = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/others': [500, {}] }, []), memoryStorage({ 'tvlive.token': 't' }));
     await assert.rejects(broken.others(), (e) => e.code === 'server');
 });
+
+test('recent lists the channels this TV played last, with the bearer token', async () => {
+    const seen = [];
+    const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/recent': [200, [14, 13]] }, seen), memoryStorage({ 'tvlive.token': 't' }));
+    assert.deepEqual(plain(await api.recent()), [14, 13]);
+    assert.equal(seen[0].headers.Authorization, 'Bearer t');
+    const storage = memoryStorage({ 'tvlive.token': 't' });
+    const gone = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/recent': [401, {}] }, []), storage);
+    await assert.rejects(gone.recent(), (e) => e.code === 'unpaired');
+    assert.equal(storage.getItem('tvlive.token'), null, 'a revoked token is forgotten');
+    const old = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/recent': [404, { error: 'no' }] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    await assert.rejects(old.recent(), (e) => e.code === 'server', 'an older server without Recentes');
+});
+
+test('changes carries a channel change made in the admin', async () => {
+    const notice = { by: 'ana@example.com', channelId: 14, channel: 'Globo News', remote: true, force: true };
+    const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/changes?since=1': [200, { version: '2', notice }] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    const r = await api.changes('1');
+    assert.deepEqual(plain(r.notice), notice);
+});
+
+test('link stores the token of a new browser TV', async () => {
+    const seen = [];
+    const storage = memoryStorage();
+    const api = Api.create('', fakeXhr({ 'POST /watch/link': [200, { token: 'abc' }] }, seen), storage);
+    assert.equal(api.hasToken(), false);
+    await api.link('Chrome · Linux');
+    assert.equal(api.hasToken(), true);
+    assert.equal(storage.getItem('tvlive.token'), 'abc');
+    assert.equal(seen[0].url, '/watch/link', 'same origin: the web player page');
+    assert.deepEqual(JSON.parse(seen[0].body), { label: 'Chrome · Linux' });
+    assert.equal(seen[0].headers.Authorization, undefined, 'the session cookie signs it in, not a token');
+});
+
+test('link rejects when the server refuses or cannot be reached', async () => {
+    const storage = memoryStorage();
+    const refused = Api.create('', fakeXhr({ 'POST /watch/link': [403, {}] }, []), storage);
+    await assert.rejects(refused.link('x'), (e) => e.code === 'server');
+    const empty = Api.create('', fakeXhr({ 'POST /watch/link': [200, {}] }, []), storage);
+    await assert.rejects(empty.link('x'), (e) => e.code === 'server');
+    const down = Api.create('', fakeXhr({ 'POST /watch/link': 'network' }, []), storage);
+    await assert.rejects(down.link('x'), (e) => e.code === 'network');
+    assert.equal(storage.getItem('tvlive.token'), null);
+});

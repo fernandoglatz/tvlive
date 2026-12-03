@@ -192,7 +192,47 @@
         };
     }
 
-    // detect(w): the platform the app runs on, null when neither (tests, a browser).
+    // --- A web browser (the web player, /watch/ on the server) -------------------
+
+    var BROWSER_KEYS = { 37: 'ArrowLeft', 38: 'ArrowUp', 39: 'ArrowRight', 40: 'ArrowDown', 13: 'Enter',
+        27: 'Back', 8: 'Back', 33: 'ChannelUp', 34: 'ChannelDown', 71: 'Guide', 70: 'Fullscreen' };
+
+    // browserLabel(ua): "Chrome · Android" from a user agent, as the browser's TV name.
+    function browserLabel(ua) {
+        ua = String(ua || '');
+        var name = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' :
+            /Safari\//.test(ua) ? 'Safari' : 'Browser';
+        var os = /Android/.test(ua) ? 'Android' : /iPhone|iPad|iPod/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' :
+            /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Linux|X11/.test(ua) ? 'Linux' : 'Browser';
+        return name + ' · ' + os;
+    }
+
+    function browser(w) {
+        var nav = w.navigator || {};
+        var label = browserLabel(nav.userAgent);
+        return {
+            name: 'browser',
+            keyName: keyNamer(BROWSER_KEYS),
+            isBackKey: function (code) { return code === 27 || code === 8; },
+            ignoredKey: function () { return false; },
+            setup: function () { /* the page gets every key */ },
+            start: function () { return Promise.resolve(); },
+            exit: function () { w.location.href = '/'; }, // back to the admin
+            // The server writes its version into the page (window.TvLiveWatch).
+            appVersion: function () { return w.TvLiveWatch && w.TvLiveWatch.version || null; },
+            label: function () { return label; },
+            device: function () {
+                var d = { platform: 'Browser', model: label };
+                if (nav.language) {
+                    d.language = String(nav.language);
+                }
+                return d;
+            }
+        };
+    }
+
+    // detect(w): the platform the app runs on: a TV, else the browser when the server
+    // served the page as the web player (window.TvLiveWatch); null otherwise (tests).
     function detect(w) {
         if (w.tizen) {
             return tizen(w);
@@ -200,9 +240,12 @@
         if (w.PalmSystem || w.webOSSystem || w.PalmServiceBridge) {
             return webos(w);
         }
+        if (w.TvLiveWatch) {
+            return browser(w);
+        }
         return null;
     }
 
     root.TvLive = root.TvLive || {};
-    root.TvLive.Platform = { detect: detect };
+    root.TvLive.Platform = { detect: detect, browserLabel: browserLabel };
 })(typeof window !== 'undefined' ? window : this);

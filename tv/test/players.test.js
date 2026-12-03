@@ -41,8 +41,10 @@ function fakes() {
     };
     let urlCount = 0;
     const clock = { t: 1000 };
-    const player = MsePlayer.create(video, FakeWS, FakeMS, CODECS, () => 'blob:' + (++urlCount), () => clock.t);
-    return { player, sockets, sources, video, clock };
+    const attached = [];
+    const attach = (v, ms) => { attached.push([v, ms]); v.src = 'blob:' + (++urlCount); };
+    const player = MsePlayer.create(video, FakeWS, FakeMS, CODECS, attach, () => clock.t);
+    return { player, sockets, sources, video, clock, attached };
 }
 
 const msg = (o) => ({ data: JSON.stringify(o) });
@@ -702,4 +704,50 @@ test('on webOS a channel that fails through go2rtc falls back to the html engine
     assert.equal(engines.fallback(), true);
     assert.equal(engines.engine(), 'av');
     assert.equal(video.src, 'http://iptv/1.ts');
+});
+
+test('attach receives the video and the media source it plays', () => {
+    const f = fakes();
+    f.player.play('wss://x/api/ws?src=cam');
+    assert.equal(f.attached.length, 1);
+    assert.equal(f.attached[0][0], f.video);
+    assert.equal(f.attached[0][1], f.sources[0]);
+});
+
+test('a source attached through srcObject (iPhone) is let go on stop', () => {
+    const f = fakes();
+    f.video.srcObject = null;
+    f.attached.length = 0;
+    const p = MsePlayer.create(f.video, function () { this.send = () => {}; this.close = () => {}; },
+        function () { this.addEventListener = () => {}; }, CODECS, (v, ms) => { v.srcObject = ms; }, () => 0);
+    p.play('wss://x/api/ws?src=cam');
+    assert.ok(f.video.srcObject, 'attached');
+    p.stop();
+    assert.equal(f.video.srcObject, null);
+});
+
+test('onMuted fires when sound is refused, and unmute brings the sound back', () => {
+    const f = fakes();
+    let muted = 0;
+    f.player.onMuted = () => muted++;
+    f.video.play = function () {
+        this.plays++;
+        const wasMuted = this.muted;
+        return { catch(fn) { if (!wasMuted) fn(new Error('NotAllowedError')); } };
+    };
+    startPlayback(f);
+    assert.equal(muted, 1);
+    assert.equal(f.video.muted, true);
+    const plays = f.video.plays;
+    f.player.unmute();
+    assert.equal(f.video.muted, false);
+    assert.equal(f.video.plays, plays + 1, 'plays again, now with sound');
+});
+
+test('no onMuted when sound plays', () => {
+    const f = fakes();
+    let muted = 0;
+    f.player.onMuted = () => muted++;
+    startPlayback(f);
+    assert.equal(muted, 0);
 });

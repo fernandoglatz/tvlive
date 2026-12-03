@@ -97,7 +97,7 @@
             }
         }
 
-        var MENU_LABELS = { search: 'menu.search', favorites: 'menu.favorites', tvs: 'menu.tvs', guide: 'menu.guide', all: 'menu.all' };
+        var MENU_LABELS = { search: 'menu.search', favorites: 'menu.favorites', recent: 'menu.recent', tvs: 'menu.tvs', guide: 'menu.guide', all: 'menu.all' };
 
         function groupLabel(name) { return name || t('list.otherGroup'); }
 
@@ -256,6 +256,8 @@
                 var head = groupLabel(view.group);
                 if (view.mode === 'favorites') {
                     head = t('list.favorites');
+                } else if (view.mode === 'recent') {
+                    head = t('list.recent');
                 } else if (view.mode === 'tvs') {
                     head = t('list.tvs');
                 } else if (view.mode === 'search') {
@@ -264,7 +266,8 @@
                 text(el('list-group'), head);
                 var empty = el('list-empty');
                 text(empty, view.channels.items.length ? '' :
-                    t(view.mode === 'favorites' ? 'list.noFavorites' : view.mode === 'tvs' ? 'list.noTvs' : 'list.noResults'));
+                    t(view.mode === 'favorites' ? 'list.noFavorites' : view.mode === 'recent' ? 'list.noRecent' :
+                        view.mode === 'tvs' ? 'list.noTvs' : 'list.noResults'));
                 show(empty, !view.channels.items.length);
                 // The guide of the highlighted channel, in the top-right panel.
                 var g = view.guide;

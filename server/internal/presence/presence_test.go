@@ -224,3 +224,26 @@ func TestFollowTellsTheTVsToFollowAndWaitsForThemToMove(t *testing.T) {
 		t.Fatal("did not notice the other TV moved")
 	}
 }
+
+func TestSendWakesTheTVWithItsNoticeOnce(t *testing.T) {
+	b := &Board{}
+	b.Seen(1, "Sala")
+	wake := b.Wake(1)
+	b.Send(1, Notice{By: "ana@example.com", ChannelID: 10, Channel: "Globo", Remote: true})
+	select {
+	case <-wake:
+	default:
+		t.Fatal("the TV's long-poll was not woken")
+	}
+	n := b.TakeNotice(1)
+	if n == nil || !n.Remote || n.ChannelID != 10 || n.By != "ana@example.com" {
+		t.Fatalf("notice = %+v", n)
+	}
+	if n := b.TakeNotice(1); n != nil {
+		t.Errorf("a notice is given once: %+v", n)
+	}
+	b.Send(99, Notice{ChannelID: 1}) // a TV never seen: kept for its next poll
+	if n := b.TakeNotice(99); n == nil || n.ChannelID != 1 {
+		t.Errorf("unseen TV notice = %+v", n)
+	}
+}

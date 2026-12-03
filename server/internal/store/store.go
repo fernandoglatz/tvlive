@@ -70,6 +70,7 @@ type TV struct {
 	Device    Device // what the TV last reported about itself
 	// LastChannelID is the channel it played last (0: none yet).
 	LastChannelID int64
+	Kind          string // KindTV or KindBrowser
 }
 
 // Device is what a TV reports about itself when the app starts (for the TVs page).
@@ -507,7 +508,7 @@ func (s *Store) RevokeTV(id int64) error {
 func (s *Store) ListTVs() ([]TV, error) { return s.queryTVs(`ORDER BY id`) }
 
 func (s *Store) queryTVs(where string, args ...any) ([]TV, error) {
-	rows, err := s.db.Query(`SELECT id, name, token_hash, created_at, last_seen, revoked, owner, device, device_at, last_channel FROM tvs `+where, args...)
+	rows, err := s.db.Query(`SELECT id, name, token_hash, created_at, last_seen, revoked, owner, device, device_at, last_channel, kind FROM tvs `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -517,7 +518,7 @@ func (s *Store) queryTVs(where string, args ...any) ([]TV, error) {
 		var tv TV
 		var created, seen, reported int64
 		var device string
-		if err := rows.Scan(&tv.ID, &tv.Name, &tv.TokenHash, &created, &seen, &tv.Revoked, &tv.Owner, &device, &reported, &tv.LastChannelID); err != nil {
+		if err := rows.Scan(&tv.ID, &tv.Name, &tv.TokenHash, &created, &seen, &tv.Revoked, &tv.Owner, &device, &reported, &tv.LastChannelID, &tv.Kind); err != nil {
 			return nil, err
 		}
 		tv.CreatedAt, tv.LastSeen = fromUnix(created), fromUnix(seen)

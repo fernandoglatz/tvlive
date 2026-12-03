@@ -67,7 +67,8 @@ function harness(opts) {
         pollAnswers: opts.pollAnswers || [],
         channelAnswers: opts.channelAnswers || [LIST],
         hasToken: () => !!api.token,
-        pair: () => Promise.resolve({ code: '654321', qr: 'data:qr' }),
+        pairCalls: 0,
+        pair: () => { api.pairCalls++; return Promise.resolve({ code: '654321', qr: 'data:qr' }); },
         pollPair: () => {
             const a = api.pollAnswers.shift();
             if (a instanceof Error) return Promise.reject(a);
@@ -110,6 +111,10 @@ function harness(opts) {
         othersAnswer: null,
         others: () => Promise.resolve(api.othersAnswer ||
             api.watchingAnswer.map((w) => Object.assign({ online: true, playing: true }, w))),
+        // The channels this TV played last (ids, newest first).
+        recentCalls: 0,
+        recentAnswer: [],
+        recent: () => { api.recentCalls++; return api.recentAnswer instanceof Error ? Promise.reject(api.recentAnswer) : Promise.resolve(api.recentAnswer); },
         logs: [],
         logLevels: [],
         log: (text, level) => { api.logs.push(text); api.logLevels.push(level || 'info'); return Promise.resolve(); },
@@ -131,6 +136,7 @@ function harness(opts) {
         setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
         clearTimeout: () => {},
         exit: () => exits.push(1),
+        linkOnly: !!opts.linkOnly,
         label: 'Samsung TV',
         now: () => clock.t,
         appVersion: '0.5.0-tv',
@@ -649,6 +655,7 @@ test('menu: Favorites lists the starred channels, All channels goes back', async
     press(h, 'Enter');
     assert.deepEqual(h.player.played, [1, 3], 'tunes from the favorites');
     toMenu(h);
+    h.app.key('ArrowDown'); // menu: recent
     h.app.key('ArrowDown'); // menu: other TVs
     h.app.key('ArrowDown'); // menu: all
     press(h, 'Enter');
@@ -945,6 +952,8 @@ test('hovering Favoritos or Todos os canais in the menu switches the list withou
     assert.equal(h.ui.view.mode, 'favorites');
     assert.equal(h.ui.view.focus, 'menu', 'the cursor stays in the menu');
     assert.deepEqual(h.ui.view.channels.items.map((c) => c.number), [1, 3]);
+    h.app.key('ArrowDown'); // Recentes
+    assert.equal(h.ui.view.mode, 'recent');
     h.app.key('ArrowDown'); // Outras TVs
     assert.equal(h.ui.view.mode, 'tvs');
     h.app.key('ArrowDown'); // Todos os canais
@@ -952,7 +961,7 @@ test('hovering Favoritos or Todos os canais in the menu switches the list withou
     assert.equal(h.ui.view.focus, 'menu');
     h.app.key('ArrowDown'); // wraps to Buscar: no switch
     assert.equal(h.ui.view.mode, 'all');
-    assert.deepEqual(h.ui.view.menu.items.map((m) => m.id), ['search', 'favorites', 'tvs', 'all'], 'no star item');
+    assert.deepEqual(h.ui.view.menu.items.map((m) => m.id), ['search', 'favorites', 'recent', 'tvs', 'all'], 'no star item');
     assert.deepEqual(h.player.played, [2], 'nothing tunes');
 });
 
@@ -972,10 +981,12 @@ test('each list keeps its cursor while the menu is open; reopening starts on the
     h.app.key('ArrowDown'); // Globo
     assert.equal(h.ui.view.current.number, 3);
     toMenu(h); // menu (Favoritos)
+    h.app.key('ArrowDown'); // Recentes
     h.app.key('ArrowDown'); // Outras TVs
     h.app.key('ArrowDown'); // Todos os canais
     assert.equal(h.ui.view.current.number, 4, 'all channels: back on Globo News');
     h.app.key('ArrowUp'); // Outras TVs (none watching)
+    h.app.key('ArrowUp'); // Recentes
     h.app.key('ArrowUp'); // Favoritos
     assert.equal(h.ui.view.current.number, 3, 'favorites: back on Globo');
     h.app.key('Back');
@@ -1252,6 +1263,7 @@ test('Outras TVs lists what each other TV watches; OK there watches the same', a
     await tick();
     toMenu(h);
     h.app.key('ArrowDown'); // Favoritos
+    h.app.key('ArrowDown'); // Recentes
     h.app.key('ArrowDown'); // Outras TVs
     await tick();
     assert.equal(h.ui.view.mode, 'tvs');
@@ -1272,8 +1284,9 @@ test('Outras TVs with no other TV watching says so', async () => {
     press(h, 'Enter');
     await tick();
     toMenu(h);
-    h.app.key('ArrowDown');
-    h.app.key('ArrowDown');
+    h.app.key('ArrowDown'); // Favoritos
+    h.app.key('ArrowDown'); // Recentes
+    h.app.key('ArrowDown'); // Outras TVs
     await tick();
     assert.equal(h.ui.view.mode, 'tvs');
     assert.deepEqual(h.ui.view.channels.items, []);
@@ -1286,8 +1299,9 @@ test('the other TVs list follows the server while it is shown', async () => {
     press(h, 'Enter');
     await tick();
     toMenu(h);
-    h.app.key('ArrowDown');
-    h.app.key('ArrowDown');
+    h.app.key('ArrowDown'); // Favoritos
+    h.app.key('ArrowDown'); // Recentes
+    h.app.key('ArrowDown'); // Outras TVs
     await tick();
     assert.deepEqual(h.ui.view.channels.items, []);
     h.api.watchingAnswer = [{ tv: 'Cozinha', channelId: 13, channel: 'Globo' }];
@@ -1333,7 +1347,8 @@ test('Outras TVs also lists the TVs that are off, with the channel they played l
         'an off TV is no tag in the other lists');
     h.app.key('ArrowLeft');
     toMenu(h);
-    h.app.key('ArrowDown');
+    h.app.key('ArrowDown'); // Favoritos
+    h.app.key('ArrowDown'); // Recentes
     h.app.key('ArrowDown'); // Outras TVs
     await tick();
     assert.deepEqual(h.ui.view.channels.items.map((c) => [c.number, c.watch, c.idle]),
@@ -1380,7 +1395,7 @@ test('pointer: menu items switch the list on hover; the star toggles a favorite'
     assert.deepEqual(h.api.favoriteCalls, [[12, true]]);
     h.app.point('menu', 1, false); // Favoritos
     assert.deepEqual([h.ui.view.mode, h.ui.view.focus], ['favorites', 'menu']);
-    h.app.point('menu', 3, true); // Todos os canais
+    h.app.point('menu', 4, true); // Todos os canais
     assert.equal(h.ui.view.mode, 'all');
 });
 
@@ -1460,4 +1475,177 @@ test('pointer: the exit dialog buttons', async () => {
     h.app.key('Back');
     h.app.point('exit-yes', 0, true);
     assert.equal(h.exits.length, 1);
+});
+
+// toRecent: open the list and hover Recentes in the menu (Buscar, Favoritos, Recentes).
+async function toRecent(h) {
+    press(h, 'Enter');
+    await tick();
+    toMenu(h);
+    h.app.key('ArrowDown'); // Favoritos
+    h.app.key('ArrowDown'); // Recentes
+    await tick();
+}
+
+test('menu: Recentes lists the channels this TV played last, newest first, from the server', async () => {
+    const h = harness({ token: 't', channelAnswers: [copyFavs()], storage: { 'tvlive.lastChannel': '2' } });
+    h.api.recentAnswer = [14, 999, 11, 13];
+    h.app.start();
+    await tick();
+    await toRecent(h);
+    assert.equal(h.api.recentCalls, 1);
+    assert.equal(h.ui.view.mode, 'recent');
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.number), [4, 1, 3], 'newest first; a channel this TV lacks left out');
+    assert.deepEqual(h.ui.view.groups.items.map((g) => g.name), ['Recentes'], 'one plain list, not grouped');
+    h.app.key('ArrowRight'); // into the list, on Globo News
+    h.app.key('ArrowDown'); // Jardim
+    h.app.key('Enter');
+    assert.deepEqual(h.player.played, [2, 1], 'tunes from the recent channels');
+    h.app.key('Back'); // the list closes
+    h.app.key('ChannelUp');
+    assert.deepEqual(h.player.played, [2, 1, 2], 'CH+ then zaps every channel, not the recent ones');
+});
+
+test('Recentes asks the server again each time it is shown', async () => {
+    const h = harness({ token: 't', channelAnswers: [copyFavs()], storage: { 'tvlive.lastChannel': '2' } });
+    h.api.recentAnswer = [13];
+    h.app.start();
+    await tick();
+    await toRecent(h);
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.number), [3]);
+    h.api.recentAnswer = [12, 13];
+    h.app.key('ArrowUp'); // Favoritos
+    h.app.key('ArrowDown'); // Recentes again
+    await tick();
+    assert.equal(h.api.recentCalls, 2);
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.number), [2, 3]);
+});
+
+test('Recentes is empty before anything was watched, and when the server cannot answer', async () => {
+    const h = harness({ token: 't', channelAnswers: [copyFavs()], storage: { 'tvlive.lastChannel': '2' } });
+    h.app.start();
+    await tick();
+    await toRecent(h);
+    assert.equal(h.ui.view.mode, 'recent');
+    assert.deepEqual(h.ui.view.channels.items, []);
+    h.api.recentAnswer = err('network');
+    h.app.key('ArrowUp');
+    h.app.key('ArrowDown');
+    await tick();
+    assert.deepEqual(h.ui.view.channels.items, [], 'no error, nothing listed');
+});
+
+// remoteNotice: the long-poll brings a channel change made in the admin.
+function remoteHarness(lastChannel, notice) {
+    const answer = { version: '5', notice: Object.assign({ by: 'ana@example.com', remote: true }, notice) };
+    return harness({ token: 't', channelAnswers: [copyFavs()], changeAnswers: ['5', answer], storage: { 'tvlive.lastChannel': lastChannel } });
+}
+
+async function deliver(h) {
+    h.app.start();
+    await tick();
+    await tick();
+    await h.runTimers(0);
+    await tick();
+}
+
+test('a channel changed from the panel tunes at once and says who changed it', async () => {
+    const h = remoteHarness('3', { channelId: 14, channel: 'Globo News' });
+    await deliver(h);
+    assert.equal(h.ui.choice, null, 'no question');
+    assert.deepEqual(h.api.tuneCalls.slice(-1), [[14, false]]);
+    assert.deepEqual(h.player.played, [3, 4]);
+    const shown = h.log.lastIndexOf('notice ana@example.com trocou o canal para Globo News');
+    assert.ok(shown >= 0, h.log.join('\n'));
+    fire(h, 6000);
+    assert.ok(h.log.lastIndexOf('clear notice') > shown, 'the message goes away');
+    h.app.key('Back');
+    fire(h, 400);
+    assert.deepEqual(h.player.played, [3, 4, 3], 'Back returns to what was on before');
+});
+
+test('a forced change from the panel takes the playlist place', async () => {
+    const h = remoteHarness('3', { channelId: 14, channel: 'Globo News', force: true });
+    await deliver(h);
+    assert.deepEqual(h.api.tuneCalls.slice(-1), [[14, true]]);
+});
+
+test('a change from the panel works on a camera too and closes the open list', async () => {
+    const h = remoteHarness('1', { channelId: 13, channel: 'Globo' });
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    assert.equal(h.ui.isListOpen(), true);
+    await tick();
+    await h.runTimers(0);
+    await tick();
+    assert.equal(h.ui.isListOpen(), false);
+    assert.deepEqual(h.player.played, [1, 3]);
+});
+
+test('a change from the panel to the channel already on only says so', async () => {
+    const h = remoteHarness('3', { channelId: 13, channel: 'Globo' });
+    await deliver(h);
+    assert.deepEqual(h.player.played, [3], 'no restart');
+    assert.ok(h.log.includes('notice ana@example.com trocou o canal para Globo'));
+});
+
+test('a change from the panel to a channel this TV lacks says so and keeps playing', async () => {
+    const h = remoteHarness('3', { channelId: 999, channel: 'Hidden' });
+    await deliver(h);
+    assert.deepEqual(h.player.played, [3]);
+    assert.ok(h.log.includes('message Canal Hidden indisponível nesta TV'), h.log.join('\n'));
+});
+
+test('an unsupported channel says so and does not retry', async () => {
+    const h = harness({ token: 't', channelAnswers: [copyFavs()], storage: { 'tvlive.lastChannel': '3' } });
+    h.app.start();
+    await tick();
+    h.timers.splice(0);
+    h.app.playerError('unsupported');
+    assert.ok(h.log.includes('message Este canal não toca neste navegador'), h.log.join('\n'));
+    assert.equal(h.timers.filter((t) => t.ms === 5000).length, 0, 'no retry');
+    assert.deepEqual(h.api.logs.slice(-1), ['player error on 3 Globo: unsupported'], 'told to the server log');
+});
+
+test('other player errors still retry', async () => {
+    const h = harness({ token: 't', channelAnswers: [copyFavs()], storage: { 'tvlive.lastChannel': '3' } });
+    h.app.start();
+    await tick();
+    h.timers.splice(0);
+    h.app.playerError('go2rtc: mse: streams: exec: timeout');
+    assert.equal(h.timers.filter((t) => t.ms === 5000).length, 1);
+});
+
+test('unlinked browser shows the message and stops', async () => {
+    const h = harness({ token: 't', linkOnly: true, channelAnswers: [err('unpaired')] });
+    h.app.start();
+    await tick();
+    await tick();
+    assert.ok(h.log.includes('message Este navegador foi desvinculado. Recarregue a página para vinculá-lo de novo.'), h.log.join('\n'));
+    assert.equal(h.api.pairCalls, 0, 'no pairing code in a browser');
+    assert.ok(!h.log.some((l) => l.indexOf('pairing') === 0));
+    const changes = h.api.changeCalls.length;
+    await h.runTimers(0);
+    await h.runTimers(10000);
+    assert.equal(h.api.changeCalls.length, changes, 'nothing asked of the server after');
+});
+
+test('a browser without a token stops at the unlinked message too', async () => {
+    const h = harness({ linkOnly: true });
+    h.app.start();
+    await tick();
+    assert.equal(h.api.pairCalls, 0);
+    assert.ok(h.log.some((l) => l.indexOf('message Este navegador foi desvinculado') === 0));
+});
+
+test('a channel that cannot play stops its player and frees its place', async () => {
+    const h = harness({ token: 't', channelAnswers: [copyFavs()], storage: { 'tvlive.lastChannel': '3' } });
+    h.app.start();
+    await tick();
+    h.app.playerError('unsupported: go2rtc: mse: streams: codecs not matched: video:MPEG2 => video:H264');
+    assert.ok(h.log.includes('player stop'), 'its go2rtc socket closes');
+    assert.deepEqual(h.api.tuneCalls.slice(-1), [[0, false]], 'the playlist place is freed');
+    assert.ok(h.log.includes('message Este canal não toca neste navegador'));
+    assert.ok(h.api.logs.slice(-1)[0].indexOf('codecs not matched') > 0, 'the reason reaches the server log');
 });

@@ -30,6 +30,34 @@ dialog.device dt,dialog.device dd{margin:0;padding:8px 0;border-top:1px solid va
 dialog.device dt{color:var(--on-surface-variant)}
 dialog.device dd{font-variant-numeric:tabular-nums;word-break:break-all;user-select:all}
 dialog.device .foot{padding:8px 24px 20px}
+.small-btn{width:32px;height:32px;min-height:0}
+.small-btn .icon{font-size:18px}
+button.icon-btn:disabled{opacity:.38;cursor:default;background:transparent}
+form.rename{display:flex;gap:12px;align-items:flex-end;padding:8px 24px 20px}
+form.rename .field{flex:1}
+.pick-search{padding:0 24px 8px}
+.pick-search input{width:100%;box-sizing:border-box}
+.pick-msg{padding:0 24px 8px;color:var(--error)}
+.pick-msg:empty{display:none}
+ul.picks{list-style:none;margin:0;padding:0 12px 16px;max-height:55vh;overflow:auto}
+ul.picks li button{display:flex;align-items:center;gap:12px;width:100%;height:auto;min-height:44px;padding:6px 12px;border-radius:12px;
+  background:transparent;color:var(--on-surface);text-align:left;font-weight:400}
+ul.picks li button:hover,ul.picks li button:focus-visible{background:color-mix(in srgb,var(--primary) 10%,transparent);box-shadow:none}
+ul.picks li button.cur{background:var(--secondary-container);color:var(--on-secondary-container)}
+.num{min-width:32px;text-align:right;font-variant-numeric:tabular-nums;color:var(--on-surface-variant)}
+ul.picks img,.hist-list img{width:40px;height:28px;object-fit:contain;flex:none;border-radius:4px;background:var(--surface)}
+ul.picks .g{margin-left:auto;font-size:12px;color:var(--on-surface-variant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}
+dialog.history{max-width:640px}
+.hist-head{display:flex;align-items:center;gap:12px;padding:0 24px 8px}
+.hist-body{max-height:62vh;overflow:auto;padding:0 24px 20px}
+.hist-body h3{font-size:14px;font-weight:500;margin:16px 0 4px;color:var(--on-surface-variant)}
+.hist-list{list-style:none;margin:0;padding:0}
+.hist-list li{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--outline-variant)}
+.hist-list .ch{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hist-list .when,.hist-list .dur{font-variant-numeric:tabular-nums;color:var(--on-surface-variant);white-space:nowrap}
+.hist-list .bar{flex:0 0 30%;height:6px;border-radius:3px;background:var(--outline-variant);overflow:hidden}
+.hist-list .bar span{display:block;height:100%;background:var(--primary)}
+.hist-list .live{color:var(--primary);font-weight:500}
 </style>
 
 <div class="page-head">
@@ -75,13 +103,23 @@ dialog.device .foot{padding:8px 24px 20px}
 <tbody>
 {{range .TVs}}
 {{$st := index $.Status .ID}}
-<tr data-tv="{{.ID}}"><td><span class="tvname"><span class="dot{{if $st.Online}} on{{end}}" title="{{if $st.Online}}{{t $.Lang "tvs.online"}}{{else}}{{t $.Lang "tvs.offline"}}{{end}}"></span><span class="icon">tv</span>{{.Name}}</span></td>
+<tr data-tv="{{.ID}}" data-name="{{.Name}}" data-playing="{{$st.ChannelID}}"><td><span class="tvname"><span class="dot{{if $st.Online}} on{{end}}" title="{{if $st.Online}}{{t $.Lang "tvs.online"}}{{else}}{{t $.Lang "tvs.offline"}}{{end}}"></span><span class="icon">{{if eq .Kind "browser"}}computer{{else}}tv{{end}}</span>{{.Name}}<button type="button" class="icon-btn small-btn" title="{{t $.Lang "tvs.rename"}}" aria-label="{{t $.Lang "tvs.rename"}}" onclick="document.getElementById('tv-rename-{{.ID}}').showModal()"><span class="icon">edit</span></button></span>
+  <dialog class="device" id="tv-rename-{{.ID}}">
+    <header><span class="icon" style="color:var(--primary)">edit</span><h2>{{t $.Lang "tvs.renameTitle"}}</h2>
+      <form method="dialog"><button class="icon-btn" title="{{t $.Lang "guide.close"}}"><span class="icon">close</span></button></form></header>
+    <form method="post" action="/tvs/{{.ID}}/rename" class="rename">
+      <label class="field"><span>{{t $.Lang "tvs.name"}}</span><input type="text" name="name" value="{{.Name}}" maxlength="40" required></label>
+      <button class="filled"><span class="icon">check</span>{{t $.Lang "tvs.save"}}</button>
+    </form>
+  </dialog></td>
   <td data-label="{{t $.Lang "tvs.account"}}">{{if .Owner}}{{.Owner}}{{else}}<span class="muted">—</span>{{end}}</td>
   <td data-label="{{t $.Lang "tvs.watching"}}" class="watching">{{if $st.ChannelID}}<span class="now">{{if $st.Logo}}<img src="{{$st.Logo}}" alt="" loading="lazy">{{else}}<span class="icon">{{if $st.Camera}}videocam{{else}}play_circle{{end}}</span>{{end}}<span class="what"><span class="ch">{{if $st.Number}}{{$st.Number}} · {{end}}{{$st.Channel}}</span>{{if $st.Programme}}<span class="sub">{{$st.Programme}}</span>{{end}}</span></span>{{else}}<span class="muted">{{if $st.Online}}{{t $.Lang "tvs.idle"}}{{else}}{{t $.Lang "tvs.offline"}}{{end}}</span>{{end}}</td>
   <td data-label="{{t $.Lang "tvs.app"}}" class="ver">{{with .Device.App}}{{.}}{{else}}<span class="muted">—</span>{{end}}</td>
   <td data-label="{{t $.Lang "tvs.pairedAt"}}">{{.CreatedAt.Format "2006-01-02 15:04"}}</td><td data-label="{{t $.Lang "tvs.lastSeen"}}">{{if .LastSeen.IsZero}}<span class="muted">—</span>{{else}}{{.LastSeen.Format "2006-01-02 15:04"}}{{end}}</td>
   <td>{{if .Revoked}}<span class="tag err">{{t $.Lang "tvs.revoked"}}</span>{{else}}<span class="tag ok">{{t $.Lang "tvs.active"}}</span>{{end}}</td>
-  <td><span class="actions"><button type="button" class="icon-btn" title="{{t $.Lang "tvs.details"}}" aria-label="{{t $.Lang "tvs.details"}}" onclick="document.getElementById('tv-info-{{.ID}}').showModal()"><span class="icon">info</span></button>
+  <td><span class="actions">{{if not .Revoked}}<button type="button" class="icon-btn tune" title="{{t $.Lang "tvs.changeChannel"}}" aria-label="{{t $.Lang "tvs.changeChannel"}}" {{if not $st.Online}}disabled{{end}}><span class="icon">live_tv</span></button>{{end}}
+    <button type="button" class="icon-btn hist" title="{{t $.Lang "tvs.history"}}" aria-label="{{t $.Lang "tvs.history"}}"><span class="icon">history</span></button>
+    <button type="button" class="icon-btn" title="{{t $.Lang "tvs.details"}}" aria-label="{{t $.Lang "tvs.details"}}" onclick="document.getElementById('tv-info-{{.ID}}').showModal()"><span class="icon">info</span></button>
     {{if not .Revoked}}<form method="post" action="/tvs/{{.ID}}/revoke" onsubmit="return confirm('{{t $.Lang "tvs.revokeConfirm" .Name}}')">
     <button class="text danger"><span class="icon">block</span>{{t $.Lang "tvs.revoke"}}</button></form>{{end}}</span>
   <dialog class="device" id="tv-info-{{.ID}}">
@@ -102,7 +140,164 @@ dialog.device .foot{padding:8px 24px 20px}
 </table>
 </div>
 </section>
+
+<dialog class="device" id="picker" data-offline="{{t .Lang "tvs.offlineTune"}}" data-conflict="{{t .Lang "tvs.tuneConflict"}}" data-failed="{{t .Lang "tvs.tuneFailed"}}" data-tuning="{{t .Lang "tvs.tuning"}}" data-title="{{t .Lang "tvs.changeTitle" "{tv}"}}" data-loading="{{t .Lang "tvs.loading"}}">
+  <header><span class="icon" style="color:var(--primary)">live_tv</span><h2></h2>
+    <form method="dialog"><button class="icon-btn" title="{{t .Lang "guide.close"}}"><span class="icon">close</span></button></form></header>
+  <div class="pick-search"><input type="search" placeholder="{{t .Lang "tvs.searchChannel"}}" autocomplete="off"></div>
+  <div class="pick-msg small" role="alert"></div>
+  <ul class="picks"></ul>
+</dialog>
+
+<dialog class="device history" id="history" data-title="{{t .Lang "tvs.historyTitle" "{tv}"}}" data-empty="{{t .Lang "tvs.historyEmpty"}}" data-now="{{t .Lang "tvs.onNow"}}" data-loading="{{t .Lang "tvs.loading"}}" data-per="{{t .Lang "tvs.perChannel"}}" data-sessions="{{t .Lang "tvs.sessions"}}" data-failed="{{t .Lang "tvs.historyFailed"}}">
+  <header><span class="icon" style="color:var(--primary)">history</span><h2></h2>
+    <form method="dialog"><button class="icon-btn" title="{{t .Lang "guide.close"}}"><span class="icon">close</span></button></form></header>
+  <div class="hist-head"><select aria-label="{{t .Lang "tvs.history"}}">
+    <option value="1">{{t .Lang "tvs.days1"}}</option><option value="7" selected>{{t .Lang "tvs.days7"}}</option>
+    <option value="30">{{t .Lang "tvs.days30"}}</option><option value="90">{{t .Lang "tvs.days90"}}</option></select></div>
+  <div class="hist-body"></div>
+</dialog>
+
 <script>
+// Change a TV's channel: a searchable list of the channels the TVs show.
+(function () {
+  var dlg = document.getElementById('picker');
+  if (!dlg || !window.fetch) return;
+  var L = dlg.dataset, input = dlg.querySelector('input'), ul = dlg.querySelector('ul'), msg = dlg.querySelector('.pick-msg');
+  var list = null, tv = null;
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function fold(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+  function draw() {
+    ul.textContent = '';
+    if (!list) { ul.appendChild(el('li', 'muted small', L.loading)); return; }
+    var q = fold(input.value.trim()), shown = 0;
+    for (var i = 0; i < list.length && shown < 300; i++) {
+      var c = list[i];
+      if (q && String(c.number) !== q && fold(c.name).indexOf(q) < 0) continue;
+      var b = el('button');
+      b.type = 'button';
+      if (c.id === tv.playing) b.className = 'cur';
+      b.appendChild(el('span', 'num', c.number));
+      if (c.logo) { var img = el('img'); img.src = c.logo; img.alt = ''; img.loading = 'lazy'; b.appendChild(img); }
+      else b.appendChild(el('span', 'icon', c.camera ? 'videocam' : 'play_circle'));
+      b.appendChild(el('span', 'ch', c.name));
+      if (c.group) b.appendChild(el('span', 'g', c.group));
+      b.onclick = (function (c) { return function () { send(c, false); }; })(c);
+      var li = el('li'); li.appendChild(b); ul.appendChild(li); shown++;
+    }
+  }
+  function send(c, force) {
+    msg.textContent = '';
+    fetch('/tvs/' + tv.id + '/tune', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channelId: c.id, force: force }) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; }); })
+      .then(function (r) {
+        if (r.status === 202) {
+          dlg.close();
+          var cell = tv.row.querySelector('td.watching');
+          cell.textContent = '';
+          cell.appendChild(el('span', 'muted', L.tuning.replace('{channel}', c.name)));
+          return;
+        }
+        if (r.status === 409 && r.body.conflict) {
+          var names = r.body.conflict.map(function (w) { return w.tv; }).filter(function (n, i, a) { return a.indexOf(n) === i; }).join(', ');
+          if (confirm(L.conflict.replace('{tv}', names))) send(c, true);
+          return;
+        }
+        msg.textContent = r.status === 409 ? L.offline : L.failed + (r.body.error ? ': ' + r.body.error : '');
+      })
+      .catch(function () { msg.textContent = L.failed; });
+  }
+  input.addEventListener('input', draw);
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { var first = ul.querySelector('button'); if (first) { e.preventDefault(); first.click(); } }
+  });
+  document.querySelectorAll('#tv-table button.tune').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var row = b.closest('tr');
+      tv = { id: row.dataset.tv, row: row, playing: Number(row.dataset.playing || 0) };
+      dlg.querySelector('h2').textContent = L.title.replace('{tv}', row.dataset.name);
+      input.value = '';
+      msg.textContent = '';
+      list = null;
+      draw();
+      dlg.showModal();
+      input.focus();
+      fetch('/tvs/channels', { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
+        .then(function (l) { list = l; draw(); })
+        .catch(function () { msg.textContent = L.failed; });
+    });
+  });
+})();
+
+// A TV's history: what it played and for how long, and the time per channel.
+(function () {
+  var dlg = document.getElementById('history');
+  if (!dlg || !window.fetch) return;
+  var L = dlg.dataset, body = dlg.querySelector('.hist-body'), sel = dlg.querySelector('select');
+  var tv = null, seq = 0;
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function dur(s) {
+    if (s < 60) return s + ' s';
+    var m = Math.floor(s / 60);
+    if (m < 60) return m + ' min';
+    var h = Math.floor(m / 60);
+    return h + ' h ' + (m % 60 < 10 ? '0' : '') + (m % 60) + ' min';
+  }
+  function channel(li, x) {
+    if (x.number) li.appendChild(el('span', 'num', x.number));
+    if (x.logo) { var img = el('img'); img.src = x.logo; img.alt = ''; img.loading = 'lazy'; li.appendChild(img); }
+    li.appendChild(el('span', 'ch', x.channel));
+  }
+  function draw(h) {
+    body.textContent = '';
+    if (!h.sessions.length) { body.appendChild(el('p', 'muted', L.empty)); return; }
+    body.appendChild(el('h3', null, L.per));
+    var tot = el('ul', 'hist-list'), top = h.totals.length ? h.totals[0].seconds || 1 : 1;
+    h.totals.forEach(function (x) {
+      var li = el('li');
+      channel(li, x);
+      var bar = el('span', 'bar'), fill = el('span');
+      fill.style.width = Math.max(2, Math.round(100 * x.seconds / top)) + '%';
+      bar.appendChild(fill);
+      li.appendChild(bar);
+      li.appendChild(el('span', 'dur', dur(x.seconds) + ' · ' + x.sessions + '×'));
+      tot.appendChild(li);
+    });
+    body.appendChild(tot);
+    body.appendChild(el('h3', null, L.sessions));
+    var ses = el('ul', 'hist-list');
+    h.sessions.forEach(function (x) {
+      var li = el('li');
+      li.appendChild(el('span', 'when', x.when));
+      channel(li, x);
+      li.appendChild(x.now ? el('span', 'dur live', dur(x.seconds) + ' · ' + L.now) : el('span', 'dur', dur(x.seconds)));
+      ses.appendChild(li);
+    });
+    body.appendChild(ses);
+  }
+  function load() {
+    var id = ++seq;
+    body.textContent = '';
+    body.appendChild(el('p', 'muted', L.loading));
+    fetch('/tvs/' + tv + '/history?days=' + sel.value, { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
+      .then(function (h) { if (id === seq) draw(h); })
+      .catch(function () { if (id === seq) { body.textContent = ''; body.appendChild(el('p', 'muted', L.failed)); } });
+  }
+  sel.addEventListener('change', load);
+  document.querySelectorAll('#tv-table button.hist').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var row = b.closest('tr');
+      tv = row.dataset.tv;
+      dlg.querySelector('h2').textContent = L.title.replace('{tv}', row.dataset.name);
+      dlg.showModal();
+      load();
+    });
+  });
+})();
+
 // Live status: what each TV plays and whether it is online, every 2 s.
 (function () {
   var table = document.getElementById('tv-table');
@@ -120,6 +315,9 @@ dialog.device .foot{padding:8px 24px 20px}
     if (!row) return;
     var dot = row.querySelector('.dot');
     dot.className = 'dot' + (st.online ? ' on' : '');
+    var tuneBtn = row.querySelector('button.tune');
+    if (tuneBtn) tuneBtn.disabled = !st.online;
+    row.dataset.playing = st.channelId || '';
     var cell = row.querySelector('td.watching');
     cell.textContent = '';
     if (!st.channelId) { cell.appendChild(el('span', 'muted', st.online ? L.idle : L.offline)); return; }

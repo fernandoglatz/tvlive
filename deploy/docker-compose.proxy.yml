@@ -9,7 +9,9 @@
 #   TVLIVE_ADMIN_URL=https://tvlive.example.com # shown on the TVs as a QR code
 services:
   tvlive:
-    build: ../server
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
     image: tvlive:local
     restart: unless-stopped
     env_file: .env

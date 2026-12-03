@@ -48,6 +48,17 @@
         return {
             hasToken: function () { return !!storage.getItem(TOKEN_KEY); },
 
+            // The web player: links this browser as a TV of the signed-in account (the
+            // page's session, no code) and keeps its token.
+            link: function (label) {
+                return request('POST', '/watch/link', { label: label }).then(function (r) {
+                    if (r.status !== 200 || !r.data || !r.data.token) {
+                        throw failure('server', 'link HTTP ' + r.status);
+                    }
+                    storage.setItem(TOKEN_KEY, r.data.token);
+                });
+            },
+
             // Resolves {code, qr}: qr is a QR image (data URL) of the admin page that
             // approves this code, null when the server has no admin address.
             pair: function (label) {
@@ -141,6 +152,20 @@
                 return request('GET', '/api/tv/others', undefined, true).then(function (r) {
                     if (r.status !== 200 || !r.data || typeof r.data.length !== 'number') {
                         throw failure('server', 'others HTTP ' + r.status);
+                    }
+                    return r.data;
+                });
+            },
+
+            // The channels this TV played last, newest first: [id, ...].
+            recent: function () {
+                return request('GET', '/api/tv/recent', undefined, true).then(function (r) {
+                    if (r.status === 401) {
+                        storage.removeItem(TOKEN_KEY);
+                        throw failure('unpaired');
+                    }
+                    if (r.status !== 200 || !r.data || typeof r.data.length !== 'number') {
+                        throw failure('server', 'recent HTTP ' + r.status);
                     }
                     return r.data;
                 });
