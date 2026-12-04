@@ -19,9 +19,9 @@ All channels, programmes, TVs and accounts below are made up.
 
 **On the TV** (1920×1080):
 
-| Changing channel | Outras TVs: what each other TV watches |
-| --- | --- |
-| ![The channel banner over the picture](docs/images/tv-banner.jpg) | ![The list of other TVs, each tagged with its name](docs/images/tv-other-tvs.jpg) |
+| Changing channel | Câmeras: the cameras in their own list | Outras TVs: what each other TV watches |
+| --- | --- | --- |
+| ![The channel banner over the picture](docs/images/tv-banner.jpg) | ![The cameras' list, opened from the menu](docs/images/tv-cameras.jpg) | ![The list of other TVs, each tagged with its name](docs/images/tv-other-tvs.jpg) |
 
 **The admin** (`/`, behind sign-in):
 
@@ -94,12 +94,15 @@ left); apps installed this way go away with it.
 
 On the TV:
 
-- **CH+/CH−, ↑/↓:** change channel. **Digits:** go to a number (LG remotes without digits:
+- **CH+/CH−, ↑/↓:** change channel. On a camera they step through the cameras; on a channel
+  they skip them. **Digits:** go to any number, cameras included (LG remotes without digits:
   the list).
 - **OK:** the list (menu, channels, groups, guide). **←** on a channel reaches its ☆:
   OK there adds or removes the favorite.
 - **Recentes** (in the list's menu): the last 10 channels this TV played, newest first (channels
   zapped past in under 10 s are left out).
+- **Câmeras** (in the list's menu): every camera, in one list; Todos os canais lists the rest. The
+  list opens on Câmeras while a camera plays.
 - **Outras TVs** (in the list's menu): every other TV with what it is watching, or watched last
   when it is off; OK on one watches the same.
 - **Back:** the previous channel; twice: exit.
@@ -166,7 +169,7 @@ and `TVLIVE_GO2RTC_INPUT=tvlive` for tvlive.
 ## The web player
 
 **Watch** in the admin's top bar (`/watch/`) opens the TV app in the browser: the same list,
-groups, favorites, guide, Recentes, Outras TVs and rewind. The first visit links the browser to
+groups, favorites, guide, Recentes, Câmeras, Outras TVs and rewind. The first visit links the browser to
 your account as one more TV (no code to type): it shows on the TVs page, where it can be
 renamed or revoked, and takes a playlist's "channels at once" place like a TV.
 
@@ -174,6 +177,11 @@ renamed or revoked, and takes a playlist's "channels at once" place like a TV.
   G (guide), F (full screen). **Mouse:** as the LG pointer: hover, click, wheel.
 - **Touch:** tap opens or closes the list and picks; swipe over the list scrolls it; swipe up or
   down on the picture changes channel; double-tap goes full screen (landscape on Android).
+- **Full screen:** the button in the picture's corner (it fades after a few seconds; any touch,
+  mouse move or key brings it back), F or a double-tap. Added to a phone's home screen, the
+  player opens full screen.
+- **Phones:** sideways, the picture fills the screen; upright, the picture sits on top and the
+  list stays open under it, with the guide below.
 - **Browsers:** Chrome, Edge and Firefox on computers, Chrome on Android, Safari on iPhone and
   iPad from iOS 17.1.
 - Everything plays through go2rtc, so **playlist channels need `GO2RTC_URL`**: browsers cannot
@@ -181,6 +189,8 @@ renamed or revoked, and takes a playlist's "channels at once" place like a TV.
   video the browser cannot decode (MPEG-2; HEVC on most browsers) says so.
 - Browsers block sound until you click or tap the page: the picture then plays muted with a
   **Click for sound** button.
+
+<img src="docs/images/web-phone.jpg" alt="The web player on a phone, upright: the picture on top, the list and the guide under it" width="300">
 
 The Docker image includes the player. Running the binary yourself, point `TVLIVE_WATCH_DIR` at the
 repository's `tv/` folder.
