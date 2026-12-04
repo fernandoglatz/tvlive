@@ -1680,3 +1680,109 @@ test('the start channel only counts once: a reload keeps what is on', async () =
     await tick();
     assert.deepEqual(h.player.played, [4, 3]);
 });
+
+// The web player in portrait keeps the list open under the video ("pinned").
+const bigList = (n) => {
+    const big = [];
+    for (let i = 1; i <= n; i++) big.push({ id: i, number: i, name: 'Ch ' + i, group: 'All', kind: 'stream', url: 'http://x/' + i });
+    return big;
+};
+
+test('a pinned list opens as soon as the channels load', async () => {
+    const h = harness({ token: 't' });
+    h.app.pinList(true);
+    assert.equal(h.ui.isListOpen(), false, 'no channels yet: nothing to show');
+    h.app.start();
+    await tick();
+    assert.equal(h.ui.isListOpen(), true);
+});
+
+test('pinning opens a closed list at once', async () => {
+    const h = harness({ token: 't' });
+    h.app.start();
+    await tick();
+    assert.equal(h.ui.isListOpen(), false);
+    h.app.pinList(true);
+    assert.equal(h.ui.isListOpen(), true);
+});
+
+test('a pinned list never closes: not after the idle time, not on Back, a tap on the video or OK on the playing channel', async () => {
+    const h = harness({ token: 't' });
+    h.app.pinList(true);
+    h.app.start();
+    await tick();
+    await h.runTimers(5000);
+    assert.equal(h.ui.isListOpen(), true, 'idle');
+    press(h, 'Back');
+    assert.equal(h.ui.isListOpen(), true, 'Back');
+    h.app.point('screen', 0, true);
+    assert.equal(h.ui.isListOpen(), true, 'a tap on the video');
+    press(h, 'Enter'); // OK on the channel already playing
+    assert.equal(h.ui.isListOpen(), true, 'OK on the playing channel');
+    assert.ok(!h.log.includes('list closed'));
+});
+
+test('a pinned list still tunes the channel picked in it', async () => {
+    const h = harness({ token: 't' });
+    h.app.pinList(true);
+    h.app.start();
+    await tick();
+    press(h, 'ArrowDown');
+    press(h, 'Enter');
+    assert.deepEqual(h.player.played, [1, 2]);
+    assert.equal(h.ui.isListOpen(), true);
+});
+
+test('unpinning (back to landscape) lets the list close after the idle time again', async () => {
+    const h = harness({ token: 't' });
+    h.app.pinList(true);
+    h.app.start();
+    await tick();
+    h.app.pinList(false);
+    assert.equal(h.ui.isListOpen(), true, 'it stays until the idle time');
+    await h.runTimers(5000);
+    assert.equal(h.ui.isListOpen(), false);
+});
+
+test('a pinned list stays open when someone changes the channel from the TVs page', async () => {
+    const notice = { version: '5', notice: { by: 'ana', remote: true, channelId: 13, channel: 'Globo' } };
+    const h = harness({ token: 't', channelAnswers: [copyFavs()], changeAnswers: ['5', notice], storage: { 'tvlive.lastChannel': '1' } });
+    h.app.pinList(true);
+    h.app.start();
+    await tick();
+    await tick();
+    await h.runTimers(0);
+    await tick();
+    assert.deepEqual(h.player.played, [1, 3], 'the remote change tuned');
+    assert.equal(h.ui.isListOpen(), true);
+    assert.ok(!h.log.includes('list closed'));
+});
+
+test('the list draws as many rows as the ui says fit, once it is on screen', async () => {
+    const h = harness({ token: 't', channelAnswers: [bigList(40)] });
+    h.ui.fitRows = () => (h.ui.listOpen ? 20 : null); // measured only while shown
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    assert.equal(h.ui.view.channels.items.length, 20);
+});
+
+test('without a measure (the TVs) the list keeps 12 rows', async () => {
+    const h = harness({ token: 't', channelAnswers: [bigList(40)] });
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    assert.equal(h.ui.view.channels.items.length, 12);
+});
+
+test('relayout redraws an open list with the rows that fit now', async () => {
+    const h = harness({ token: 't', channelAnswers: [bigList(40)] });
+    let rows = 20;
+    h.ui.fitRows = () => (h.ui.listOpen ? rows : null);
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    rows = 8; // the phone turned
+    h.app.pinList(false);
+    assert.equal(h.ui.view.channels.items.length, 8);
+});

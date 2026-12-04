@@ -434,11 +434,21 @@ func clip(s string, n int) string {
 // deviceRow is one line of a TV's details dialog: an i18n label key and its value.
 type deviceRow struct{ Key, Value string }
 
+// systemName is what a TV runs, as the dialog shows it: Samsung's app sends Tizen's
+// version alone ("8.0"), LG's and the web player name themselves ("webOS 4.7.0",
+// "Browser").
+func systemName(platform string) string {
+	if platform != "" && platform[0] >= '0' && platform[0] <= '9' {
+		return "Tizen " + platform
+	}
+	return platform
+}
+
 // deviceRows lists what a TV reported, in the dialog's order, leaving out what it did not.
 func deviceRows(d store.Device) []deviceRow {
 	all := []deviceRow{
 		{"tvs.dev.app", d.App}, {"tvs.dev.model", d.Model}, {"tvs.dev.modelCode", d.ModelCode},
-		{"tvs.dev.firmware", d.Firmware}, {"tvs.dev.platform", d.Platform}, {"tvs.dev.panel", d.Panel},
+		{"tvs.dev.firmware", d.Firmware}, {"tvs.dev.platform", systemName(d.Platform)}, {"tvs.dev.panel", d.Panel},
 		{"tvs.dev.ip", d.IP}, {"tvs.dev.mac", d.MAC}, {"tvs.dev.network", d.Network}, {"tvs.dev.ssid", d.SSID},
 		{"tvs.dev.gateway", d.Gateway}, {"tvs.dev.dns", d.DNS}, {"tvs.dev.language", d.Language},
 		{"tvs.dev.duid", d.DUID},

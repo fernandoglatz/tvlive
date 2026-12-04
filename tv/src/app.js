@@ -62,6 +62,7 @@
         var query = '';          // search text
         var remembered = {};     // mode → highlighted channel number, while the list stays open
         var searching = false;   // the on-screen keyboard is up
+        var pinned = false;      // the web player in portrait: the list stays open under the video
         var now = deps.now || function () { return new Date().getTime(); };
         var loadingId = 0;       // bumps on every tune; stale loading timers do nothing
         var statsId = 0;         // bumps on every open/close; stale stats loops stop
@@ -247,11 +248,14 @@
                 ui.hideChoice();
             }
             if (nav && ui.isListOpen()) {
-                closeList();
+                dismissList();
             }
             player.stop(); // let go of the old channel's connection before tuning
             zapFavorites = false;
             playCurrent();
+            if (nav && ui.isListOpen()) { // pinned: it shows the new channel
+                drawList();
+            }
             ui.notice(t('follow.changed', { tv: notice.by, channel: notice.channel }));
             var id = ++followMsgId;
             deps.setTimeout(function () {
@@ -278,7 +282,7 @@
                 ui.hideExit();
             }
             if (nav && ui.isListOpen()) {
-                closeList();
+                dismissList();
             }
             zapFavorites = false;
             var cur = chs.current();
@@ -286,6 +290,9 @@
                 if (chs.byNumber(target.number)) {
                     playCurrent(!!notice.force);
                 }
+            }
+            if (nav && ui.isListOpen()) { // pinned: it shows the new channel
+                drawList();
             }
             ui.notice(t('remote.changed', { by: notice.by, channel: notice.channel }));
             var id = ++followMsgId;
@@ -298,7 +305,7 @@
 
         function openChoice(dialog, pick) {
             if (nav && ui.isListOpen()) {
-                closeList();
+                dismissList();
             }
             choice = { dialog: dialog, index: 0, pick: pick };
             ui.showChoice(dialog, 0);
@@ -458,6 +465,7 @@
                 if (first) {
                     watch(++watchId, null);
                 }
+                keepOpen();
                 report();
             }, function (e) {
                 if (e && e.code === 'unpaired') {
@@ -523,14 +531,23 @@
             }
         }
 
-        // Rows each column of the list shows (fewer while the search box is open).
-        function listRows() {
-            return searching ? LIST_ROWS - 2 : LIST_ROWS;
+        // The rows that fit the list's column, measured by the ui (the web player, whose
+        // canvas changes size; it leaves room for the search box when shown); null on the
+        // TVs, and while the list is not on screen.
+        function fitRows() {
+            return ui.fitRows ? ui.fitRows() : null;
         }
 
-        function drawList() {
+        // Rows each column of the list shows (fewer while the search box is open).
+        function listRows() {
+            return fitRows() || (searching ? LIST_ROWS - 2 : LIST_ROWS);
+        }
+
+        // again: the redraw once the list is on screen and can be measured.
+        function drawList(again) {
             var cur = chs && chs.current();
-            var view = nav.view(listRows(), cur ? cur.number : null);
+            var rows = listRows();
+            var view = nav.view(rows, cur ? cur.number : null);
             for (var w = 0; w < view.channels.items.length; w++) {
                 // Outras TVs: each row already names its TV (from itemsFor).
                 if (mode !== 'tvs') {
@@ -543,6 +560,41 @@
             view.guide = guide;
             shownView = view;
             ui.showList(view);
+            var fit = fitRows();
+            if (!again && fit && fit !== rows) {
+                drawList(true);
+            }
+        }
+
+        // The list closes for the viewer (idle, Back, a tap on the video, OK on the playing
+        // channel, a dialog or a channel change from elsewhere), unless it is pinned.
+        function dismissList() {
+            if (!pinned) {
+                closeList();
+            }
+        }
+
+        // A pinned list opens as soon as there are channels to show.
+        function keepOpen() {
+            if (pinned && chs && chs.list().length && !(nav && ui.isListOpen())) {
+                openList();
+            }
+        }
+
+        // pinList(on): the web player turned to portrait (on) or landscape (off); an open
+        // list redraws with the rows that fit now.
+        function pinList(on) {
+            pinned = !!on;
+            if (nav && ui.isListOpen()) {
+                if (pinned) {
+                    idleId++;
+                } else {
+                    armIdle();
+                }
+                drawList();
+                return;
+            }
+            keepOpen();
         }
 
         // The channels the list shows in the current mode.
@@ -663,8 +715,11 @@
 
         function armIdle() {
             var id = ++idleId;
+            if (pinned) {
+                return;
+            }
             deps.setTimeout(function () {
-                if (id === idleId && nav && !searching) {
+                if (id === idleId && nav && !searching && !pinned) {
                     closeList();
                 }
             }, LIST_IDLE_MS);
@@ -803,7 +858,7 @@
                 if (picked && picked.type === 'channel') {
                     var cur = chs.current();
                     if (cur && picked.item.number === cur.number && cur.url === playingUrl) {
-                        closeList();
+                        dismissList();
                         return;
                     }
                     zapFavorites = mode === 'favorites';
@@ -812,7 +867,7 @@
                     }
                 }
             } else if (name === 'Back') {
-                closeList();
+                dismissList();
                 return;
             } else {
                 return;
@@ -869,7 +924,7 @@
             if (target === 'screen') {
                 if (click) {
                     if (open) {
-                        closeList();
+                        dismissList();
                     } else {
                         openList();
                     }
@@ -1171,6 +1226,7 @@
             wheel: wheel,
             searchInput: searchInput,
             searchDone: searchDone,
+            pinList: pinList,
             refresh: function () { return chs ? load(false) : Promise.resolve(); },
             playerError: playerError,
             // The player shows the first frame: drop the loading screen.

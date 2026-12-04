@@ -116,3 +116,21 @@ test('pointerTarget: which row, star, dialog button or empty spot the pointer is
     assert.deepEqual(t(body), { target: 'screen', index: 0 });
     assert.deepEqual(t(null), { target: 'screen', index: 0 });
 });
+
+test('fitRows: in the browser, the rows of 64 px that fit the channel column as laid out', () => {
+    const doc = fakeDoc('browser portrait');
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    doc.getElementById('list-items').clientHeight = 1000;
+    assert.equal(ui.fitRows(), 15);
+    doc.getElementById('list-items').clientHeight = 40;
+    assert.equal(ui.fitRows(), 1, 'at least one row');
+});
+
+test('fitRows: nothing to measure while the list is hidden, and the TVs keep their fixed rows', () => {
+    const hidden = fakeDoc('browser');
+    hidden.getElementById('list-items').clientHeight = 0;
+    assert.equal(W.TvLive.Ui.create(hidden, setTimeout, clearTimeout, pt).fitRows(), null);
+    const tv = fakeDoc('tizen');
+    tv.getElementById('list-items').clientHeight = 1000;
+    assert.equal(W.TvLive.Ui.create(tv, setTimeout, clearTimeout, pt).fitRows(), null);
+});

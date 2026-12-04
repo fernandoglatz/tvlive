@@ -223,3 +223,54 @@ func TestWatchPageNamesTheSignedInAccount(t *testing.T) {
 		t.Error("the same account must give the same value")
 	}
 }
+
+func TestWatchPageLinksTheManifestForFullScreen(t *testing.T) {
+	e := watchEnv(t)
+	body := e.do(http.MethodGet, "/watch/", "", nil).Body.String()
+	for _, want := range []string{
+		`<link rel="manifest" href="/watch/manifest.webmanifest">`,
+		`<meta name="theme-color" content="#000000">`,
+		`<meta name="apple-mobile-web-app-capable" content="yes">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+}
+
+func TestWatchManifestOpensFullScreenWithoutSigningIn(t *testing.T) {
+	e := watchEnv(t)
+	// Browsers fetch the manifest without the session's cookie: no account needed.
+	req := httptest.NewRequest(http.MethodGet, "/watch/manifest.webmanifest", nil)
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "application/manifest+json") {
+		t.Fatalf("manifest = %d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	var m struct {
+		Name        string `json:"name"`
+		StartURL    string `json:"start_url"`
+		Scope       string `json:"scope"`
+		Display     string `json:"display"`
+		Orientation string `json:"orientation"`
+		Icons       []struct {
+			Src string `json:"src"`
+		} `json:"icons"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+		t.Fatalf("manifest is not JSON: %v\n%s", err, rec.Body.String())
+	}
+	if m.Name != "tvlive" || m.StartURL != "/watch/" || m.Scope != "/watch/" || m.Display != "fullscreen" || m.Orientation != "any" {
+		t.Errorf("manifest = %+v", m)
+	}
+	if len(m.Icons) == 0 {
+		t.Fatal("no icons")
+	}
+	for _, icon := range m.Icons {
+		r := httptest.NewRecorder()
+		e.h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, icon.Src, nil))
+		if r.Code != http.StatusOK {
+			t.Errorf("icon %s = %d without signing in", icon.Src, r.Code)
+		}
+	}
+}

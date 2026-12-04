@@ -1,4 +1,4 @@
-/* The web player (the app in a browser, /watch/ on the server): screen fitting, touch
+/* The web player (the app in a browser, /watch/ on the server): the canvas layout, touch
  * gestures, the media source to use, and the direct engine browsers lack. Only main.js
  * uses it, and only on the browser platform. ES5. */
 (function (root) {
@@ -11,15 +11,55 @@
     var SWIPE_MIN = 60;        // px of vertical travel for a swipe
     var SCROLL_STEP = 40;      // px of travel per list row scrolled
 
-    // fitScale(w, h): the canvas scale that fits a w×h window whole.
-    function fitScale(w, h) {
-        return Math.min(w / WIDTH, h / HEIGHT);
+    var PORTRAIT_WIDTH = 1080; // the canvas width in portrait (ui.css: html.portrait)
+    var PORTRAIT_RATIO = 1.25; // a window this much taller than wide is portrait
+    var CONTROLS_MS = 3000;    // the fullscreen button fades after this long untouched
+
+    // layout(w, h): how the canvas covers a w×h window: {scale, width, height, portrait}.
+    // Landscape keeps the TV's scale (the 1920×1080 canvas fits whole) and grows the
+    // canvas in the window's extra direction instead of leaving black bars; portrait is
+    // PORTRAIT_WIDTH wide (video on top, the list under it) and as tall as the window.
+    function layout(w, h) {
+        if (!(w > 0 && h > 0)) {
+            return { scale: 1, width: WIDTH, height: HEIGHT, portrait: false };
+        }
+        var portrait = h >= w * PORTRAIT_RATIO;
+        var k = portrait ? w / PORTRAIT_WIDTH : Math.min(w / WIDTH, h / HEIGHT);
+        return { scale: k, width: portrait ? PORTRAIT_WIDTH : Math.round(w / k), height: Math.round(h / k), portrait: portrait };
     }
 
-    // fit(w, h): {scale, x, y}: the scale and the offset that center the canvas.
-    function fit(w, h) {
-        var k = fitScale(w, h);
-        return { scale: k, x: Math.round((w - WIDTH * k) / 2), y: Math.round((h - HEIGHT * k) / 2) };
+    // controls(show, setTimeout, clearTimeout): on-screen controls (the fullscreen button)
+    // that show(true) on poke() and show(false) after CONTROLS_MS without another poke.
+    function controls(show, setTimeout, clearTimeout) {
+        var shown = false;
+        var timer = null;
+        return {
+            poke: function () {
+                if (timer !== null) {
+                    clearTimeout(timer);
+                }
+                if (!shown) {
+                    shown = true;
+                    show(true);
+                }
+                timer = setTimeout(function () {
+                    timer = null;
+                    shown = false;
+                    show(false);
+                }, CONTROLS_MS);
+            }
+        };
+    }
+
+    // canFullscreen(doc): the page can go fullscreen (not on iPhone).
+    function canFullscreen(doc) {
+        var el = doc.documentElement;
+        return !!(el && (el.requestFullscreen || el.webkitRequestFullscreen));
+    }
+
+    // isFullscreen(doc): the page is fullscreen now.
+    function isFullscreen(doc) {
+        return !!(doc.fullscreenElement || doc.webkitFullscreenElement);
     }
 
     // gestures(h, now): one finger's touches as taps, double taps, swipes (list closed:
@@ -170,6 +210,7 @@
     }
 
     root.TvLive = root.TvLive || {};
-    root.TvLive.Web = { startChannel: startChannel, fitScale: fitScale, fit: fit, gestures: gestures, noDirect: noDirect,
+    root.TvLive.Web = { startChannel: startChannel, layout: layout, controls: controls, canFullscreen: canFullscreen,
+        isFullscreen: isFullscreen, gestures: gestures, noDirect: noDirect,
         cannotPlay: cannotPlay, keyAllowed: keyAllowed, forAccount: forAccount, searchDoneKey: searchDoneKey, mediaSource: mediaSource };
 })(typeof window !== 'undefined' ? window : this);

@@ -5,6 +5,7 @@
 
     var BANNER_MS = 3500;
     var GUIDE_ROWS = 3;
+    var ROW_PX = 64; // a list row's height (ui.css: #list li)
 
     function two(n) { return (n < 10 ? '0' : '') + n; }
 
@@ -359,7 +360,18 @@
                 show(el('info'), false);
                 show(el('stats'), false);
             },
-            isListOpen: function () { return el('list').style.display !== 'none'; }
+            isListOpen: function () { return el('list').style.display !== 'none'; },
+            // fitRows(): the web player's canvas changes size: the rows that fit the channel
+            // column as laid out now (its list grows to fill the column); null on the TVs
+            // (fixed rows) and while the list is hidden.
+            fitRows: function () {
+                var html = doc.documentElement;
+                if (!html || !/(^|\s)browser(\s|$)/.test(html.className || '')) {
+                    return null;
+                }
+                var h = el('list-items').clientHeight;
+                return h > 0 ? Math.max(1, Math.floor(h / ROW_PX)) : null;
+            }
         };
     }
 

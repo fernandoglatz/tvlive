@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fernandoglatz/tvlive/internal/i18n"
+	"fernandoglatz/tvlive/internal/store"
 )
 
 func TestRemoveARevokedTVAndItsHistory(t *testing.T) {
@@ -60,5 +63,26 @@ func TestTVsPageOffersRemoveOnRevokedTVsAndWatchHereOnPlayingOnes(t *testing.T) 
 	}
 	if !strings.Contains(page, `'/watch/?channel='`) {
 		t.Error("the live refresh keeps Watch here in step")
+	}
+}
+
+func TestDeviceRowsNameTheSystem(t *testing.T) {
+	for _, c := range []struct{ sent, shown string }{
+		{"8.0", "Tizen 8.0"},           // Samsung: the app sends Tizen's version alone
+		{"webOS 4.7.0", "webOS 4.7.0"}, // LG names itself
+		{"Browser", "Browser"},         // the web player
+	} {
+		rows := deviceRows(store.Device{Platform: c.sent})
+		if len(rows) != 1 || rows[0].Key != "tvs.dev.platform" || rows[0].Value != c.shown {
+			t.Errorf("platform %q shows %+v, want %q", c.sent, rows, c.shown)
+		}
+	}
+}
+
+func TestTheSystemRowIsNotLabelledTizen(t *testing.T) {
+	for _, lang := range []string{"en", "pt"} {
+		if got := i18n.T(lang, "tvs.dev.platform"); got == "Tizen" {
+			t.Errorf("%s label = %q: LG and browsers are not Tizen", lang, got)
+		}
 	}
 }

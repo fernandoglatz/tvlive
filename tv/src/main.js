@@ -85,6 +85,7 @@
     var api = root.TvLive.Api.create(SERVER, function () { return new root.XMLHttpRequest(); }, root.localStorage);
 
     var app = null;
+    var portrait = false; // the web player's layout (webSetup); the app is told when it changes
     var label = platform.label();
     // A channel that cannot start through go2rtc plays directly instead.
     mse.onError = function (what) {
@@ -248,6 +249,9 @@
             label: label
         });
         root.setInterval(function () { app.refresh(); }, REFRESH_MS);
+        if (web) {
+            app.pinList(portrait); // portrait: the list stays open under the video
+        }
         app.start();
         probe();
     }
@@ -278,13 +282,18 @@
         timeout(boot, PLATFORM_WAIT_MS);
     }
 
-    // Full screen on or off (F, a double tap); phones turn sideways where allowed.
+    // Full screen on or off (F, a double tap, the button); phones turn sideways where
+    // allowed, and are free to turn again once out of it.
     function toggleFullscreen() {
         var el = doc.documentElement;
         var exit = doc.exitFullscreen || doc.webkitExitFullscreen;
         var enter = el.requestFullscreen || el.webkitRequestFullscreen;
+        var o = root.screen && root.screen.orientation;
         try {
-            if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+            if (web.isFullscreen(doc)) {
+                if (o && o.unlock) {
+                    o.unlock();
+                }
                 exit.call(doc);
                 return;
             }
@@ -293,7 +302,6 @@
             }
             var p = enter.call(el);
             var lock = function () {
-                var o = root.screen && root.screen.orientation;
                 if (o && o.lock) {
                     o.lock('landscape').then(null, function () { /* not allowed here */ });
                 }
@@ -306,21 +314,92 @@
         } catch (e) { /* not supported */ }
     }
 
-    // The web player's page: the canvas scaled to the window, touch gestures, and the
-    // sound button when the browser made playback start muted.
+    // A class on <html> on or off (the layout's "portrait", the button's "fullscreen").
+    function markHtml(name, on) {
+        var html = doc.documentElement;
+        var names = (html.className || '').split(/\s+/).filter(function (n) { return n && n !== name; });
+        if (on) {
+            names.push(name);
+        }
+        html.className = names.join(' ');
+    }
+
+    // The web player's page: the canvas laid out on the window (web.layout: fluid in
+    // landscape, video over a pinned list in portrait), touch gestures, the fullscreen
+    // button, and the sound button when the browser made playback start muted.
     function webSetup() {
         var body = doc.body;
+        var laidOut = '';
         function fit() {
+            // While a text field is typed in (search), the phone's keyboard shrinks the
+            // visible area: the layout stays (else portrait would turn landscape mid-search).
+            var active = doc.activeElement;
+            if (laidOut && active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
+                return;
+            }
             // The visible area (phones: the visual viewport, without the browser's bars).
             var vv = root.visualViewport;
-            var f = web.fit(vv ? vv.width : root.innerWidth, vv ? vv.height : root.innerHeight);
-            body.style.transform = 'translate(' + f.x + 'px,' + f.y + 'px) scale(' + f.scale + ')';
+            var l = web.layout(vv ? vv.width : root.innerWidth, vv ? vv.height : root.innerHeight);
+            body.style.width = l.width + 'px';
+            body.style.height = l.height + 'px';
+            body.style.transform = 'scale(' + l.scale + ')';
+            markHtml('portrait', l.portrait);
+            portrait = l.portrait;
+            var now = l.width + 'x' + l.height;
+            if (now !== laidOut) {
+                laidOut = now;
+                if (app) {
+                    app.pinList(portrait); // the list's rows follow the new size
+                }
+            }
         }
         fit();
         root.addEventListener('resize', fit);
         root.addEventListener('orientationchange', fit);
         if (root.visualViewport) {
             root.visualViewport.addEventListener('resize', fit);
+        }
+
+        // The fullscreen button (YouTube-like): in the video's corner, shown on any touch,
+        // mouse move or key and faded after a quiet while; not where pages cannot go
+        // fullscreen (iPhone: there the page added to the home screen has no bars).
+        var fsButton = doc.getElementById('fullscreen');
+        if (web.canFullscreen(doc)) {
+            var shown = function () {
+                var on = web.isFullscreen(doc);
+                markHtml('fullscreen', on);
+                fsButton.title = t(on ? 'fullscreen.exit' : 'fullscreen.enter');
+                fsButton.setAttribute('aria-label', fsButton.title);
+            };
+            shown();
+            doc.addEventListener('fullscreenchange', shown);
+            doc.addEventListener('webkitfullscreenchange', shown);
+            fsButton.style.display = '';
+            var controlsOn = false;
+            var tappedHidden = false; // a tap on the faded button only brings it back
+            var controls = web.controls(function (on) { controlsOn = on; markHtml('controls', on); },
+                function (fn, ms) { return root.setTimeout(fn, ms); }, function (id) { root.clearTimeout(id); });
+            var poke = function () { controls.poke(); };
+            doc.addEventListener('touchstart', function () {
+                tappedHidden = !controlsOn;
+                poke();
+            }, { capture: true, passive: true });
+            doc.addEventListener('mousemove', poke, true);
+            doc.addEventListener('keydown', poke, true);
+            poke();
+            fsButton.addEventListener('click', function (ev) {
+                ev.stopPropagation(); // the click is for the button, not the list
+                if (tappedHidden) {
+                    tappedHidden = false;
+                    return;
+                }
+                toggleFullscreen();
+                poke();
+            });
+            // Its taps are not the page's gestures (two quick ones would be a double tap).
+            var mine = function (ev) { ev.stopPropagation(); };
+            fsButton.addEventListener('touchstart', mine, { passive: true });
+            fsButton.addEventListener('touchend', mine, { passive: true });
         }
 
         var listEl = doc.getElementById('list');

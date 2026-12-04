@@ -5,18 +5,61 @@ const { load, plain } = require('./helpers');
 
 const Web = load(['web.js']).TvLive.Web;
 
-test('fitScale fills a 16:9 window', () => {
-    assert.equal(Web.fitScale(1280, 720), 2 / 3);
-    assert.equal(Web.fitScale(1920, 1080), 1);
+test('layout: a 16:9 window shows the canvas as before', () => {
+    assert.deepEqual(plain(Web.layout(1280, 720)), { scale: 2 / 3, width: 1920, height: 1080, portrait: false });
+    assert.deepEqual(plain(Web.layout(1920, 1080)), { scale: 1, width: 1920, height: 1080, portrait: false });
 });
 
-test('fitScale letterboxes portrait phones, centered', () => {
-    assert.equal(Web.fitScale(390, 844), 390 / 1920);
-    const f = plain(Web.fit(390, 844));
-    assert.equal(f.scale, 390 / 1920);
-    assert.equal(f.x, 0);
-    assert.equal(f.y, Math.round((844 - 1080 * 390 / 1920) / 2), 'black bars above and below');
-    assert.deepEqual(plain(Web.fit(2560, 1080)), { scale: 1, x: 320, y: 0 }, 'a wide window: bars at the sides');
+test('layout: a wide window grows the canvas sideways instead of black bars', () => {
+    // A phone on its side with the browser's bars: 770×185.
+    const l = plain(Web.layout(770, 185));
+    assert.equal(l.scale, 185 / 1080);
+    assert.equal(l.height, 1080);
+    assert.equal(l.width, Math.round(770 / (185 / 1080)));
+    assert.equal(l.portrait, false);
+});
+
+test('layout: a 4:3 window grows the canvas downwards', () => {
+    assert.deepEqual(plain(Web.layout(1024, 768)), { scale: 1024 / 1920, width: 1920, height: 1440, portrait: false });
+});
+
+test('layout: a tall window is portrait, 1080 wide and as tall as it needs', () => {
+    assert.deepEqual(plain(Web.layout(390, 844)), { scale: 390 / 1080, width: 1080, height: Math.round(844 * 1080 / 390), portrait: true });
+});
+
+test('layout: a nearly square window keeps the landscape layout', () => {
+    assert.equal(Web.layout(800, 900).portrait, false);
+    assert.equal(Web.layout(800, 1000).portrait, true);
+});
+
+test('layout: no size yet (hidden page) keeps the TV canvas', () => {
+    assert.deepEqual(plain(Web.layout(0, 0)), { scale: 1, width: 1920, height: 1080, portrait: false });
+});
+
+test('controls show on a poke and hide after a quiet while', () => {
+    const shown = [];
+    const timers = [];
+    const c = Web.controls((on) => shown.push(on), (fn, ms) => { timers.push({ fn, ms, live: true }); return timers.length; },
+        (id) => { if (timers[id - 1]) timers[id - 1].live = false; });
+    c.poke();
+    assert.deepEqual(shown, [true]);
+    assert.equal(timers[0].ms, 3000);
+    c.poke(); // still shown: not told again, the hide starts over
+    assert.deepEqual(shown, [true]);
+    assert.equal(timers[0].live, false, 'the first hide timer is cancelled');
+    timers[1].fn();
+    assert.deepEqual(shown, [true, false]);
+    c.poke();
+    assert.deepEqual(shown, [true, false, true]);
+});
+
+test('fullscreen is offered only where the page can go fullscreen', () => {
+    assert.equal(Web.canFullscreen({ documentElement: { requestFullscreen: () => {} } }), true);
+    assert.equal(Web.canFullscreen({ documentElement: { webkitRequestFullscreen: () => {} } }), true);
+    assert.equal(Web.canFullscreen({ documentElement: {} }), false, 'iPhone: no fullscreen for pages');
+    assert.equal(Web.isFullscreen({ fullscreenElement: {} }), true);
+    assert.equal(Web.isFullscreen({ webkitFullscreenElement: {} }), true);
+    assert.equal(Web.isFullscreen({ fullscreenElement: null }), false);
 });
 
 function recorder(listOpen) {

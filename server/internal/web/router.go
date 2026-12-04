@@ -91,6 +91,7 @@ func NewRouter(s *Server) *gin.Engine {
 	r.GET("/favicon.svg", staticFile("static/favicon.svg", "image/svg+xml"))
 	r.GET("/favicon.ico", staticFile("static/favicon.png", "image/png")) // browsers take PNG data here
 	r.GET("/favicon.png", staticFile("static/favicon.png", "image/png"))
+	r.GET("/watch/manifest.webmanifest", serveWatchManifest) // public: fetched without the session
 
 	tv := r.Group("/api/tv")
 	tv.POST("/pair", s.pairStart)

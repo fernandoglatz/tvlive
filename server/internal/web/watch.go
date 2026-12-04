@@ -33,7 +33,8 @@ func (s *Server) watchMissing(c *gin.Context) bool {
 }
 
 // watchPage serves the app's index.html for browsers: without Samsung's webapis script,
-// with a viewport for phones and window.TvLiveWatch (which picks the browser platform)
+// with a viewport for phones, the web app manifest (added to the home screen it opens
+// without the browser's bars) and window.TvLiveWatch (which picks the browser platform)
 // before the app's scripts.
 func (s *Server) watchPage(c *gin.Context) {
 	if s.watchMissing(c) {
@@ -48,6 +49,9 @@ func (s *Server) watchPage(c *gin.Context) {
 	a, _ := json.Marshal(accountTag(userOf(c)))
 	head := "<head>\n" +
 		`<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, viewport-fit=cover">` + "\n" +
+		`<link rel="manifest" href="/watch/manifest.webmanifest">` + "\n" +
+		`<meta name="theme-color" content="#000000">` + "\n" +
+		`<meta name="apple-mobile-web-app-capable" content="yes">` + "\n" +
 		"<script>window.TvLiveWatch={version:" + string(v) + ",account:" + string(a) + "};</script>"
 	var out []string
 	for _, line := range strings.Split(string(raw), "\n") {
@@ -61,6 +65,30 @@ func (s *Server) watchPage(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-cache")
 	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(strings.Join(out, "\n")))
+}
+
+// watchManifest is the web player's web app manifest: added to a phone's home screen it
+// opens full screen, in either orientation. Public (browsers fetch it without the
+// session's cookie) and the same for everyone; its icons are the public favicons.
+var watchManifest = []byte(`{
+  "name": "tvlive",
+  "short_name": "tvlive",
+  "start_url": "/watch/",
+  "scope": "/watch/",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {"src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml"},
+    {"src": "/favicon.png", "sizes": "117x117", "type": "image/png"}
+  ]
+}
+`)
+
+func serveWatchManifest(c *gin.Context) {
+	c.Header("Cache-Control", "no-cache")
+	c.Data(http.StatusOK, "application/manifest+json", watchManifest)
 }
 
 // accountTag names the signed-in account in the page without its e-mail: the browser
