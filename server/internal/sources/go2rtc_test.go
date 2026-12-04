@@ -75,3 +75,19 @@ func TestGo2rtcRegisterPatchesInMemory(t *testing.T) {
 		t.Error("a refused registration is an error")
 	}
 }
+
+// tvlive registers its own go2rtc streams (tvlive_ch_<id>) to play IPTV channels through
+// go2rtc: they are channels already, not cameras.
+func TestListGo2rtcSkipsTvlivesOwnChannelStreams(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"cam11":{},"tvlive_ch_608":{},"tvlive_ch_61":{},"mosaic":{}}`))
+	}))
+	defer srv.Close()
+	got, err := ListGo2rtc(context.Background(), srv.Client(), srv.URL, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Key != "cam11" || got[1].Key != "mosaic" {
+		t.Errorf("entries = %+v", got)
+	}
+}

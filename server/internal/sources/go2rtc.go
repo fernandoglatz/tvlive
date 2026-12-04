@@ -9,10 +9,12 @@ import (
 	"sort"
 	"strings"
 
+	"fernandoglatz/tvlive/internal/channels"
 	"fernandoglatz/tvlive/internal/store"
 )
 
-// ListGo2rtc returns one camera entry per stream defined in go2rtc, sorted by name.
+// ListGo2rtc returns one camera entry per stream defined in go2rtc, sorted by name,
+// leaving out the streams tvlive registers itself.
 func ListGo2rtc(ctx context.Context, client *http.Client, baseURL, user, pass string) ([]store.ChannelEntry, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+"/api/streams", nil)
 	if err != nil {
@@ -35,6 +37,11 @@ func ListGo2rtc(ctx context.Context, client *http.Client, baseURL, user, pass st
 	}
 	names := make([]string, 0, len(streams))
 	for name := range streams {
+		// tvlive's own run-time streams (IPTV channels played through go2rtc) are channels
+		// already, not cameras.
+		if strings.HasPrefix(name, channels.ChannelStreamPrefix) {
+			continue
+		}
 		names = append(names, name)
 	}
 	sort.Strings(names)

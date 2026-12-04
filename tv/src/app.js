@@ -54,7 +54,7 @@
         var guide = null;        // {name, number, loading, failed, programmes} of the highlighted channel
         var guideSeq = 0;        // bumps on every cursor move; late guide answers check it
         var guideCache = {};     // channel id → {at, programmes}
-        var mode = 'all';        // list overlay contents: 'all' | 'favorites' | 'recent' | 'tvs' | 'search'
+        var mode = 'all';        // list overlay contents: 'all' | 'favorites' | 'recent' | 'cameras' | 'tvs' | 'search'
         var recentIds = [];      // the channels this TV played last (ids, newest first), from the server
         var startPending = deps.startChannelId != null; // the web player opened on a channel: play it first
         var others = [];         // the other TVs: [{tv, online, playing, channelId, channel}]
@@ -494,6 +494,14 @@
             }
         }
 
+        // Cameras have their own list (Câmeras) and their own zapping: on a camera, CH+/CH-
+        // step through the cameras; on a channel, they skip them.
+        function isCamera(c) { return !!c && c.kind === 'camera'; }
+        function notCamera(c) { return !isCamera(c); }
+        function sameKind() {
+            return isCamera(chs.current()) ? isCamera : notCamera;
+        }
+
         // The favorite after (delta 1) or before (-1) the playing channel, wrapping; null
         // when there are none.
         function nextFavorite(delta) {
@@ -525,7 +533,8 @@
                 }
                 return;
             }
-            var ch = delta > 0 ? chs.next() : chs.prev();
+            var keep = sameKind();
+            var ch = delta > 0 ? chs.next(keep) : chs.prev(keep);
             if (ch) {
                 playCurrent();
             }
@@ -603,6 +612,9 @@
             if (mode === 'favorites') {
                 return list.filter(function (c) { return c.favorite; });
             }
+            if (mode === 'cameras') {
+                return list.filter(isCamera);
+            }
             if (mode === 'recent') {
                 var recent = [];
                 for (var r = 0; r < recentIds.length; r++) {
@@ -639,7 +651,7 @@
                 var q = fold(query);
                 return list.filter(function (c) { return fold(c.name).indexOf(q) >= 0; });
             }
-            return list;
+            return list.filter(notCamera); // Todos os canais: the cameras have their own list
         }
 
         // New contents for the open list, on `prefer` (a channel number) when it is in
@@ -659,7 +671,7 @@
             }
             var menuAt = nav ? nav.menuIndex() : 0;
             var flat = mode === 'favorites' ? t('list.favorites') : mode === 'recent' ? t('list.recent') :
-                mode === 'tvs' ? t('list.tvs') : null;
+                mode === 'cameras' ? t('list.cameras') : mode === 'tvs' ? t('list.tvs') : null;
             nav = deps.listNav.create(items, at, flat ? { flat: flat } : null);
             nav.setMenu(menuAt);
             updateGuide(true);
@@ -772,12 +784,13 @@
             }, OTHERS_MS);
         }
 
+        // Opens the list where the picture is: Câmeras on a camera, else Todos os canais.
         function openList() {
-            mode = 'all';
+            mode = isCamera(chs.current()) ? 'cameras' : 'all';
             query = '';
             remembered = {};
-            nav = deps.listNav.create(chs.list(), chs.index());
-            updateGuide(true);
+            nav = null;
+            rebuild();
             drawList();
             armIdle();
             showInfo();
@@ -884,7 +897,8 @@
                 return false;
             }
             var hovered = view.menu.items.filter(function (m) { return m.selected; })[0].id;
-            if ((hovered === 'favorites' || hovered === 'recent' || hovered === 'tvs' || hovered === 'all') && hovered !== mode) {
+            if ((hovered === 'favorites' || hovered === 'recent' || hovered === 'cameras' || hovered === 'tvs' || hovered === 'all') &&
+                hovered !== mode) {
                 switchMode(hovered, true);
                 return true;
             }
@@ -1030,7 +1044,7 @@
                 drawList();
                 return;
             }
-            switchMode(id === 'favorites' || id === 'recent' || id === 'tvs' ? id : 'all', false);
+            switchMode(id === 'favorites' || id === 'recent' || id === 'cameras' || id === 'tvs' ? id : 'all', false);
         }
 
         // Stars or unstars a row of the list (OK on its star): shown at once, undone if
@@ -1173,7 +1187,7 @@
                 }
             } else if (name === 'ArrowRight' || name === 'ArrowLeft') {
                 zapFavorites = false;
-                if (name === 'ArrowRight' ? chs.nextGroup() : chs.prevGroup()) {
+                if (name === 'ArrowRight' ? chs.nextGroup(sameKind()) : chs.prevGroup(sameKind())) {
                     playCurrent();
                 }
             } else if (name === 'Enter') {

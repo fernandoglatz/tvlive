@@ -205,20 +205,18 @@ test('the menu column: up/down pick an item, enter returns it', () => {
     const nav = ListNav.create(list({ Cams: 3 }), 0);
     nav.focusMenu();
     let v = plain(nav.view(10));
-    assert.deepEqual(v.menu.items.map((m) => m.id), ['search', 'favorites', 'recent', 'tvs', 'all']);
+    assert.deepEqual(v.menu.items.map((m) => m.id), ['search', 'favorites', 'recent', 'cameras', 'tvs', 'all']);
     assert.equal(v.menu.items[0].selected, true);
     nav.down();
     nav.down();
     assert.deepEqual(plain(nav.enter()), { type: 'menu', id: 'recent' });
     nav.down();
+    assert.deepEqual(plain(nav.enter()), { type: 'menu', id: 'cameras' });
+    nav.down();
     assert.deepEqual(plain(nav.enter()), { type: 'menu', id: 'tvs' });
     nav.down();
     assert.deepEqual(plain(nav.enter()), { type: 'menu', id: 'all' });
-    nav.up();
-    nav.up();
-    nav.up();
-    nav.up();
-    nav.up();
+    for (let i = 0; i < 6; i++) nav.up();
     assert.deepEqual(plain(nav.enter()), { type: 'menu', id: 'all' }, 'wraps');
     assert.equal(plain(nav.view(10)).channels.items[0].selected, true, 'the channel highlight stays put');
 });
@@ -245,16 +243,13 @@ test('first jumps to the first group and its first channel without tuning', () =
 test('the menu cursor can be carried over to a rebuilt list', () => {
     const a = ListNav.create(list({ Cams: 3 }), 0);
     a.focusMenu();
-    a.down();
-    a.down();
-    a.down();
-    a.down();
+    for (let i = 0; i < 5; i++) a.down();
     const b = ListNav.create(list({ Cams: 1 }), 0);
     b.setMenu(a.menuIndex());
     b.focusMenu();
     assert.deepEqual(plain(b.enter()), { type: 'menu', id: 'all' });
     b.setMenu(-1);
-    assert.equal(b.menuIndex(), 4, 'wraps');
+    assert.equal(b.menuIndex(), 5, 'wraps');
 });
 
 test('channel rows say whether they are favorites', () => {

@@ -135,3 +135,48 @@ test('a single group or empty list keeps the selection', () => {
     assert.equal(c.nextGroup().number, 1);
     assert.equal(Channels.create([], memoryStorage()).nextGroup(), null);
 });
+
+// Zapping that stays among some channels: the cameras, or everything but the cameras.
+const MIXED = [
+    { number: 1, name: 'Jardim', group: 'Câmeras', kind: 'camera', url: 'wss://x/1' },
+    { number: 2, name: 'Globo', group: 'Abertos', kind: 'stream', url: 'http://x/2.ts' },
+    { number: 3, name: 'Garagem', group: 'Câmeras', kind: 'camera', url: 'wss://x/3' },
+    { number: 4, name: 'SBT', group: 'Abertos', kind: 'stream', url: 'http://x/4.ts' },
+    { number: 5, name: 'CNN', group: 'Notícias', kind: 'stream', url: 'http://x/5.ts' }
+];
+const camera = (c) => c.kind === 'camera';
+const notCamera = (c) => c.kind !== 'camera';
+
+test('next and prev with a filter skip the channels it leaves out, wrapping', () => {
+    const c = Channels.create(MIXED, memoryStorage());
+    c.byNumber(2);
+    assert.equal(c.next(notCamera).number, 4);
+    assert.equal(c.next(notCamera).number, 5);
+    assert.equal(c.next(notCamera).number, 2, 'wraps past the camera at the start');
+    assert.equal(c.prev(notCamera).number, 5);
+    c.byNumber(1);
+    assert.equal(c.next(camera).number, 3);
+    assert.equal(c.next(camera).number, 1);
+    assert.equal(c.prev(camera).number, 3);
+});
+
+test('a filter nothing matches leaves the channel as it is', () => {
+    const c = Channels.create(MIXED, memoryStorage());
+    c.byNumber(2);
+    assert.equal(c.next(() => false), null);
+    assert.equal(c.current().number, 2);
+});
+
+test('group jumps with a filter skip the groups it leaves out', () => {
+    const list = [
+        { number: 1, name: 'Jardim', group: 'Câmeras', kind: 'camera', url: 'wss://x/1' },
+        { number: 2, name: 'Globo', group: 'Abertos', kind: 'stream', url: 'http://x/2.ts' },
+        { number: 3, name: 'CNN', group: 'Notícias', kind: 'stream', url: 'http://x/3.ts' }
+    ];
+    const c = Channels.create(list, memoryStorage());
+    c.byNumber(3);
+    assert.equal(c.nextGroup(notCamera).number, 2, 'Notícias → (Câmeras skipped) → Abertos');
+    assert.equal(c.prevGroup(notCamera).number, 3);
+    assert.equal(c.nextGroup(() => false), null);
+    assert.equal(c.current().number, 3);
+});

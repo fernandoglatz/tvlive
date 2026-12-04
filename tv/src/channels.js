@@ -67,23 +67,38 @@
             return -1;
         }
 
-        function jumpGroup(dir) {
-            var i = groupStart(index, dir);
-            if (i < 0) {
-                return null;
+        // jumpGroup(dir, keep): the first channel of the next group (dir 1) or the previous
+        // one (-1) whose first channel keep(channel) accepts (any group without keep);
+        // null, and nothing changes, when none does.
+        function jumpGroup(dir, keep) {
+            var from = index;
+            for (var n = groups().length; n > 0; n--) {
+                var i = groupStart(from, dir);
+                if (i < 0 || i === index) {
+                    return null;
+                }
+                if (!keep || keep(items[i])) {
+                    index = i;
+                    remember();
+                    return items[index];
+                }
+                from = i;
             }
-            index = i;
-            remember();
-            return items[index];
+            return null;
         }
 
-        function step(delta) {
-            if (!items.length) {
-                return null;
+        // step(delta, keep): the channel after (1) or before (-1), wrapping, among the ones
+        // keep(channel) accepts (all without keep); null, and nothing changes, when none does.
+        function step(delta, keep) {
+            for (var n = 1; n <= items.length; n++) {
+                var i = ((index + delta * n) % items.length + items.length) % items.length;
+                if (!keep || keep(items[i])) {
+                    index = i;
+                    remember();
+                    return items[index];
+                }
             }
-            index = (index + delta + items.length) % items.length;
-            remember();
-            return items[index];
+            return null;
         }
 
         var saved = parseInt(storage.getItem(LAST_KEY), 10);
@@ -91,8 +106,9 @@
 
         return {
             current: function () { return index >= 0 ? items[index] : null; },
-            next: function () { return step(1); },
-            prev: function () { return step(-1); },
+            // next(keep) / prev(keep): keep(channel) picks the channels to step through.
+            next: function (keep) { return step(1, keep); },
+            prev: function (keep) { return step(-1, keep); },
             byNumber: function (number) {
                 var i = indexOfNumber(items, number);
                 if (i < 0) {
@@ -113,8 +129,8 @@
             index: function () { return index; },
             groups: groups,
             groupStart: groupStart,
-            nextGroup: function () { return jumpGroup(1); },
-            prevGroup: function () { return jumpGroup(-1); },
+            nextGroup: function (keep) { return jumpGroup(1, keep); },
+            prevGroup: function (keep) { return jumpGroup(-1, keep); },
             list: function () { return items; },
             load: function (newList) {
                 var cur = index >= 0 ? items[index].number : null;
@@ -164,7 +180,7 @@
         return Math.max(0, Math.min(start, length - rows));
     }
 
-    var MENU = ['search', 'favorites', 'recent', 'tvs', 'all'];
+    var MENU = ['search', 'favorites', 'recent', 'cameras', 'tvs', 'all'];
 
     // ListNav: the list overlay's columns. Left: a menu (search, favorites, recent, other TVs, all channels);
     // middle: the channels of one group, each with a star in front ('star' focus: OK
