@@ -751,3 +751,43 @@ test('no onMuted when sound plays', () => {
     startPlayback(f);
     assert.equal(muted, 0);
 });
+
+// IPTV seen 2026-12-04 (channel 608 in Chrome): media in ~1 s bursts with a ~2 s hole now
+// and then. The cushion behind the edge must remember such a hole for minutes, not for
+// five bursts, or the next hole drains the buffer (a stutter).
+function steadyBursts(f, n) {
+    for (let i = 0; i < n; i++) {
+        f.video.currentTime += 1; // it played in real time meanwhile
+        burst(f, 1000, 1);
+    }
+}
+// Where a jump from far behind lands: the live picture's distance behind the edge.
+function cushion(f) {
+    const end = f.video.buffered.end();
+    f.video.currentTime = end - 30;
+    frame(f);
+    f.sb.finish();
+    return Math.round((end - f.video.currentTime) * 10) / 10;
+}
+
+test('a hole in the bursts keeps the live cushion wide long after it, not only for five bursts', () => {
+    const f = started(0, 4, 3);
+    frame(f);
+    f.sb.finish();
+    steadyBursts(f, 5);
+    f.video.currentTime += 2;
+    burst(f, 2000, 2); // a 2 s hole
+    steadyBursts(f, 30); // 30 ordinary bursts later
+    assert.equal(cushion(f), 2.5, 'still one hole (2 s) plus the margin behind');
+});
+
+test('the live cushion narrows again after two minutes without a hole', () => {
+    const f = started(0, 4, 3);
+    frame(f);
+    f.sb.finish();
+    steadyBursts(f, 2);
+    f.video.currentTime += 2;
+    burst(f, 2000, 2);
+    steadyBursts(f, 125);
+    assert.equal(cushion(f), 1.5, 'back to one ordinary burst (1 s) plus the margin');
+});

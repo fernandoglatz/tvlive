@@ -12,7 +12,10 @@
     var LAG_MARGIN_S = 0.5;  // ... plus this
     var MAX_LAG_S = 8;       // ... but never more than this
     var BURST_GAP_MS = 500;  // appends closer than this belong to one burst
-    var BURSTS_KEPT = 5;     // the lag follows the longest of the last few gaps
+    // The lag follows the longest gap of the last two minutes: IPTV sends ~1 s bursts with
+    // a ~2 s hole now and then, and forgetting a hole after a few bursts let the next one
+    // drain the buffer (a stutter).
+    var GAP_MEMORY_MS = 120000;
     var CATCHUP_S = 1.5;     // further behind than the lag by this: play faster
     var CATCHUP_RATE = 1.1;
     var JUMP_S = 6;          // further behind than the lag by this (a long stall): jump
@@ -156,10 +159,10 @@
             }
             var t = now();
             if (s.grewAt !== null && t - s.grewAt > BURST_GAP_MS) {
-                s.gaps.push((t - s.grewAt) / 1000);
-                if (s.gaps.length > BURSTS_KEPT) {
-                    s.gaps.shift();
-                }
+                s.gaps.push({ at: t, gap: (t - s.grewAt) / 1000 });
+            }
+            while (s.gaps.length && t - s.gaps[0].at > GAP_MEMORY_MS) {
+                s.gaps.shift();
             }
             s.grewAt = t;
             s.lastEnd = r.end;
@@ -169,7 +172,7 @@
         function liveLag(s) {
             var gap = 0;
             for (var i = 0; i < s.gaps.length; i++) {
-                gap = Math.max(gap, s.gaps[i]);
+                gap = Math.max(gap, s.gaps[i].gap);
             }
             return Math.min(MAX_LAG_S, gap + LAG_MARGIN_S);
         }
