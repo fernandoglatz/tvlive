@@ -49,7 +49,8 @@ func (s *Server) watchPage(c *gin.Context) {
 	a, _ := json.Marshal(accountTag(userOf(c)))
 	head := "<head>\n" +
 		`<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, viewport-fit=cover">` + "\n" +
-		`<link rel="manifest" href="/watch/manifest.webmanifest">` + "\n" +
+		// With the session's cookie: a sign-in proxy in front (oauth) guards every path.
+		`<link rel="manifest" href="/watch/manifest.webmanifest" crossorigin="use-credentials">` + "\n" +
 		`<meta name="theme-color" content="#000000">` + "\n" +
 		`<meta name="apple-mobile-web-app-capable" content="yes">` + "\n" +
 		"<script>window.TvLiveWatch={version:" + string(v) + ",account:" + string(a) + "};</script>"
@@ -68,8 +69,9 @@ func (s *Server) watchPage(c *gin.Context) {
 }
 
 // watchManifest is the web player's web app manifest: added to a phone's home screen it
-// opens full screen, in either orientation. Public (browsers fetch it without the
-// session's cookie) and the same for everyone; its icons are the public favicons.
+// opens full screen, in either orientation. Public here and the same for everyone (the
+// page links it with the cookie too, for a sign-in proxy in front); its icons are the
+// public favicons.
 var watchManifest = []byte(`{
   "name": "tvlive",
   "short_name": "tvlive",

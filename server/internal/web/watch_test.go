@@ -228,7 +228,7 @@ func TestWatchPageLinksTheManifestForFullScreen(t *testing.T) {
 	e := watchEnv(t)
 	body := e.do(http.MethodGet, "/watch/", "", nil).Body.String()
 	for _, want := range []string{
-		`<link rel="manifest" href="/watch/manifest.webmanifest">`,
+		`<link rel="manifest" href="/watch/manifest.webmanifest" crossorigin="use-credentials">`, // the proxy's sign-in needs the cookie
 		`<meta name="theme-color" content="#000000">`,
 		`<meta name="apple-mobile-web-app-capable" content="yes">`,
 	} {
