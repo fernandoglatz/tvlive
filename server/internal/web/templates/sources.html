@@ -82,6 +82,7 @@
   <div class="grid">
     <label class="field wide"><span>{{t .Lang "epg.url"}}</span><textarea name="epg_url" rows="3" placeholder="https://…/guide.xml.gz">{{.EPGURL}}</textarea></label>
     <label class="field"><span>{{t .Lang "src.refreshHours"}}</span><input type="number" name="epg_refresh_hours" value="{{.EPGHours}}" min="1"></label>
+    <label class="field"><span>{{t .Lang "src.newsDays"}}</span><input type="number" name="news_days" value="{{.NewsDays}}" min="1" max="90"></label>
   </div>
   <div class="test-result" id="test-guide" hidden></div>
   <p class="muted small">{{t .Lang "epg.help"}}</p>

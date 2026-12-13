@@ -25,6 +25,10 @@ import (
 )
 
 func (s *Server) pairStart(c *gin.Context) {
+	if !s.pairs.allowStart(s.now()) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many pairing codes, try again in a minute"})
+		return
+	}
 	var body struct {
 		Label string `json:"label"`
 	}
@@ -56,9 +60,14 @@ func (s *Server) pairStart(c *gin.Context) {
 }
 
 func (s *Server) pairPoll(c *gin.Context) {
+	if s.pairs.pollsBlocked(s.now()) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many unknown codes, try again in a minute"})
+		return
+	}
 	token, status, err := s.Pairings.Poll(c.Param("code"))
 	switch {
 	case errors.Is(err, auth.ErrNotFound):
+		s.pairs.miss(s.now())
 		c.JSON(http.StatusNotFound, gin.H{"error": "unknown or expired code"})
 	case err != nil:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -89,7 +98,7 @@ func (s *Server) tvChannels(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unpaired"})
 		return
 	}
-	chs, err := s.Store.ListChannels(true)
+	chs, err := s.Store.ListPlayable() // BuildTVList keeps the visible ones; copies are hidden
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -108,9 +117,20 @@ func (s *Server) tvChannels(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	picks, err := s.Store.Copies(tv.Owner)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	copies := channels.QualitiesByChannel(chs) // its own copies and same-named channels of other groups
 	_ = s.Store.TouchTV(tv.ID, time.Now())
 	base := s.streamBase(c.Request, tv)
-	list := channels.BuildTVList(chs, base, token, names)
+	blocks, err := s.Store.TVBlocks(tv.ID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	list := s.tvList(withoutBlocked(blocks, chs, names), base, token, names)
 	byID := make(map[int64]store.Channel, len(chs))
 	for _, ch := range chs {
 		byID[ch.ID] = ch
@@ -121,13 +141,40 @@ func (s *Server) tvChannels(c *gin.Context) {
 		list[i].Favorite = favs[list[i].ID]
 		if ch, ok := byID[list[i].ID]; ok && ch.Kind == "stream" {
 			list[i].EPG = guide.Covers(ch.Key, ch.Name, now)
-			// Through go2rtc (rewind on the TV) when it can take this channel.
-			if s.Authz.Channels != nil && channels.ChannelStreamSource(ch.StreamRef, s.Authz.Input) != "" {
-				list[i].MSE = channels.CameraURL(lan, channels.ChannelStreamName(ch.ID), token)
+			play := ch // the copy the account picked, else the channel itself
+			list[i].Quality = channels.QualityText(ch)
+			if cs := copies[ch.ID]; len(cs) > 1 {
+				labels := channels.CopyLabels(cs)
+				for j, cp := range cs {
+					// Each quality with its own streams: the TV falls back to the next one down
+					// by itself when the one playing is out.
+					list[i].Copies = append(list[i].Copies, channels.Copy{ID: cp.ID, Label: labels[j],
+						URL: cp.StreamRef, MSE: s.channelMSE(lan, token, cp, channels.IsRadio(ch))})
+					if cp.ID == ch.ID {
+						list[i].Quality = labels[j] // the channel itself, unless the account picked another
+					}
+				}
+				for j, cp := range cs {
+					if cp.ID == picks[ch.ID] {
+						play = cp
+						list[i].Quality = labels[j]
+					}
+				}
+				list[i].Copy = play.ID
+				list[i].URL = play.StreamRef
 			}
+			list[i].MSE = s.channelMSE(lan, token, play, channels.IsRadio(ch))
 		}
 	}
 	c.JSON(http.StatusOK, list)
+}
+
+// channelMSE is ch's stream through go2rtc (rewind on the TV), "" when go2rtc cannot take it.
+func (s *Server) channelMSE(lan, token string, ch store.Channel, radio bool) string {
+	if s.Authz.Channels == nil || channels.ChannelStreamSource(ch.StreamRef, s.Authz.Input, radio) == "" {
+		return ""
+	}
+	return channels.CameraURL(lan, channels.ChannelStreamName(ch.ID), token)
 }
 
 // tvChanges long-polls the channel list version: it answers as soon as the version
@@ -198,9 +245,30 @@ func (s *Server) tvTune(c *gin.Context) {
 	var body struct {
 		ChannelID int64 `json:"channelId"`
 		Force     bool  `json:"force"`
+		// CopyID (optional): the quality of the channel the TV plays when it is not the
+		// account's pick (it fell back to a lower one while that is out).
+		CopyID int64 `json:"copyId"`
+		// VOD: a movie or an episode instead of a channel ({kind: movie|episode, id}).
+		VOD *struct {
+			Kind string `json:"kind"`
+			ID   int64  `json:"id"`
+		} `json:"vod"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "expected JSON {channelId, force}"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "expected JSON {channelId, force} or {vod: {kind, id}, force}"})
+		return
+	}
+	if body.VOD != nil {
+		it, err := s.vodItemFor(tv, body.VOD.Kind, body.VOD.ID)
+		if err != nil {
+			status := http.StatusInternalServerError
+			if errors.Is(err, store.ErrNotFound) {
+				status = http.StatusNotFound
+			}
+			c.JSON(status, gin.H{"error": err.Error()})
+			return
+		}
+		s.tunePlaying(c, tv, s.vodPresence(tv, it), body.Force)
 		return
 	}
 	if body.ChannelID == 0 {
@@ -208,26 +276,43 @@ func (s *Server) tvTune(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 		return
 	}
-	chs, err := s.Store.ListChannels(true)
+	chs, err := s.Store.ListPlayable() // the channel's copies are hidden
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	var ch *store.Channel
 	for i := range chs {
-		if chs[i].ID == body.ChannelID {
+		if chs[i].ID == body.ChannelID && !chs[i].Hidden && !chs[i].Missing {
 			ch = &chs[i]
 			break
 		}
 	}
-	if ch == nil {
+	if ch == nil || s.channelBlockedFor(tv, *ch) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "no such channel"})
 		return
 	}
 	p := presence.Playing{ChannelID: ch.ID, SourceID: ch.SourceID, Kind: ch.Kind, Name: ch.Name}
-	limit := 0
 	if ch.Kind == "stream" {
-		if src, err := s.Store.GetSource(ch.SourceID); err == nil {
+		p.StreamID = s.playingCopy(tv.Owner, *ch, chs)
+		if body.CopyID != 0 {
+			if body.CopyID != ch.ID && !isQuality(chs, ch.ID, body.CopyID) {
+				c.JSON(http.StatusNotFound, gin.H{"error": "no such quality of the channel"})
+				return
+			}
+			p.StreamID = body.CopyID
+		}
+	}
+	s.tunePlaying(c, tv, p, body.Force)
+}
+
+// tunePlaying records that a TV is about to play p (a channel or a file), unless the
+// playlist's places are used by other TVs: then 409 with them, or, with force, take a
+// place (see tvTune).
+func (s *Server) tunePlaying(c *gin.Context, tv store.TV, p presence.Playing, force bool) {
+	limit := 0
+	if p.Kind == "stream" {
+		if src, err := s.Store.GetSource(p.SourceID); err == nil {
 			limit = src.MaxStreams
 		}
 	}
@@ -243,7 +328,7 @@ func (s *Server) tvTune(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{"ok": true})
 			return
 		}
-		if !body.Force {
+		if !force {
 			c.JSON(http.StatusConflict, gin.H{"conflict": conflict})
 			return
 		}
@@ -254,6 +339,30 @@ func (s *Server) tvTune(c *gin.Context) {
 	}
 	s.played(tv, p)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// playingCopy is the copy of ch the account's TVs play (the list points them at it):
+// its pick while that is a present copy of ch, else ch itself.
+func (s *Server) playingCopy(owner string, ch store.Channel, chs []store.Channel) int64 {
+	picks, err := s.Store.Copies(owner)
+	if err != nil || picks[ch.ID] == 0 {
+		return ch.ID
+	}
+	if isQuality(chs, ch.ID, picks[ch.ID]) {
+		return picks[ch.ID]
+	}
+	return ch.ID
+}
+
+// isQuality tells whether id is one of channelID's qualities (its copies or a same-named
+// channel of another group).
+func isQuality(chs []store.Channel, channelID, id int64) bool {
+	for _, q := range channels.QualitiesOf(chs, channelID) {
+		if q.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // played records what a TV plays now, keeps it as its last channel (for Outras TVs
@@ -286,8 +395,44 @@ type otherTV struct {
 	TV        string `json:"tv"`
 	Online    bool   `json:"online"`
 	Playing   bool   `json:"playing"`   // online and playing ChannelID now
-	ChannelID int64  `json:"channelId"` // what it plays, else what it played last (0: none)
+	ChannelID int64  `json:"channelId"` // what it plays, else what it played last (0: none, or not a channel)
 	Channel   string `json:"channel"`
+	// VOD: the movie or series (a movie or an episode playing) instead of a channel, for the
+	// TV to open; Channel is then its name (an episode's own).
+	VOD *otherVOD `json:"vod,omitempty"`
+}
+
+type otherVOD struct {
+	Kind string `json:"kind"` // "movie" | "series"
+	ID   int64  `json:"id"`   // the movie's, or the episode's series'
+	Name string `json:"name"`
+	Logo string `json:"logo"`
+}
+
+// otherVODOf: the title a presence id names (a movie or an episode playing), as tv may
+// see it; nil for a channel, a title gone, or one blocked for tv.
+func (s *Server) otherVODOf(tv store.TV, presenceID int64) (*otherVOD, string) {
+	kind, id, ok := vodOfPresence(presenceID)
+	if !ok {
+		return nil, ""
+	}
+	it, err := s.vodItemFor(tv, kind, id)
+	if err != nil {
+		return nil, ""
+	}
+	titleID := it.ID
+	if it.Kind == "episode" {
+		titleID = it.TitleID
+	}
+	t, err := s.Store.VODTitle(titleID)
+	if err != nil {
+		return nil, ""
+	}
+	v := &otherVOD{Kind: "movie", ID: t.ID, Name: t.Name, Logo: t.Logo}
+	if it.Kind == "episode" {
+		v.Kind = "series"
+	}
+	return v, it.Name
 }
 
 // tvOthers lists every other active TV, on or off, with what it plays now or played
@@ -324,7 +469,10 @@ func (s *Server) tvOthers(c *gin.Context) {
 		if st.Online && st.Playing.ChannelID != 0 {
 			x.Playing, x.ChannelID = true, st.Playing.ChannelID
 		}
-		if x.Channel = names[x.ChannelID]; x.Channel == "" {
+		if x.ChannelID < 0 { // a movie or an episode
+			x.VOD, x.Channel = s.otherVODOf(tv, x.ChannelID)
+			x.ChannelID = 0
+		} else if x.Channel = names[x.ChannelID]; x.Channel == "" {
 			x.ChannelID = 0 // nothing yet, or a channel no longer listed
 		}
 		out = append(out, x)
@@ -366,15 +514,16 @@ func (s *Server) tvWatching(c *gin.Context) {
 // tvInfo tells a TV the server's version and where the admin pages are, with a QR
 // code of that address the TV shows so a phone can open it.
 func (s *Server) tvInfo(c *gin.Context) {
-	if _, _, ok := s.tvFromRequest(c); !ok {
+	tv, token, ok := s.tvFromRequest(c)
+	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unpaired"})
 		return
 	}
-	_, token, _ := s.tvFromRequest(c)
 	// The TV's clock shows the server's time: now (unix ms) and its zone's UTC offset (s).
 	now := s.now()
 	_, offset := now.In(time.Local).Zone()
-	info := gin.H{"serverVersion": version.Version, "time": now.UnixMilli(), "utcOffset": offset}
+	info := gin.H{"serverVersion": version.Version, "time": now.UnixMilli(), "utcOffset": offset, "tmdb": s.tmdbOn(),
+		"tvName": tv.Name, "subtitles": s.Subtitles != nil} // for the TV's Sobre screen
 	if len(s.Cfg.ProbeTiles) > 0 {
 		tiles := make([]string, len(s.Cfg.ProbeTiles))
 		for i, src := range s.Cfg.ProbeTiles {
@@ -532,6 +681,46 @@ func (s *Server) tvFavorite(c *gin.Context) {
 			status = http.StatusNotFound
 		}
 		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// tvCopy saves which copy of a channel the TV's account plays: {"channelId": n,
+// "copyId": m}; copyId = channelId goes back to the best copy. 404 when the channel is
+// not a visible stream or copyId is not one of its present copies.
+func (s *Server) tvCopy(c *gin.Context) {
+	tv, _, ok := s.tvFromRequest(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unpaired"})
+		return
+	}
+	var body struct {
+		ChannelID int64 `json:"channelId"`
+		CopyID    int64 `json:"copyId"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "want {channelId, copyId}"})
+		return
+	}
+	chs, err := s.Store.ListPlayable()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	found := false
+	for _, ch := range chs {
+		if ch.ID == body.ChannelID && ch.Kind == "stream" && !ch.Hidden && !ch.Missing {
+			found = body.CopyID == ch.ID || isQuality(chs, ch.ID, body.CopyID)
+			break
+		}
+	}
+	if !found {
+		c.JSON(http.StatusNotFound, gin.H{"error": "no such copy of a visible channel"})
+		return
+	}
+	if err := s.Store.SetCopy(tv.Owner, body.ChannelID, body.CopyID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	c.Status(http.StatusNoContent)

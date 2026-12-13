@@ -6,6 +6,7 @@ import (
 	"embed"
 	"fernandoglatz/tvlive/internal/alert"
 	"fernandoglatz/tvlive/internal/logs"
+	"fernandoglatz/tvlive/internal/mp4probe"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -17,12 +18,16 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"fernandoglatz/tvlive/internal/auth"
+	"fernandoglatz/tvlive/internal/channels"
 	"fernandoglatz/tvlive/internal/config"
 	"fernandoglatz/tvlive/internal/epg"
 	"fernandoglatz/tvlive/internal/i18n"
+	"fernandoglatz/tvlive/internal/images"
 	"fernandoglatz/tvlive/internal/presence"
 	"fernandoglatz/tvlive/internal/store"
+	"fernandoglatz/tvlive/internal/trailers"
 	"fernandoglatz/tvlive/internal/version"
+	"fernandoglatz/tvlive/internal/vodinfo"
 )
 
 //go:embed static
@@ -63,6 +68,32 @@ type Server struct {
 	Alerts *alert.Monitor
 	// Logs keeps the latest server and TV log lines for the Logs page (created when nil).
 	Logs *logs.Book
+	// Trailers keeps YouTube trailers as MP4s for the TVs whose browsers cannot embed
+	// YouTube's player (nil: none).
+	Trailers *trailers.Cache
+	// Images keeps TMDB's pictures for the TVs that cannot fetch them (nil: none).
+	Images *images.Cache
+	// VODInfo looks up movie and series details on the content guide (nil: none).
+	VODInfo VODInfoLookup
+	// Subtitles finds movie and episode subtitles (SubDL; nil: no key, no subtitles).
+	Subtitles SubtitleFinder
+	// Intros finds where intros, recaps and credits are (TheIntroDB; nil: subtitles only).
+	Intros IntroLookup
+
+	vodSearch vodSearchIndex // the catalog's titles, folded for searching
+	filmIdx   filmIndex      // the movies grouped by film (copies), see films.go
+	pairs     pairLimit      // caps the open pairing endpoints
+	// VODProbe reads a file's MP4 index (nil: mp4probe.Probe).
+	VODProbe  func(ctx context.Context, url string) (mp4probe.Info, error)
+	vodShares vodShares // the go2rtc streams of shared titles: from which step, since when
+	subs      subtitleCache
+}
+
+// VODInfoLookup finds a title's details (details.Finder: TMDB, then the content guide); url
+// is a movie's address ("" for a series), for the IPTV panel's TMDB id. It may also tell
+// whether TMDB is on (TMDBOn() bool) and list a season's episodes (SeasonLookup).
+type VODInfoLookup interface {
+	Lookup(ctx context.Context, kind, name, poster, url string) (vodinfo.Details, bool, error)
 }
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
@@ -102,11 +133,40 @@ func NewRouter(s *Server) *gin.Engine {
 	tv.POST("/log", s.tvLog)
 	tv.POST("/device", s.tvDevice)
 	tv.POST("/favorite", s.tvFavorite)
+	tv.POST("/copy", s.tvCopy)
 	tv.GET("/epg", s.tvEPG)
 	tv.POST("/tune", s.tvTune)
 	tv.GET("/watching", s.tvWatching)
 	tv.GET("/others", s.tvOthers)
 	tv.GET("/recent", s.tvRecent)
+	tv.GET("/news", s.tvNews)
+	tv.GET("/app/manifest", s.tvAppManifest)
+	tv.GET("/app/:version/body.html", s.tvAppBody)
+	tv.GET("/app/:version/src/*path", s.tvAppFile)
+	tv.GET("/vod/catalog", s.tvVODCatalog)
+	tv.GET("/vod/series/:id", s.tvVODSeries)
+	tv.GET("/vod/play", s.tvVODPlay)
+	tv.GET("/vod/details", s.tvVODDetails)
+	tv.GET("/vod/season", s.tvVODSeason)
+	tv.GET("/vod/search", s.tvVODSearch)
+	tv.GET("/vod/copies", s.tvVODCopies)
+	tv.POST("/vod/copy", s.tvVODCopy)
+	tv.GET("/vod/favorites", s.tvVODFavorites)
+	tv.GET("/person", s.tvPerson)
+	tv.GET("/actors", s.tvActors)
+	tv.GET("/actors/search", s.tvActorSearch)
+	tv.GET("/collection", s.tvCollection)
+	tv.GET("/trailer/:file", s.tvTrailer)
+	tv.GET("/img/:size/:file", s.tvImage)
+	tv.POST("/vod/favorite", s.tvVODFavorite)
+	tv.GET("/vod/subtitles", s.tvVODSubtitles)
+	tv.GET("/vod/subtitle", s.tvVODSubtitle)
+	tv.GET("/vod/skips", s.tvVODSkips)
+	tv.GET("/info/counts", s.tvInfoCounts)
+	tv.POST("/vod/start", s.tvVODStart)
+	tv.POST("/vod/seek", s.tvVODSeek)
+	tv.POST("/vod/progress", s.tvVODProgress)
+	tv.GET("/vod/stream/:kind/:id", s.tvVODStream)
 
 	r.GET("/auth/stream", func(c *gin.Context) { c.Status(s.Authz.Check(c.GetHeader("X-Forwarded-Uri"))) })
 	r.GET("/api/ws", s.cameraStream)
@@ -143,12 +203,14 @@ func NewRouter(s *Server) *gin.Engine {
 	admin.GET("/tvs", s.tvsPage)
 	admin.GET("/tvs/status", s.tvsStatus)
 	admin.POST("/tvs/approve", s.tvApprove)
-	admin.GET("/tvs/channels", s.tvsChannels)
+	admin.GET("/tvs/:id/channels", s.tvPickerChannels)
 	admin.POST("/tvs/:id/revoke", s.tvRevoke)
 	admin.POST("/tvs/:id/rename", s.tvRename)
 	admin.POST("/tvs/:id/delete", s.tvDelete)
 	admin.POST("/tvs/:id/tune", s.tvRemoteTune)
 	admin.GET("/tvs/:id/history", s.tvHistory)
+	admin.GET("/tvs/:id/blocks", s.tvBlocksPage)
+	admin.POST("/tvs/:id/blocks", s.tvBlocksSave)
 	admin.GET("/watch", func(c *gin.Context) { c.Redirect(http.StatusMovedPermanently, "/watch/") })
 	admin.GET("/watch/", s.watchPage)
 	admin.GET("/watch/icon.png", s.watchIcon)
@@ -252,4 +314,13 @@ func (s *Server) setLanguage(c *gin.Context) {
 		to = ref.RequestURI()
 	}
 	redirect(c, to)
+}
+
+// tvList is the channel list as the TVs number it: listed order, or by name when
+// TVLIVE_SORT_BY_NAME is on. Every page that shows numbers uses it, so they agree.
+func (s *Server) tvList(chs []store.Channel, base, token string, names map[int64]string) []channels.TVChannel {
+	if s.Cfg.SortByName {
+		return channels.BuildTVListByName(chs, base, token, names)
+	}
+	return channels.BuildTVList(chs, base, token, names)
 }

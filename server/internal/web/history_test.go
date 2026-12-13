@@ -242,22 +242,67 @@ func TestRemoteTuneRefusesOfflineTVsAndUnknownChannels(t *testing.T) {
 	_ = clock
 }
 
-func TestTVsChannelsListsTheVisibleChannelsForThePicker(t *testing.T) {
-	e, _, _, _, globo, _, cam := clocked(t)
-	e.s.SetChannelsHidden([]int64{cam}, true)
-	rec := e.do(http.MethodGet, "/tvs/channels", "", nil)
-	var got []struct {
-		ID     int64  `json:"id"`
-		Number int    `json:"number"`
-		Name   string `json:"name"`
-		URL    string `json:"url"`
+type pickerJSON struct {
+	Channels []struct {
+		ID       int64  `json:"id"`
+		Number   int    `json:"number"`
+		Name     string `json:"name"`
+		Camera   bool   `json:"camera"`
+		Favorite bool   `json:"favorite"`
+	} `json:"channels"`
+	Recent []int64 `json:"recent"`
+	News   []int64 `json:"news"`
+	Others []struct {
+		TV        string `json:"tv"`
+		ChannelID int64  `json:"channelId"`
+	} `json:"others"`
+}
+
+func TestTVsChannelsGivesThePickerTheTVsMenu(t *testing.T) {
+	e, clock, sala, quarto, globo, sbt, cam := clocked(t)
+	salaID := tvID(t, e, "Sala")
+	e.s.SetFavorite("ana@example.com", sbt, true)
+	tune(e, sala, cam, false)
+	watchFor(e, clock, sala, time.Minute)
+	tune(e, sala, globo, false) // Sala on Globo now: Jardim, then Globo, are its recent ones
+	watchFor(e, clock, sala, time.Minute)
+	tune(e, quarto, globo, false) // Quarto watches Globo too
+	poll(e, quarto)
+	rec := e.do(http.MethodGet, "/tvs/"+itoa(salaID)+"/channels", "", nil)
+	var got pickerJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("picker = %d %s", rec.Code, rec.Body)
 	}
-	json.Unmarshal(rec.Body.Bytes(), &got)
-	if rec.Code != http.StatusOK || len(got) != 2 || got[0].ID != globo || got[0].Number != 1 || got[0].Name != "Globo" {
-		t.Fatalf("channels = %d %s", rec.Code, rec.Body)
+	if len(got.Channels) != 3 || got.Channels[0].ID != globo || got.Channels[0].Number != 1 {
+		t.Fatalf("channels = %+v", got.Channels)
+	}
+	fav := map[int64]bool{}
+	for _, c := range got.Channels {
+		fav[c.ID] = c.Favorite
+	}
+	if !fav[sbt] || fav[globo] {
+		t.Errorf("favorites = %v (the TV's account's)", fav)
+	}
+	if len(got.Recent) != 2 || got.Recent[0] != globo || got.Recent[1] != cam {
+		t.Errorf("recent = %v, want the last first", got.Recent)
+	}
+	if got.News == nil {
+		t.Error("news must be a list, maybe empty")
+	}
+	if len(got.Others) != 1 || got.Others[0].TV != "Quarto" || got.Others[0].ChannelID != globo {
+		t.Errorf("others = %+v (the other TVs, not this one)", got.Others)
 	}
 	if strings.Contains(rec.Body.String(), "http://iptv") {
 		t.Errorf("stream addresses must not reach the page: %s", rec.Body)
+	}
+	e.s.SetTVBlocks(salaID, store.Blocks{Channels: map[int64]bool{cam: true}})
+	got = pickerJSON{}
+	json.Unmarshal(e.do(http.MethodGet, "/tvs/"+itoa(salaID)+"/channels", "", nil).Body.Bytes(), &got)
+	if len(got.Channels) != 2 {
+		t.Errorf("a channel blocked on this TV is not offered: %+v", got.Channels)
+	}
+	if rec := e.do(http.MethodGet, "/tvs/99999/channels", "", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("an unknown TV = %d", rec.Code)
 	}
 }
 
@@ -343,7 +388,7 @@ func TestTVsPageOffersRenameChangeChannelAndHistory(t *testing.T) {
 	for _, want := range []string{
 		`action="/tvs/` + salaID + `/rename"`,
 		`data-tv="` + salaID + `" data-name="Sala" data-playing="` + itoa(globo) + `"`,
-		`id="picker"`, `id="history"`, `fetch('/tvs/channels'`, `'/history?days='`,
+		`id="picker"`, `id="history"`, `fetch('/tvs/' + tv.id + '/channels'`, `'/history?days='`, `data-sec-favorites="Favorites"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %s", want)

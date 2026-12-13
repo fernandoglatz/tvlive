@@ -100,4 +100,141 @@ var migrations = []string{
 	CREATE INDEX tv_history_ended ON tv_history(ended_at);`,
 	// 11: what a TV is: a television ('tv') or a web browser linked from /watch ('browser').
 	`ALTER TABLE tvs ADD COLUMN kind TEXT NOT NULL DEFAULT 'tv';`,
+	// 12: copies of a channel (source dedupe) name its best copy's key; each account may
+	// pick which copy of a channel its TVs play.
+	`ALTER TABLE channels ADD COLUMN copy_of TEXT NOT NULL DEFAULT '';
+	CREATE TABLE channel_copies (
+		owner      TEXT    NOT NULL,
+		channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+		copy_id    INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+		PRIMARY KEY (owner, channel_id)
+	);`,
+	// 13: movies and series of the playlists (their own catalog, not channels), details
+	// from the content guide, and where each account stopped watching.
+	`CREATE TABLE vod_titles (
+		id        INTEGER PRIMARY KEY,
+		source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+		kind      TEXT    NOT NULL CHECK (kind IN ('movie', 'series')),
+		key       TEXT    NOT NULL,
+		name      TEXT    NOT NULL,
+		logo      TEXT    NOT NULL DEFAULT '',
+		url       TEXT    NOT NULL DEFAULT '',
+		position  INTEGER NOT NULL DEFAULT 0,
+		missing   INTEGER NOT NULL DEFAULT 0,
+		UNIQUE (source_id, kind, key)
+	);
+	CREATE TABLE vod_categories (
+		title_id INTEGER NOT NULL REFERENCES vod_titles(id) ON DELETE CASCADE,
+		grp      TEXT    NOT NULL,
+		grp_pos  INTEGER NOT NULL,
+		ord      INTEGER NOT NULL,
+		PRIMARY KEY (title_id, grp)
+	);
+	CREATE TABLE vod_episodes (
+		id       INTEGER PRIMARY KEY,
+		title_id INTEGER NOT NULL REFERENCES vod_titles(id) ON DELETE CASCADE,
+		key      TEXT    NOT NULL,
+		season   INTEGER NOT NULL,
+		episode  INTEGER NOT NULL,
+		name     TEXT    NOT NULL,
+		title    TEXT    NOT NULL DEFAULT '',
+		logo     TEXT    NOT NULL DEFAULT '',
+		url      TEXT    NOT NULL,
+		missing  INTEGER NOT NULL DEFAULT 0,
+		UNIQUE (title_id, key)
+	);
+	CREATE INDEX vod_episodes_order ON vod_episodes(title_id, season, episode);
+	CREATE TABLE vod_details (
+		title_id   INTEGER PRIMARY KEY REFERENCES vod_titles(id) ON DELETE CASCADE,
+		fetched_at INTEGER NOT NULL,
+		found      INTEGER NOT NULL,
+		data       TEXT    NOT NULL DEFAULT ''
+	);
+	CREATE TABLE vod_progress (
+		owner      TEXT    NOT NULL,
+		kind       TEXT    NOT NULL CHECK (kind IN ('movie', 'episode')),
+		item_id    INTEGER NOT NULL,
+		position   REAL    NOT NULL,
+		duration   REAL    NOT NULL,
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (owner, kind, item_id)
+	);`,
+	// 14: what each movie and episode file is (video codec, length), read once from its
+	// MP4 index: H.264 files play through go2rtc, shared between TVs.
+	`ALTER TABLE vod_titles ADD COLUMN codec TEXT NOT NULL DEFAULT '';
+	ALTER TABLE vod_titles ADD COLUMN length REAL NOT NULL DEFAULT 0;
+	ALTER TABLE vod_episodes ADD COLUMN codec TEXT NOT NULL DEFAULT '';
+	ALTER TABLE vod_episodes ADD COLUMN length REAL NOT NULL DEFAULT 0;`,
+	// 15: what each TV may not see: channel groups, single channels or cameras, movie
+	// and series categories (kind 'group' | 'channel' | 'movies' | 'series').
+	`CREATE TABLE tv_blocks (
+		tv_id INTEGER NOT NULL REFERENCES tvs(id) ON DELETE CASCADE,
+		kind  TEXT    NOT NULL CHECK (kind IN ('group', 'channel', 'movies', 'series')),
+		ref   TEXT    NOT NULL,
+		PRIMARY KEY (tv_id, kind, ref)
+	);`,
+	// 16: subtitles downloaded for movies and episodes, kept so each is fetched once
+	// (SubDL's daily limit); name is the title they were fetched for.
+	`CREATE TABLE vod_subtitles (
+		kind       TEXT    NOT NULL CHECK (kind IN ('movie', 'episode')),
+		item_id    INTEGER NOT NULL,
+		lang       TEXT    NOT NULL,
+		name       TEXT    NOT NULL,
+		release    TEXT    NOT NULL DEFAULT '',
+		cues       TEXT    NOT NULL,
+		fetched_at INTEGER NOT NULL,
+		PRIMARY KEY (kind, item_id, lang)
+	);`,
+	// 17: when each channel, title and episode arrived, for Novidades: the provider's date
+	// (an Xtream panel's "added") and when tvlive first stored it. Rows from before stay 0
+	// (unknown: never new).
+	`ALTER TABLE channels ADD COLUMN added_at INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE channels ADD COLUMN first_seen INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE vod_titles ADD COLUMN added_at INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE vod_titles ADD COLUMN first_seen INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE vod_episodes ADD COLUMN added_at INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE vod_episodes ADD COLUMN first_seen INTEGER NOT NULL DEFAULT 0;
+	CREATE INDEX vod_episodes_added ON vod_episodes(added_at);
+	CREATE INDEX vod_episodes_first_seen ON vod_episodes(first_seen);`,
+	// 18: a series season's episodes as TMDB tells them (names, synopses, stills), kept so
+	// each season is asked once in a while.
+	`CREATE TABLE vod_seasons (
+		title_id   INTEGER NOT NULL REFERENCES vod_titles(id) ON DELETE CASCADE,
+		season     INTEGER NOT NULL,
+		fetched_at INTEGER NOT NULL,
+		data       TEXT    NOT NULL,
+		PRIMARY KEY (title_id, season)
+	);`,
+	// 19: movies and series an account starred, listed in Favoritos after the channels. A
+	// title that leaves the playlist keeps its row (missing=1 hides it) and shows again when
+	// it comes back.
+	`CREATE TABLE vod_favorites (
+		owner    TEXT    NOT NULL,
+		kind     TEXT    NOT NULL CHECK (kind IN ('movie', 'series')),
+		title_id INTEGER NOT NULL REFERENCES vod_titles(id) ON DELETE CASCADE,
+		added_at INTEGER NOT NULL,
+		PRIMARY KEY (owner, kind, title_id)
+	);`,
+	// 20: a channel the admin marked as not the same channel as others of the same name
+	// (qualities are linked by name across groups; this one stays apart).
+	`ALTER TABLE channels ADD COLUMN no_link INTEGER NOT NULL DEFAULT 0;`,
+	// 21: a movie's TMDB id as the Xtream panel gives it (one film's copies share it), and
+	// the copy of a film each account picked (film: its key, see internal/films).
+	`ALTER TABLE vod_titles ADD COLUMN tmdb_id INTEGER NOT NULL DEFAULT 0;
+	CREATE TABLE vod_copy_picks (
+		owner    TEXT    NOT NULL,
+		film     TEXT    NOT NULL,
+		title_id INTEGER NOT NULL,
+		PRIMARY KEY (owner, film)
+	);`,
+	// 22: where a movie's or episode's intro, recap and credits are (TheIntroDB, else its
+	// subtitle), kept so each is worked out once in a while; name is the item it was for.
+	`CREATE TABLE vod_skips (
+		kind       TEXT    NOT NULL CHECK (kind IN ('movie', 'episode')),
+		item_id    INTEGER NOT NULL,
+		name       TEXT    NOT NULL,
+		data       TEXT    NOT NULL,
+		fetched_at INTEGER NOT NULL,
+		PRIMARY KEY (kind, item_id)
+	);`,
 }

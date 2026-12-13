@@ -42,3 +42,8 @@ test('every key the app uses exists', () => {
     assert.ok(used.size > 10, 'found the keys in use: ' + used.size);
     for (const k of used) assert.ok(k in I18n.catalogs.en, 'missing key ' + k);
 });
+
+test('the menu entry for every channel is plainly "Canais" / "Channels"', () => {
+    assert.equal(I18n.catalogs.pt['menu.all'], 'Canais');
+    assert.equal(I18n.catalogs.en['menu.all'], 'Channels');
+});

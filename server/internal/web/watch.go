@@ -32,7 +32,7 @@ func (s *Server) watchMissing(c *gin.Context) bool {
 	return true
 }
 
-// watchPage serves the app's index.html for browsers: without Samsung's webapis script,
+// watchPage serves the app's interface page (app.html) for browsers: without Samsung's webapis script,
 // with a viewport for phones, the web app manifest (added to the home screen it opens
 // without the browser's bars) and window.TvLiveWatch (which picks the browser platform)
 // before the app's scripts.
@@ -40,7 +40,7 @@ func (s *Server) watchPage(c *gin.Context) {
 	if s.watchMissing(c) {
 		return
 	}
-	raw, err := os.ReadFile(filepath.Join(s.Cfg.WatchDir, "index.html"))
+	raw, err := os.ReadFile(filepath.Join(s.Cfg.WatchDir, "app.html")) // the interface (index.html: the TVs' loader)
 	if err != nil {
 		c.String(http.StatusNotFound, i18n.T(i18n.FromRequest(c.Request), "watch.missing"))
 		return

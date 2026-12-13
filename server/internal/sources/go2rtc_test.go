@@ -76,11 +76,15 @@ func TestGo2rtcRegisterPatchesInMemory(t *testing.T) {
 	}
 }
 
-// tvlive registers its own go2rtc streams (tvlive_ch_<id>) to play IPTV channels through
-// go2rtc: they are channels already, not cameras.
+// tvlive registers its own go2rtc streams (tvlive_ch_<id>, movies tvlive_vod…) to play
+// through go2rtc: they are channels or files already, never cameras — whatever comes after
+// "tvlive_".
 func TestListGo2rtcSkipsTvlivesOwnChannelStreams(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"cam11":{},"tvlive_ch_608":{},"tvlive_ch_61":{},"mosaic":{}}`))
+		// tvlive_vod_e11498_…: a movie stream registered under the prefix used before
+		// 2026-12-10 (still in go2rtc's memory), imported as a camera after the rename.
+		w.Write([]byte(`{"cam11":{},"tvlive_ch_608":{},"tvlive_ch_61":{},"mosaic":{},"tvlive_vod_e11498_12":{},` +
+			`"tvlive_vod10_m3_0":{},"tvlive_future_1":{}}`))
 	}))
 	defer srv.Close()
 	got, err := ListGo2rtc(context.Background(), srv.Client(), srv.URL, "", "")
@@ -89,5 +93,42 @@ func TestListGo2rtcSkipsTvlivesOwnChannelStreams(t *testing.T) {
 	}
 	if len(got) != 2 || got[0].Key != "cam11" || got[1].Key != "mosaic" {
 		t.Errorf("entries = %+v", got)
+	}
+}
+
+// StreamSDP reads what a running stream's producer received (go2rtc's /api/streams?src=),
+// to tell B-frame channels apart.
+func TestGo2rtcStreamSDPReadsTheProducersSDP(t *testing.T) {
+	var got *http.Request
+	body, status := `{"producers":[{"url":"http://h/1"},{"sdp":"v=0\r\nm=video 0 RTP/AVP 96\r\n"}],"consumers":[{}]}`, http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r
+		w.WriteHeader(status)
+		w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	g := &Go2rtc{HTTP: srv.Client(), BaseURL: srv.URL + "/", User: "u", Pass: "p"}
+
+	sdp, err := g.StreamSDP(context.Background(), "tvlive_ch_7")
+	if err != nil || sdp != "v=0\r\nm=video 0 RTP/AVP 96\r\n" {
+		t.Fatalf("StreamSDP = %q, %v", sdp, err)
+	}
+	user, pass, _ := got.BasicAuth()
+	if got.Method != http.MethodGet || got.URL.Path != "/api/streams" || got.URL.Query().Get("src") != "tvlive_ch_7" ||
+		user != "u" || pass != "p" {
+		t.Errorf("request = %s %s %q", got.Method, got.URL.Path, got.URL.RawQuery)
+	}
+
+	body = `{"producers":[{"url":"http://h/1"}]}` // not started yet
+	if sdp, err := g.StreamSDP(context.Background(), "tvlive_ch_7"); err != nil || sdp != "" {
+		t.Errorf("no SDP yet = %q, %v", sdp, err)
+	}
+	body, status = `stream not found`, http.StatusNotFound
+	if _, err := g.StreamSDP(context.Background(), "tvlive_ch_7"); err == nil {
+		t.Error("an unknown stream is an error")
+	}
+	body, status = `not json`, http.StatusOK
+	if _, err := g.StreamSDP(context.Background(), "tvlive_ch_7"); err == nil {
+		t.Error("invalid JSON is an error")
 	}
 }

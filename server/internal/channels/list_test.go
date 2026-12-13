@@ -105,18 +105,43 @@ func TestChannelStreamNamesAndSources(t *testing.T) {
 			t.Errorf("ChannelStreamID(%q) accepted", bad)
 		}
 	}
-	if got := ChannelStreamSource("http://h/u/p/1", ""); got != "ffmpeg:http://h/u/p/1#video=copy#audio=aac" {
+	if got := ChannelStreamSource("http://h/u/p/1", "", false); got != "ffmpeg:http://h/u/p/1#video=copy#audio=aac" {
 		t.Errorf("source = %q", got)
 	}
-	if got := ChannelStreamSource("https://h/live.ts", "tvlive"); got != "ffmpeg:https://h/live.ts#video=copy#audio=aac#input=tvlive" {
+	if got := ChannelStreamSource("https://h/live.ts", "tvlive", false); got != "ffmpeg:https://h/live.ts#video=copy#audio=aac#input=tvlive" {
 		t.Errorf("with input = %q", got)
 	}
-	if got := ChannelStreamSource("http://h/1", "bad template"); got != "ffmpeg:http://h/1#video=copy#audio=aac" {
+	if got := ChannelStreamSource("http://h/1", "bad template", false); got != "ffmpeg:http://h/1#video=copy#audio=aac" {
 		t.Errorf("an input with spaces is left out: %q", got)
 	}
 	for _, bad := range []string{"rtsp://h/1", "http://h/a b", "http://h/1#x", "file:///etc/passwd", "exec:rm", "", "http://"} {
-		if got := ChannelStreamSource(bad, ""); got != "" {
+		if got := ChannelStreamSource(bad, "", false); got != "" {
 			t.Errorf("ChannelStreamSource(%q) = %q", bad, got)
 		}
+	}
+}
+
+func TestIsRadioByGroup(t *testing.T) {
+	for grp, want := range map[string]bool{"RADIOS": true, "Rádios FM": true, "Canais | Radio": true, "Canais | Notícias": false, "Radiohead Shows": false, "": false} {
+		c := store.Channel{Kind: "stream", Group: grp}
+		if got := IsRadio(c); got != want {
+			t.Errorf("%q = %v, want %v", grp, got, want)
+		}
+	}
+	if IsRadio(store.Channel{Kind: "camera", Group: "RADIOS"}) {
+		t.Error("a camera is never a radio")
+	}
+}
+
+func TestChannelStreamSourceForARadioIsAudioOnly(t *testing.T) {
+	if got := ChannelStreamSource("http://iptv/r/1", "tvlive", true); got != "ffmpeg:http://iptv/r/1#audio=aac#input=tvlive" {
+		t.Errorf("radio = %q", got)
+	}
+}
+
+func TestBuildTVListMarksRadios(t *testing.T) {
+	got := BuildTVList([]store.Channel{{ID: 1, Name: "89 FM", Kind: "stream", Group: "RADIOS", StreamRef: "http://r/1"}}, "http://lan", "tok", nil)
+	if len(got) != 1 || !got[0].Radio {
+		t.Errorf("list = %+v", got)
 	}
 }

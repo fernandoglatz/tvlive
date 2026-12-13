@@ -360,6 +360,7 @@ func TestMutationsBumpVersion(t *testing.T) {
 		{"MoveChannel", func() { s.MoveChannel(channelsByKey(t, s)["b"].ID, 1) }},
 		{"SetChannelsHidden", func() { s.SetChannelsHidden([]int64{channelsByKey(t, s)["a"].ID}, true) }},
 		{"SetChannelsGroup", func() { s.SetChannelsGroup([]int64{channelsByKey(t, s)["a"].ID}, "Fav") }},
+		{"SetChannelsNoLink", func() { s.SetChannelsNoLink([]int64{channelsByKey(t, s)["a"].ID}, true) }},
 		{"SetFavorite", func() { s.SetFavorite("ana@example.com", channelsByKey(t, s)["a"].ID, true) }},
 		{"MoveChannels", func() { s.MoveChannels([]int64{channelsByKey(t, s)["a"].ID}, 2) }},
 		{"UpdateSource", func() { got, _ := s.GetSource(src.ID); got.Name = "renamed"; s.UpdateSource(got) }},
@@ -646,5 +647,196 @@ func TestTVLastChannelKeepsThePlayedOne(t *testing.T) {
 	}
 	if err := s.SetTVLastChannel(999, 7); err != ErrNotFound {
 		t.Errorf("unknown TV = %v", err)
+	}
+}
+
+func TestUpsertStoresCopyOf(t *testing.T) {
+	s := openTemp(t)
+	src := mustSource(t, s, "m3u")
+	es := entries("fhd", "hd")
+	es[1].Duplicate, es[1].CopyOf = true, "fhd"
+	if err := s.UpsertChannels(src.ID, es); err != nil {
+		t.Fatal(err)
+	}
+	if got := channelsByKey(t, s); got["hd"].CopyOf != "fhd" || got["fhd"].CopyOf != "" {
+		t.Fatalf("after insert: hd=%q fhd=%q", got["hd"].CopyOf, got["fhd"].CopyOf)
+	}
+	es[1].CopyOf = "other"
+	s.UpsertChannels(src.ID, es)
+	if got := channelsByKey(t, s); got["hd"].CopyOf != "other" {
+		t.Fatalf("after update: %q", got["hd"].CopyOf)
+	}
+	s.UpsertChannels(src.ID, entries("fhd", "hd")) // dedupe turned off: no links
+	if got := channelsByKey(t, s); got["hd"].CopyOf != "" {
+		t.Fatalf("after a refresh without dedupe: %q", got["hd"].CopyOf)
+	}
+}
+
+func TestCopiesArePerAccount(t *testing.T) {
+	s := openTemp(t)
+	src := mustSource(t, s, "m3u")
+	s.UpsertChannels(src.ID, entries("fhd", "hd"))
+	ch := channelsByKey(t, s)
+	main, hd := ch["fhd"].ID, ch["hd"].ID
+	v := s.Version()
+	if err := s.SetCopy("ana@example.com", main, hd); err != nil {
+		t.Fatal(err)
+	}
+	if s.Version() == v {
+		t.Error("saving a copy must bump the version (TVs reload)")
+	}
+	if got, _ := s.Copies("ana@example.com"); got[main] != hd || len(got) != 1 {
+		t.Errorf("ana = %v", got)
+	}
+	if got, _ := s.Copies("bob@example.com"); len(got) != 0 {
+		t.Errorf("bob = %v", got)
+	}
+	s.SetCopy("ana@example.com", main, hd) // again: still one row
+	if err := s.SetCopy("ana@example.com", main, main); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Copies("ana@example.com"); len(got) != 0 {
+		t.Errorf("picking the main copy should clear the choice: %v", got)
+	}
+	if err := s.SetCopy("ana@example.com", 9999, hd); err == nil {
+		t.Error("unknown channel should fail")
+	}
+}
+
+func TestListPlayableIsTheVisibleChannelsAndTheCopies(t *testing.T) {
+	s := openTemp(t)
+	src := mustSource(t, s, "m3u") // new m3u channels arrive hidden
+	es := entries("fhd", "hd", "other", "gone")
+	es[1].Duplicate, es[1].CopyOf = true, "fhd"
+	es[3].Duplicate, es[3].CopyOf = true, "fhd"
+	s.UpsertChannels(src.ID, es)
+	s.UpsertChannels(src.ID, es[:3]) // "gone" left the playlist
+	s.UpdateChannel(channelsByKey(t, s)["fhd"].ID, "", false)
+	got, err := s.ListPlayable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{}
+	for _, c := range got {
+		keys = append(keys, c.Key)
+	}
+	if len(keys) != 2 || keys[0] != "fhd" || keys[1] != "hd" {
+		t.Errorf("playable = %v, want [fhd hd]", keys)
+	}
+}
+
+func TestUpsertAdoptsRowsKeyedByAnOldHost(t *testing.T) {
+	s := openTemp(t)
+	src := mustSource(t, s, "m3u")
+	old := []ChannelEntry{
+		{Key: "http://a.example/u/p/1", Name: "89 FM", Group: "RADIOS", Kind: "stream", StreamRef: "http://a.example/u/p/1"},
+		{Key: "http://b.example/u/p/1", Name: "89 FM", Group: "RADIOS", Kind: "stream", StreamRef: "http://b.example/u/p/1"},
+		{Key: "http://a.example/u/p/2", Name: "CBN", Group: "RADIOS", Kind: "stream", StreamRef: "http://a.example/u/p/2"},
+	}
+	s.UpsertChannels(src.ID, old[:1])
+	s.UpsertChannels(src.ID, old[1:]) // the host changed once: a hidden duplicate
+	rows := channelsByKey(t, s)
+	shown := rows["http://a.example/u/p/1"]
+	s.UpdateChannel(shown.ID, "Minha FM", false) // the admin showed and renamed the first one
+	s.SetFavorite("ana", shown.ID, true)
+
+	err := s.UpsertChannels(src.ID, []ChannelEntry{
+		{Key: "/u/p/1", Name: "89 FM", Group: "RADIOS", Kind: "stream", StreamRef: "http://c.example/u/p/1"},
+		{Key: "/u/p/2", Name: "CBN", Group: "RADIOS", Kind: "stream", StreamRef: "http://c.example/u/p/2"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, _ := s.ListChannels(false)
+	if len(all) != 2 {
+		t.Fatalf("channels = %+v, want one row per stream", all)
+	}
+	got := channelsByKey(t, s)["/u/p/1"]
+	if got.ID != shown.ID || got.Hidden || got.Missing || got.Name != "Minha FM" || got.StreamRef != "http://c.example/u/p/1" {
+		t.Errorf("adopted = %+v, want the shown row with the new stream", got)
+	}
+	if fav, _ := s.Favorites("ana"); !fav[shown.ID] {
+		t.Error("the favorite stays")
+	}
+	if cbn := channelsByKey(t, s)["/u/p/2"]; cbn.Missing || cbn.ID == 0 {
+		t.Errorf("cbn = %+v", cbn)
+	}
+}
+
+func TestTVBlocksAreKeptPerTVAndReplacedWhole(t *testing.T) {
+	s := openTemp(t)
+	sala, _ := s.CreateTV("Sala", "h1")
+	quarto, _ := s.CreateTV("Quarto", "h2")
+	v := s.Version()
+	b := Blocks{Groups: map[string]bool{"Adultos": true}, Channels: map[int64]bool{7: true},
+		Movies: map[string]bool{"Filmes | Terror": true}, Series: map[string]bool{"Series | Adultos": true}}
+	if err := s.SetTVBlocks(sala.ID, b); err != nil {
+		t.Fatal(err)
+	}
+	if s.Version() == v {
+		t.Error("the TV must reload its list")
+	}
+	got, err := s.TVBlocks(sala.ID)
+	if err != nil || !got.Groups["Adultos"] || !got.Channels[7] || !got.Movies["Filmes | Terror"] || !got.Series["Series | Adultos"] {
+		t.Errorf("blocks = %+v %v", got, err)
+	}
+	if other, _ := s.TVBlocks(quarto.ID); !other.Empty() {
+		t.Errorf("another TV = %+v", other)
+	}
+	s.SetTVBlocks(sala.ID, Blocks{Channels: map[int64]bool{8: true}})
+	if got, _ := s.TVBlocks(sala.ID); got.Groups["Adultos"] || !got.Channels[8] || len(got.Channels) != 1 {
+		t.Errorf("replaced = %+v", got)
+	}
+	s.RevokeTV(sala.ID)
+	if err := s.DeleteTV(sala.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.TVBlocks(sala.ID); !got.Empty() {
+		t.Errorf("a removed TV's blocks go with it: %+v", got)
+	}
+}
+
+func TestVODTitlesInCategories(t *testing.T) {
+	s := openTemp(t)
+	src := mustSource(t, s, "m3u")
+	s.UpsertVOD(src.ID, []VODEntry{movie("1", "A", "Filmes | Terror"), movie("2", "B", "Filmes | Drama"), movie("1", "A", "Filmes | Drama"),
+		episode("10", "S", 1, 1, "Series | Adultos")})
+	got, err := s.VODTitlesIn("movie", []string{"Filmes | Terror"})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("terror = %v %v", got, err)
+	}
+	movies, _, _ := s.VODCatalog("movie")
+	if !got[movies[0].ID] {
+		t.Errorf("A is in Terror: %v", got)
+	}
+	if none, _ := s.VODTitlesIn("movie", nil); len(none) != 0 {
+		t.Errorf("no categories = %v", none)
+	}
+	if series, _ := s.VODTitlesIn("series", []string{"Series | Adultos"}); len(series) != 1 {
+		t.Errorf("series = %v", series)
+	}
+}
+
+func TestNoLinkIsKeptAcrossRefreshesAndCanBeUndone(t *testing.T) {
+	s := openTemp(t)
+	src := mustSource(t, s, "m3u")
+	if err := s.UpsertChannels(src.ID, entries("a", "b")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.SetChannelsNoLink([]int64{channelsByKey(t, s)["a"].ID}, true); err != nil || n != 1 {
+		t.Fatalf("SetChannelsNoLink = %d, %v", n, err)
+	}
+	if err := s.UpsertChannels(src.ID, entries("a", "b")); err != nil { // a refresh
+		t.Fatal(err)
+	}
+	got := channelsByKey(t, s)
+	if !got["a"].NoLink || got["b"].NoLink {
+		t.Errorf("after refresh: a.NoLink=%v b.NoLink=%v, want true false", got["a"].NoLink, got["b"].NoLink)
+	}
+	if _, err := s.SetChannelsNoLink([]int64{got["a"].ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	if channelsByKey(t, s)["a"].NoLink {
+		t.Error("undone: links again")
 	}
 }

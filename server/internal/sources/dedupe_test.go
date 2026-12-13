@@ -145,3 +145,19 @@ func TestDedupeEmpty(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+func TestDedupeLinksEachCopyToTheWinner(t *testing.T) {
+	got := Dedupe([]store.ChannelEntry{
+		e("News SD", "Live", "u1"),
+		e("News HD", "Live", "u2"),
+		e("News FHD", "Live", "u3"),
+		e("Movies", "Live", "u4"),
+		{Key: "u3", Name: "News 4K", Group: "Live", Kind: "stream", StreamRef: "again"}, // repeated key: not stored
+	})
+	want := []string{"u3", "u3", "", "", ""}
+	for i, w := range want {
+		if got[i].CopyOf != w {
+			t.Errorf("%s: CopyOf = %q, want %q", got[i].Name, got[i].CopyOf, w)
+		}
+	}
+}

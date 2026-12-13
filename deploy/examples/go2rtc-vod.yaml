@@ -1,0 +1,15 @@
+# go2rtc input templates for tvlive movies and episodes (TVLIVE_GO2RTC_VOD_INPUT=tvlive_vod10):
+# one every 10 seconds (tvlive's VODStepSeconds), 6 hours of them: start the file at that
+# point, at real-time speed, decoded on the GPU. <prefix>_<n> starts at n × 10 s.
+# (Until 2026-12-10 they were one per minute, tvlive_vod_<m> with -ss m×60; the new
+# prefix keeps an old config from starting files at the wrong point.)
+# go2rtc refuses arguments with spaces through its API, so the seek points live here.
+# Generate the block with:
+#   for n in $(seq 0 2160); do echo "  tvlive_vod10_$n: \"$VAAPI -re -ss $((n*10)) -i {input}\""; done
+ffmpeg:
+  tvlive_vod10_0: "-init_hw_device vaapi=va:/dev/dri/renderD128 -filter_hw_device va -hwaccel vaapi -hwaccel_device va -hwaccel_output_format vaapi -hwaccel_flags allow_profile_mismatch -re -ss 0 -i {input}"
+  tvlive_vod10_1: "-init_hw_device vaapi=va:/dev/dri/renderD128 -filter_hw_device va -hwaccel vaapi -hwaccel_device va -hwaccel_output_format vaapi -hwaccel_flags allow_profile_mismatch -re -ss 10 -i {input}"
+  tvlive_vod10_2: "-init_hw_device vaapi=va:/dev/dri/renderD128 -filter_hw_device va -hwaccel vaapi -hwaccel_device va -hwaccel_output_format vaapi -hwaccel_flags allow_profile_mismatch -re -ss 20 -i {input}"
+  # … up to tvlive_vod10_2160
+  # The video template that re-encodes them (shared with the B-frame channels):
+  tvlive_h264: "-vf format=nv12|vaapi,hwupload -c:v h264_vaapi -bf 0 -g 60 -profile:v high -level:v 4.1 -sei:v 0 -b:v 6M -maxrate 8M"

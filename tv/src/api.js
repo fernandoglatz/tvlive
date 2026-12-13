@@ -6,6 +6,10 @@
     var TIMEOUT_MS = 15000;
     var CHANGES_TIMEOUT_MS = 40000; // above the server's 25 s long-poll hold
 
+    // TMDB's pictures: the TVs load them from tvlive (/api/tv/img), which keeps them; some
+    // (LG webOS 4.7) cannot fetch image.tmdb.org themselves.
+    var TMDB_IMAGE = /^https?:\/\/image\.tmdb\.org\/t\/p\/(w[0-9]+)\/([A-Za-z0-9_-]+\.(?:jpg|png))$/;
+
     function failure(code, detail) {
         var e = new Error(code + (detail ? ': ' + detail : ''));
         e.code = code;
@@ -15,6 +19,31 @@
     // create(baseURL, xhrFactory, storage)
     function create(baseURL, xhrFactory, storage) {
         var base = String(baseURL).replace(/\/+$/, '');
+
+        // imageUrl(url): a TMDB picture's address on tvlive (the token in it: an <img>
+        // cannot send a header); any other link as it is.
+        function imageUrl(url) {
+            var m = typeof url === 'string' ? TMDB_IMAGE.exec(url) : null;
+            if (!m) {
+                return url;
+            }
+            return base + '/api/tv/img/' + m[1] + '/' + m[2] + '?token=' + encodeURIComponent(storage.getItem(TOKEN_KEY) || '');
+        }
+
+        // localImages(v): v with every TMDB picture in it (at any depth) sent through tvlive.
+        function localImages(v) {
+            if (typeof v === 'string') {
+                return imageUrl(v);
+            }
+            if (v && typeof v === 'object') {
+                for (var k in v) {
+                    if (Object.prototype.hasOwnProperty.call(v, k)) {
+                        v[k] = localImages(v[k]);
+                    }
+                }
+            }
+            return v;
+        }
 
         function request(method, path, body, auth, timeoutMs) {
             return new Promise(function (resolve, reject) {
@@ -37,7 +66,7 @@
                             return;
                         }
                     }
-                    resolve({ status: xhr.status, data: data });
+                    resolve({ status: xhr.status, data: localImages(data) });
                 };
                 xhr.onerror = function () { reject(failure('network')); };
                 xhr.ontimeout = function () { reject(failure('network', 'timeout')); };
@@ -45,7 +74,24 @@
             });
         }
 
+        // checked(r, what): r when the server answered 2xx; a revoked token is forgotten.
+        function checked(r, what) {
+            if (r.status === 401) {
+                storage.removeItem(TOKEN_KEY);
+                throw failure('unpaired');
+            }
+            if (r.status < 200 || r.status > 299) {
+                throw failure('server', what + ' HTTP ' + r.status);
+            }
+            return r;
+        }
+
+        function getJSON(path, what, timeoutMs) {
+            return request('GET', path, undefined, true, timeoutMs).then(function (r) { return checked(r, what).data; });
+        }
+
         return {
+            imageUrl: imageUrl,
             hasToken: function () { return !!storage.getItem(TOKEN_KEY); },
 
             // The web player: links this browser as a TV of the signed-in account (the
@@ -107,8 +153,14 @@
             // Tells the server what this TV is about to play (0: nothing). Resolves {ok}
             // or, when the playlist's limit of channels at once is used by other TVs,
             // {conflict: [{tv, channelId, channel}]}; force takes the place from them.
-            tune: function (channelId, force) {
-                return request('POST', '/api/tv/tune', { channelId: channelId || 0, force: !!force }, true).then(function (r) {
+            // tune(channelId, force, copyId): copyId, the quality playing when it is not the
+            // account's pick (the TV fell back to it).
+            tune: function (channelId, force, copyId) {
+                var body = { channelId: channelId || 0, force: !!force };
+                if (copyId) {
+                    body.copyId = copyId;
+                }
+                return request('POST', '/api/tv/tune', body, true).then(function (r) {
                     if (r.status === 401) {
                         storage.removeItem(TOKEN_KEY);
                         throw failure('unpaired');
@@ -158,8 +210,23 @@
             },
 
             // The channels this TV played last, newest first: [id, ...].
+            // recent(): what this TV played last, newest first: [{id}] for channels and
+            // [{id, vod: 'movie' | 'series', name, logo, progress}] for the catalog.
+            // vodSeason(seriesId, season): TMDB's episodes of a season ([{episode, name, overview,
+            // still, runtime}]; [] when unknown).
+            vodSeason: function (seriesId, season) {
+                return getJSON('/api/tv/vod/season?id=' + encodeURIComponent(seriesId) + '&season=' + encodeURIComponent(season), 'season');
+            },
+            // appManifest(): the interface the server serves ({version, shell, files}).
+            appManifest: function () {
+                return getJSON('/api/tv/app/manifest', 'app');
+            },
+            // news(): what reached the playlists lately ({days, channels: [id], movies, series}).
+            news: function () {
+                return getJSON('/api/tv/news', 'news');
+            },
             recent: function () {
-                return request('GET', '/api/tv/recent', undefined, true).then(function (r) {
+                return request('GET', '/api/tv/recent?full=1', undefined, true).then(function (r) {
                     if (r.status === 401) {
                         storage.removeItem(TOKEN_KEY);
                         throw failure('unpaired');
@@ -185,7 +252,127 @@
                 });
             },
 
+            // Movies and series: the catalog of a kind ('movie' | 'series'), a series'
+            // episodes, a title's details, how to play a file, where it stopped.
+            vodCatalog: function (kind) {
+                return getJSON('/api/tv/vod/catalog?kind=' + encodeURIComponent(kind), 'catalog', 60000);
+            },
+            // infoCounts(): what this TV has: {channels, radios, cameras, movies, series, episodes}.
+            infoCounts: function () { return getJSON('/api/tv/info/counts', 'counts', 30000); },
+            vodSeries: function (id) { return getJSON('/api/tv/vod/series/' + encodeURIComponent(id), 'series'); },
+            // vodSearch(q): {movies, series} whose name has every word of q.
+            vodSearch: function (q) { return getJSON('/api/tv/vod/search?q=' + encodeURIComponent(q), 'search', 20000); },
+            vodDetails: function (kind, id) {
+                return getJSON('/api/tv/vod/details?kind=' + encodeURIComponent(kind) + '&id=' + encodeURIComponent(id), 'details', 20000);
+            },
+            // vodSubtitles: the languages a movie or episode has subtitles in ({enabled,
+            // langs}); vodSubtitle: one of them ({lang, release, cues: [{s, e, t}]}).
+            vodSubtitles: function (kind, id) {
+                return getJSON('/api/tv/vod/subtitles?kind=' + encodeURIComponent(kind) + '&id=' + encodeURIComponent(id), 'subtitles', 20000);
+            },
+            vodSubtitle: function (kind, id, lang) {
+                return getJSON('/api/tv/vod/subtitle?kind=' + encodeURIComponent(kind) + '&id=' + encodeURIComponent(id) +
+                    '&lang=' + encodeURIComponent(lang), 'subtitle', 60000);
+            },
+            vodPlay: function (kind, id) {
+                return getJSON('/api/tv/vod/play?kind=' + encodeURIComponent(kind) + '&id=' + encodeURIComponent(id), 'play');
+            },
+            vodProgress: function (kind, id, position, duration) {
+                return request('POST', '/api/tv/vod/progress', { kind: kind, id: id, position: position, duration: duration }, true)
+                    .then(function (r) { checked(r, 'progress'); });
+            },
+            // vodStart(kind, id, position): how to play it, once this TV holds the place:
+            // {mode: 'shared', mse, start, position, duration, joined} or {mode: 'direct',
+            // url, proxy, position, duration}. vodSeek: move a shared one for every TV on it.
+            vodStart: function (kind, id, position) {
+                return request('POST', '/api/tv/vod/start', { kind: kind, id: id, position: Math.max(0, position || 0) }, true, 30000)
+                    .then(function (r) { return checked(r, 'start').data; });
+            },
+            vodSeek: function (kind, id, position) {
+                return request('POST', '/api/tv/vod/seek', { kind: kind, id: id, position: Math.max(0, position || 0) }, true, 30000)
+                    .then(function (r) { return checked(r, 'seek').data; });
+            },
+            // tuneVod(kind, id, force): like tune, for a movie or an episode.
+            tuneVod: function (kind, id, force) {
+                return request('POST', '/api/tv/tune', { vod: { kind: kind, id: id }, force: !!force }, true).then(function (r) {
+                    if (r.status === 409 && r.data && r.data.conflict) {
+                        return { conflict: r.data.conflict };
+                    }
+                    checked(r, 'tune');
+                    return { ok: true };
+                });
+            },
+
+            // Picks which copy (quality) of a channel this TV's account plays; the
+            // channel's own id goes back to its best copy.
+            // vodCopies(id): a film's copies, best first ({copies: [{id, uhd, hdr, subtitled,
+            // progress}], copy: the one that plays}); vodCopy(id, copyId): the account's pick.
+            vodCopies: function (id) { return getJSON('/api/tv/vod/copies?id=' + encodeURIComponent(id), 'copies'); },
+            vodCopy: function (id, copyId) {
+                return request('POST', '/api/tv/vod/copy', { id: id, copyId: copyId }, true).then(function (r) {
+                    checked(r, 'film copy');
+                });
+            },
+            copy: function (channelId, copyId) {
+                return request('POST', '/api/tv/copy', { channelId: channelId, copyId: copyId }, true).then(function (r) {
+                    if (r.status === 401) {
+                        storage.removeItem(TOKEN_KEY);
+                        throw failure('unpaired');
+                    }
+                    if (r.status !== 204 && r.status !== 200) {
+                        throw failure('server', 'copy HTTP ' + r.status);
+                    }
+                });
+            },
+
             // Stars (on) or unstars a channel for this TV's account.
+            // vodFavorite(kind, id, on): stars or unstars a movie or series ('movie' | 'series');
+            // vodFavorites(): the account's starred ones ({movies, series}, by name).
+            vodFavorite: function (kind, id, on) {
+                return request('POST', '/api/tv/vod/favorite', { kind: kind, id: id, favorite: !!on }, true).then(function (r) {
+                    if (r.status === 401) {
+                        storage.removeItem(TOKEN_KEY);
+                        throw failure('unpaired');
+                    }
+                    if (r.status !== 204 && r.status !== 200) {
+                        throw failure('server', 'favorite HTTP ' + r.status);
+                    }
+                });
+            },
+            // trailerUrl(key): the server's MP4 of a YouTube trailer, for the TV's own player
+            // (the token in the address: a player cannot send a header).
+            trailerUrl: function (key) {
+                return base + '/api/tv/trailer/' + encodeURIComponent(key) + '.mp4?token=' +
+                    encodeURIComponent(storage.getItem(TOKEN_KEY) || '');
+            },
+            // collection(id): a film series by TMDB id ({name, overview, poster, films:
+            // [{kind, title, year, poster, play}]}).
+            collection: function (id) {
+                return getJSON('/api/tv/collection?id=' + encodeURIComponent(id), 'collection', 20000);
+            },
+            // vodSkips(kind, id): where a movie's or episode's intro, recap and credits are
+            // ({intro: {start, end} | null, recap, credits: start | null, source}; seconds).
+            vodSkips: function (kind, id) {
+                return getJSON('/api/tv/vod/skips?kind=' + encodeURIComponent(kind) + '&id=' + encodeURIComponent(id), 'skips', 30000);
+            },
+            // actors(): Atores, the actors of the casts kept so far ({actors: [{id, name,
+            // photo, titles}]}; refused when TMDB is off).
+            actors: function () {
+                return getJSON('/api/tv/actors', 'actors', 20000);
+            },
+            // actorSearch(q): the actors TMDB finds by name, those in the playlist first
+            // ({actors: [{id, name, photo, titles}]}).
+            actorSearch: function (q) {
+                return getJSON('/api/tv/actors/search?q=' + encodeURIComponent(q), 'actors', 20000);
+            },
+            // person(id): an actor's page by TMDB id ({name, photo, birthday, deathday, age,
+            // place, bio, credits: [{kind, title, year, character, poster, play}]}).
+            person: function (id) {
+                return getJSON('/api/tv/person?id=' + encodeURIComponent(id), 'person', 20000);
+            },
+            vodFavorites: function () {
+                return getJSON('/api/tv/vod/favorites', 'favorites');
+            },
             favorite: function (id, on) {
                 return request('POST', '/api/tv/favorite', { id: id, favorite: !!on }, true).then(function (r) {
                     if (r.status === 401) {

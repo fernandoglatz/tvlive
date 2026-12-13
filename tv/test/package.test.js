@@ -41,7 +41,10 @@ test('webOS packaging stages the app with appinfo.json, the server and the versi
     assert.equal(info.disableBackHistoryAPI, true, 'Back reaches the app');
     const index = fs.readFileSync(path.join(stage, 'index.html'), 'utf8');
     assert.ok(!index.includes('$WEBAPIS'), "Samsung's script is left out");
-    assert.ok(index.includes('src/platform.js'));
+    assert.ok(index.includes('src/loader.js'), 'the page is the loader');
+    const app = fs.readFileSync(path.join(stage, 'app.html'), 'utf8');
+    assert.ok(!app.includes('$WEBAPIS'), "Samsung's script is left out of the packaged interface too");
+    assert.ok(app.includes('src/platform.js'), 'the packaged interface');
     const config = fs.readFileSync(path.join(stage, 'src', 'config.js'), 'utf8');
     assert.match(config, /server: 'https:\/\/tv\.example:8443'/);
     assert.match(config, new RegExp("version: '" + widgetVersion().replace(/\./g, '\\.') + "'"));

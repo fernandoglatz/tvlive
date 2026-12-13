@@ -100,3 +100,99 @@ func TestConfigAlertWebhook(t *testing.T) {
 		t.Errorf("alert = %q %q %v", c.AlertURL, c.AlertToken, err)
 	}
 }
+
+func TestConfigVODInfoURL(t *testing.T) {
+	t.Setenv("TVLIVE_DB", "/tmp/x.db")
+	for in, want := range map[string]string{"": "https://guiadeconteudo.blog", " https://guide.example/ ": "https://guide.example", "off": ""} {
+		t.Setenv("TVLIVE_VOD_INFO_URL", in)
+		c, err := Load()
+		if err != nil || c.VODInfoURL != want {
+			t.Errorf("%q = %q %v, want %q", in, c.VODInfoURL, err, want)
+		}
+	}
+}
+
+func TestConfigGo2rtcReencodeTemplates(t *testing.T) {
+	t.Setenv("TVLIVE_DB", "/tmp/x.db")
+	t.Setenv("TVLIVE_GO2RTC_REENCODE_INPUT", " tvlive_vaapi ")
+	t.Setenv("TVLIVE_GO2RTC_REENCODE_VIDEO", "tvlive_h264")
+	c, err := Load()
+	if err != nil || c.Go2rtcReencodeInput != "tvlive_vaapi" || c.Go2rtcReencodeVideo != "tvlive_h264" {
+		t.Errorf("reencode = %q %q %v", c.Go2rtcReencodeInput, c.Go2rtcReencodeVideo, err)
+	}
+}
+
+func TestConfigSortByName(t *testing.T) {
+	t.Setenv("TVLIVE_DB", "/tmp/x.db")
+	for in, want := range map[string]bool{"": false, "0": false, "1": true, "true": true, " yes ": true, "off": false} {
+		t.Setenv("TVLIVE_SORT_BY_NAME", in)
+		if c, err := Load(); err != nil || c.SortByName != want {
+			t.Errorf("%q = %v %v, want %v", in, c.SortByName, err, want)
+		}
+	}
+}
+
+func TestConfigGo2rtcVODInput(t *testing.T) {
+	t.Setenv("TVLIVE_DB", "/tmp/x.db")
+	t.Setenv("TVLIVE_GO2RTC_VOD_INPUT", " tvlive_vod ")
+	if c, err := Load(); err != nil || c.Go2rtcVODInput != "tvlive_vod" {
+		t.Errorf("vod input = %q %v", c.Go2rtcVODInput, err)
+	}
+}
+
+func TestConfigSubDLKey(t *testing.T) {
+	t.Setenv("TVLIVE_DB", "/tmp/x.db")
+	t.Setenv("TVLIVE_SUBDL_KEY", "")
+	if c, err := Load(); err != nil || c.SubDLKey != "" {
+		t.Errorf("unset: %q %v (no subtitles)", c.SubDLKey, err)
+	}
+	t.Setenv("TVLIVE_SUBDL_KEY", " abc123 ")
+	if c, err := Load(); err != nil || c.SubDLKey != "abc123" {
+		t.Errorf("key = %q %v", c.SubDLKey, err)
+	}
+}
+
+func TestConfigTMDBKey(t *testing.T) {
+	t.Setenv("TVLIVE_DB", "/tmp/x.db")
+	t.Setenv("TVLIVE_TMDB_KEY", "")
+	if c, err := Load(); err != nil || c.TMDBKey != "" {
+		t.Errorf("unset: %q %v (details from the guide only)", c.TMDBKey, err)
+	}
+	t.Setenv("TVLIVE_TMDB_KEY", " eyJtoken ")
+	if c, err := Load(); err != nil || c.TMDBKey != "eyJtoken" {
+		t.Errorf("key = %q %v", c.TMDBKey, err)
+	}
+}
+
+func TestConfigImageDir(t *testing.T) {
+	t.Setenv("TVLIVE_DB", "/data/tvlive.db")
+	t.Setenv("TVLIVE_IMAGE_DIR", "")
+	if c, err := Load(); err != nil || c.ImageDir != "/data/images" {
+		t.Errorf("default = %q %v (beside the database)", c.ImageDir, err)
+	}
+	t.Setenv("TVLIVE_IMAGE_DIR", " /cache/img ")
+	if c, err := Load(); err != nil || c.ImageDir != "/cache/img" {
+		t.Errorf("value = %q %v", c.ImageDir, err)
+	}
+}
+
+func TestConfigTrailers(t *testing.T) {
+	t.Setenv("TVLIVE_DB", "/data/tvlive.db")
+	t.Setenv("TVLIVE_TRAILER_DIR", "")
+	t.Setenv("TVLIVE_YTDLP", "")
+	t.Setenv("TVLIVE_TRAILER_MAX_MB", "")
+	c, err := Load()
+	if err != nil || c.TrailerDir != "/data/trailers" || c.YTDLP != "yt-dlp" || c.TrailerMaxMB != 2048 {
+		t.Errorf("defaults = %q %q %d %v (beside the database, yt-dlp on the path, 2 GB)", c.TrailerDir, c.YTDLP, c.TrailerMaxMB, err)
+	}
+	t.Setenv("TVLIVE_TRAILER_DIR", "/cache/t")
+	t.Setenv("TVLIVE_YTDLP", "off")
+	t.Setenv("TVLIVE_TRAILER_MAX_MB", "500")
+	if c, err := Load(); err != nil || c.TrailerDir != "/cache/t" || c.YTDLP != "" || c.TrailerMaxMB != 500 {
+		t.Errorf("values = %q %q %d %v (off: no trailers fetched)", c.TrailerDir, c.YTDLP, c.TrailerMaxMB, err)
+	}
+	t.Setenv("TVLIVE_TRAILER_MAX_MB", "lots")
+	if _, err := Load(); err == nil {
+		t.Error("a size that is not a number must be refused")
+	}
+}

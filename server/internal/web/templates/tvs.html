@@ -42,6 +42,12 @@ form.rename .field{flex:1}
 .pick-search input{width:100%;box-sizing:border-box}
 .pick-msg{padding:0 24px 8px;color:var(--error)}
 .pick-msg:empty{display:none}
+.pick-secs{display:flex;flex-wrap:wrap;gap:6px;padding:0 24px 10px}
+.pick-secs button{height:32px;padding:0 14px;border-radius:16px;font-size:13px;background:transparent;color:var(--on-surface-variant);
+  border:1px solid var(--outline-variant,#ccc);box-shadow:none}
+.pick-secs button.on{background:var(--secondary-container);color:var(--on-secondary-container);border-color:transparent}
+ul.picks li.gh{font-size:12px;font-weight:600;color:var(--on-surface-variant);padding:10px 12px 2px;text-transform:uppercase;letter-spacing:.04em}
+ul.picks .w{font-size:12px;color:var(--primary);white-space:nowrap}
 ul.picks{list-style:none;margin:0;padding:0 12px 16px;max-height:55vh;overflow:auto}
 ul.picks li button{display:flex;align-items:center;gap:12px;width:100%;height:auto;min-height:44px;padding:6px 12px;border-radius:12px;
   background:transparent;color:var(--on-surface);text-align:left;font-weight:400}
@@ -123,6 +129,7 @@ dialog.history{max-width:640px}
   <td><span class="actions"><a class="icon-btn watch-tv"{{if not $st.ChannelID}} hidden{{end}} href="/watch/?channel={{$st.ChannelID}}" target="_blank" rel="noopener" title="{{t $.Lang "tvs.watchHere"}}" aria-label="{{t $.Lang "tvs.watchHere"}}"><span class="icon">open_in_new</span></a>
     {{if not .Revoked}}<button type="button" class="icon-btn tune" title="{{t $.Lang "tvs.changeChannel"}}" aria-label="{{t $.Lang "tvs.changeChannel"}}" {{if not $st.Online}}disabled{{end}}><span class="icon">live_tv</span></button>{{end}}
     <button type="button" class="icon-btn hist" title="{{t $.Lang "tvs.history"}}" aria-label="{{t $.Lang "tvs.history"}}"><span class="icon">history</span></button>
+    <a class="icon-btn" href="/tvs/{{.ID}}/blocks" title="{{t $.Lang "tvs.blocks"}}" aria-label="{{t $.Lang "tvs.blocks"}}"><span class="icon">lock</span></a>
     <button type="button" class="icon-btn" title="{{t $.Lang "tvs.details"}}" aria-label="{{t $.Lang "tvs.details"}}" onclick="document.getElementById('tv-info-{{.ID}}').showModal()"><span class="icon">info</span></button>
     {{if not .Revoked}}<form method="post" action="/tvs/{{.ID}}/revoke" onsubmit="return confirm('{{t $.Lang "tvs.revokeConfirm" .Name}}')">
     <button class="text danger"><span class="icon">block</span>{{t $.Lang "tvs.revoke"}}</button></form>{{else}}<form method="post" action="/tvs/{{.ID}}/delete" onsubmit="return confirm('{{t $.Lang "tvs.removeConfirm" .Name}}')">
@@ -146,10 +153,14 @@ dialog.history{max-width:640px}
 </div>
 </section>
 
-<dialog class="device" id="picker" data-offline="{{t .Lang "tvs.offlineTune"}}" data-conflict="{{t .Lang "tvs.tuneConflict"}}" data-failed="{{t .Lang "tvs.tuneFailed"}}" data-tuning="{{t .Lang "tvs.tuning"}}" data-title="{{t .Lang "tvs.changeTitle" "{tv}"}}" data-loading="{{t .Lang "tvs.loading"}}">
+<dialog class="device" id="picker" data-offline="{{t .Lang "tvs.offlineTune"}}" data-conflict="{{t .Lang "tvs.tuneConflict"}}" data-failed="{{t .Lang "tvs.tuneFailed"}}" data-tuning="{{t .Lang "tvs.tuning"}}" data-title="{{t .Lang "tvs.changeTitle" "{tv}"}}" data-loading="{{t .Lang "tvs.loading"}}"
+  data-sec-favorites="{{t .Lang "tvs.sec.favorites"}}" data-sec-recent="{{t .Lang "tvs.sec.recent"}}" data-sec-news="{{t .Lang "tvs.sec.news"}}"
+  data-sec-cameras="{{t .Lang "tvs.sec.cameras"}}" data-sec-radios="{{t .Lang "tvs.sec.radios"}}" data-sec-channels="{{t .Lang "tvs.sec.channels"}}"
+  data-sec-others="{{t .Lang "tvs.sec.others"}}" data-sec-empty="{{t .Lang "tvs.sec.empty"}}">
   <header><span class="icon" style="color:var(--primary)">live_tv</span><h2></h2>
     <form method="dialog"><button class="icon-btn" title="{{t .Lang "guide.close"}}"><span class="icon">close</span></button></form></header>
   <div class="pick-search"><input type="search" placeholder="{{t .Lang "tvs.searchChannel"}}" autocomplete="off"></div>
+  <div class="pick-secs" role="tablist"></div>
   <div class="pick-msg small" role="alert"></div>
   <ul class="picks"></ul>
 </dialog>
@@ -164,29 +175,61 @@ dialog.history{max-width:640px}
 </dialog>
 
 <script>
-// Change a TV's channel: a searchable list of the channels the TVs show.
+// Change a TV's channel: the channels in the TV menu's sections (Favoritos, Recentes,
+// Novidades, Câmeras, Rádios, Canais by group, Outras TVs); the search finds any channel.
 (function () {
   var dlg = document.getElementById('picker');
   if (!dlg || !window.fetch) return;
   var L = dlg.dataset, input = dlg.querySelector('input'), ul = dlg.querySelector('ul'), msg = dlg.querySelector('.pick-msg');
-  var list = null, tv = null;
+  var secs = dlg.querySelector('.pick-secs');
+  var data = null, tv = null, sec = 'channels';
+  var SECTIONS = ['favorites', 'recent', 'news', 'cameras', 'radios', 'channels', 'others'];
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function fold(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+  function byId(id) { return data.byId[id]; }
+  // rows(name): [{c, watch}] of a section, in its order.
+  function rows(name) {
+    var all = data.channels, out = [];
+    if (name === 'favorites') all.forEach(function (c) { if (c.favorite) out.push({ c: c }); });
+    else if (name === 'recent' || name === 'news') data[name].forEach(function (id) { if (byId(id)) out.push({ c: byId(id) }); });
+    else if (name === 'cameras') all.forEach(function (c) { if (c.camera) out.push({ c: c }); });
+    else if (name === 'radios') all.forEach(function (c) { if (c.radio) out.push({ c: c }); });
+    else if (name === 'others') data.others.forEach(function (o) { if (byId(o.channelId)) out.push({ c: byId(o.channelId), watch: o.tv }); });
+    else all.forEach(function (c) { if (!c.camera && !c.radio) out.push({ c: c, grouped: true }); });
+    return out;
+  }
+  function drawSecs() {
+    secs.textContent = '';
+    if (!data) return;
+    SECTIONS.forEach(function (name) {
+      if (name !== 'channels' && !rows(name).length) return; // an empty section is left out
+      var b = el('button', name === sec ? 'on' : '', L['sec' + name.charAt(0).toUpperCase() + name.slice(1)]);
+      b.type = 'button';
+      b.setAttribute('role', 'tab');
+      b.onclick = function () { sec = name; input.value = ''; drawSecs(); draw(); };
+      secs.appendChild(b);
+    });
+  }
   function draw() {
     ul.textContent = '';
-    if (!list) { ul.appendChild(el('li', 'muted small', L.loading)); return; }
-    var q = fold(input.value.trim()), shown = 0;
+    if (!data) { ul.appendChild(el('li', 'muted small', L.loading)); return; }
+    var q = fold(input.value.trim()), shown = 0, list, group = null;
+    secs.style.display = q ? 'none' : '';
+    if (q) list = data.channels.filter(function (c) { return String(c.number) === q || fold(c.name).indexOf(q) >= 0; }).map(function (c) { return { c: c }; });
+    else list = rows(sec);
+    if (!list.length) ul.appendChild(el('li', 'muted small', L.secEmpty));
     for (var i = 0; i < list.length && shown < 300; i++) {
-      var c = list[i];
-      if (q && String(c.number) !== q && fold(c.name).indexOf(q) < 0) continue;
+      var r = list[i], c = r.c;
+      if (r.grouped && c.group !== group) { group = c.group; ul.appendChild(el('li', 'gh', group || '')); }
       var b = el('button');
       b.type = 'button';
       if (c.id === tv.playing) b.className = 'cur';
       b.appendChild(el('span', 'num', c.number));
       if (c.logo) { var img = el('img'); img.src = c.logo; img.alt = ''; img.loading = 'lazy'; b.appendChild(img); }
-      else b.appendChild(el('span', 'icon', c.camera ? 'videocam' : 'play_circle'));
-      b.appendChild(el('span', 'ch', c.name));
-      if (c.group) b.appendChild(el('span', 'g', c.group));
+      else b.appendChild(el('span', 'icon', c.camera ? 'videocam' : c.radio ? 'radio' : 'play_circle'));
+      b.appendChild(el('span', 'ch', (c.favorite ? '\u2605 ' : '') + c.name));
+      if (r.watch) b.appendChild(el('span', 'w', '\u25B6 ' + r.watch));
+      else if (c.group && !r.grouped) b.appendChild(el('span', 'g', c.group));
       b.onclick = (function (c) { return function () { send(c, false); }; })(c);
       var li = el('li'); li.appendChild(b); ul.appendChild(li); shown++;
     }
@@ -224,13 +267,24 @@ dialog.history{max-width:640px}
       dlg.querySelector('h2').textContent = L.title.replace('{tv}', row.dataset.name);
       input.value = '';
       msg.textContent = '';
-      list = null;
+      data = null;
+      sec = 'channels';
+      drawSecs();
       draw();
       dlg.showModal();
       input.focus();
-      fetch('/tvs/channels', { credentials: 'same-origin', cache: 'no-store' })
+      fetch('/tvs/' + tv.id + '/channels', { credentials: 'same-origin', cache: 'no-store' })
         .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
-        .then(function (l) { list = l; draw(); })
+        .then(function (d) {
+          d.byId = {};
+          d.channels.forEach(function (c) { d.byId[c.id] = c; });
+          data = d;
+          // The section of the channel it plays, as the TV's menu opens on it.
+          var cur = d.byId[tv.playing];
+          sec = cur && cur.camera ? 'cameras' : cur && cur.radio ? 'radios' : 'channels';
+          drawSecs();
+          draw();
+        })
         .catch(function () { msg.textContent = L.failed; });
     });
   });

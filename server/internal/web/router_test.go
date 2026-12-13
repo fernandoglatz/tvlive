@@ -1101,3 +1101,16 @@ func TestTypedCodeLinksTheTVToTheApprovingAccount(t *testing.T) {
 		t.Error("the paired TV shows its account")
 	}
 }
+
+func TestTVInfoNamesTheTVAndSaysWhetherSubtitlesAreOn(t *testing.T) {
+	e := newEnv(t)
+	sala := e.pairTVAs("ana@example.com", "Sala")
+	var info struct {
+		TVName    string `json:"tvName"`
+		Subtitles bool   `json:"subtitles"`
+	}
+	decodeJSON(t, e.tvGet(sala, "/api/tv/info", nil), &info)
+	if info.TVName != "Sala" || info.Subtitles {
+		t.Errorf("info = %+v (no subtitle finder here)", info)
+	}
+}

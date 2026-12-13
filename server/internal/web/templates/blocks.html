@@ -1,0 +1,46 @@
+{{template "head" .}}
+<style>
+.blocks h2{margin:0 0 4px}
+.blocks .hint{margin:0 0 16px}
+.blocks details{border-top:1px solid var(--outline-variant);padding:6px 0}
+.blocks summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none}
+.blocks summary::-webkit-details-marker{display:none}
+.blocks summary .count{margin-left:auto}
+.blocks .items{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 16px;padding:8px 0 8px 32px}
+.blocks label{display:flex;align-items:center;gap:8px;min-width:0}
+.blocks label span.name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.blocks .cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:6px 16px}
+.blocks .bar{display:flex;gap:12px;justify-content:flex-end;position:sticky;bottom:0;padding:12px 0;background:var(--surface)}
+</style>
+<div class="page-head">
+  <h1>{{t .Lang "blocks.title" .TV.Name}}</h1>
+</div>
+<form method="post" action="/tvs/{{.TV.ID}}/blocks" class="blocks">
+<p class="muted hint">{{t .Lang "blocks.hint"}}</p>
+<section class="card">
+  <h2>{{t .Lang "blocks.channels"}}</h2>
+  <p class="muted small">{{t .Lang "blocks.channelsHint"}}</p>
+  {{range .Groups}}
+  <details>
+    <summary><label onclick="event.stopPropagation()"><input type="checkbox" name="group" value="{{.Name}}"{{if .Blocked}} checked{{end}}><b>{{.Name}}</b></label>
+      <span class="muted small count">{{t $.Lang "blocks.count" (len .Channels)}}</span><span class="icon">expand_more</span></summary>
+    <div class="items">
+      {{range .Channels}}<label><input type="checkbox" name="channel" value="{{.ID}}"{{if .Blocked}} checked{{end}}><span class="muted small">{{.Number}}</span>{{if .Camera}}<span class="icon small">videocam</span>{{end}}<span class="name">{{.Name}}</span></label>
+      {{end}}
+    </div>
+  </details>
+  {{end}}
+</section>
+{{if .Movies}}<section class="card">
+  <h2>{{t .Lang "blocks.movies"}}</h2>
+  <div class="cats">{{range .Movies}}<label><input type="checkbox" name="movies" value="{{.Name}}"{{if .Blocked}} checked{{end}}><span class="name">{{.Name}}</span></label>
+  {{end}}</div>
+</section>{{end}}
+{{if .Series}}<section class="card">
+  <h2>{{t .Lang "blocks.series"}}</h2>
+  <div class="cats">{{range .Series}}<label><input type="checkbox" name="series" value="{{.Name}}"{{if .Blocked}} checked{{end}}><span class="name">{{.Name}}</span></label>
+  {{end}}</div>
+</section>{{end}}
+<div class="bar"><a class="text" href="/tvs">{{t .Lang "blocks.cancel"}}</a><button class="filled"><span class="icon">save</span>{{t .Lang "blocks.save"}}</button></div>
+</form>
+{{template "foot"}}

@@ -201,23 +201,21 @@ test('view marks the playing channel', () => {
     assert.deepEqual(v.channels.items.map((c) => !!c.playing), [false, true, false]);
 });
 
-test('the menu column: up/down pick an item, enter returns it', () => {
+test('the menu column: up/down pick an item, enter returns it (the user\'s order)', () => {
     const nav = ListNav.create(list({ Cams: 3 }), 0);
     nav.focusMenu();
+    const order = ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'recent', 'tvs', 'info'];
     let v = plain(nav.view(10));
-    assert.deepEqual(v.menu.items.map((m) => m.id), ['search', 'favorites', 'recent', 'cameras', 'tvs', 'all']);
+    assert.deepEqual(v.menu.items.map((m) => m.id), order);
     assert.equal(v.menu.items[0].selected, true);
-    nav.down();
-    nav.down();
-    assert.deepEqual(plain(nav.enter()), { type: 'menu', id: 'recent' });
-    nav.down();
-    assert.deepEqual(plain(nav.enter()), { type: 'menu', id: 'cameras' });
-    nav.down();
-    assert.deepEqual(plain(nav.enter()), { type: 'menu', id: 'tvs' });
-    nav.down();
-    assert.deepEqual(plain(nav.enter()), { type: 'menu', id: 'all' });
-    for (let i = 0; i < 6; i++) nav.up();
-    assert.deepEqual(plain(nav.enter()), { type: 'menu', id: 'all' }, 'wraps');
+    for (let k = 1; k < order.length; k++) {
+        nav.down();
+        assert.deepEqual(plain(nav.enter()), { type: 'menu', id: order[k] });
+    }
+    nav.down(); // wraps to Buscar
+    assert.deepEqual(plain(nav.enter()), { type: 'menu', id: 'search' });
+    for (let i = 0; i < order.length; i++) nav.up();
+    assert.deepEqual(plain(nav.enter()), { type: 'menu', id: 'search' }, 'wraps');
     assert.equal(plain(nav.view(10)).channels.items[0].selected, true, 'the channel highlight stays put');
 });
 
@@ -243,13 +241,13 @@ test('first jumps to the first group and its first channel without tuning', () =
 test('the menu cursor can be carried over to a rebuilt list', () => {
     const a = ListNav.create(list({ Cams: 3 }), 0);
     a.focusMenu();
-    for (let i = 0; i < 5; i++) a.down();
+    for (let i = 0; i < 2; i++) a.down();
     const b = ListNav.create(list({ Cams: 1 }), 0);
     b.setMenu(a.menuIndex());
     b.focusMenu();
     assert.deepEqual(plain(b.enter()), { type: 'menu', id: 'all' });
     b.setMenu(-1);
-    assert.equal(b.menuIndex(), 5, 'wraps');
+    assert.equal(b.menuIndex(), 11, 'wraps');
 });
 
 test('channel rows say whether they are favorites', () => {
@@ -344,4 +342,60 @@ test('pointer: the wheel on the groups scrolls them; without the pointer it move
     const keys = ListNav.create(list({ Cams: 8 }), 0);
     keys.scroll(1, 5); // no pointer: like ↓
     assert.equal(plain(keys.view(5)).current.number, 2);
+});
+
+// News 2 has copies (FHD playing HD); News 3 has one stream, in 4K; News 1 no tag.
+function withCopies() {
+    const items = list({ News: 3 });
+    items[1].id = 20;
+    items[1].copies = [{ id: 20, label: 'FHD' }, { id: 21, label: 'HD' }];
+    items[1].copy = 21;
+    items[1].quality = 'HD';
+    items[2].quality = '4K';
+    return items;
+}
+
+test('a row with copies shows the playing copy, and left stops on it before the star', () => {
+    const nav = ListNav.create(withCopies(), 1);
+    let v = plain(nav.view(10));
+    assert.deepEqual(v.channels.items.map((r) => r.quality), ['', 'HD', '4K'], 'every tagged channel shows its quality');
+    assert.deepEqual(v.channels.items.map((r) => r.pickable), [false, true, false], 'only copies open the popup');
+    nav.left();
+    assert.equal(plain(nav.view(10)).focus, 'quality');
+    const picked = nav.enter();
+    assert.equal(picked.type, 'quality');
+    assert.equal(picked.item.number, 2);
+    assert.equal(plain(nav.view(10)).focus, 'quality', 'enter keeps the focus');
+    nav.left();
+    assert.equal(plain(nav.view(10)).focus, 'star');
+    nav.right();
+    assert.equal(plain(nav.view(10)).focus, 'channels', 'from the star back to the channel');
+    nav.left();
+    nav.right();
+    assert.equal(plain(nav.view(10)).focus, 'channels', 'from the quality back to the channel');
+});
+
+test('a row without copies goes from the channel straight to the star', () => {
+    for (const at of [0, 2]) { // no tag; a quality but one stream
+        const nav = ListNav.create(withCopies(), at);
+        nav.left();
+        assert.equal(plain(nav.view(10)).focus, 'star');
+    }
+});
+
+test('moving off a row with copies leaves the quality column for the star', () => {
+    const nav = ListNav.create(withCopies(), 1);
+    nav.left();
+    nav.down();
+    const v = plain(nav.view(10));
+    assert.deepEqual([v.focus, v.current.number], ['star', 3]);
+    nav.up();
+    assert.equal(plain(nav.view(10)).focus, 'star', 'the star column stays put');
+});
+
+test('focusAt quality only lands on a row with copies', () => {
+    const nav = ListNav.create(withCopies(), 0);
+    assert.equal(nav.focusAt('quality', 0), false);
+    assert.equal(nav.focusAt('quality', 1), true);
+    assert.deepEqual([plain(nav.view(10)).focus, plain(nav.view(10)).current.number], ['quality', 2]);
 });

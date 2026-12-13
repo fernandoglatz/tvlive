@@ -42,8 +42,8 @@ func TestParseM3UAttributes(t *testing.T) {
 	if got[0] != want {
 		t.Errorf("first entry = %+v, want %+v", got[0], want)
 	}
-	if got[1].Key != "http://iptv.test:80/live/u/p/102.ts" {
-		t.Errorf("empty tvg-id should key by URL, got %q", got[1].Key)
+	if got[1].Key != "/live/u/p/102.ts" {
+		t.Errorf("empty tvg-id should key by the URL's path, got %q", got[1].Key)
 	}
 	if got[1].Name != "Sport 24h" {
 		t.Errorf("display name comes after the comma, got %q", got[1].Name)
@@ -123,5 +123,68 @@ func TestParseM3URejectsNonPlaylist(t *testing.T) {
 		if _, err := ParseM3U(strings.NewReader(body), keepAll); err == nil {
 			t.Errorf("body %q should be rejected", body)
 		}
+	}
+}
+
+func TestParsePlaylistReadsMoviesAndSeries(t *testing.T) {
+	in := `#EXTM3U
+#EXTINF:-1 tvg-id="g" tvg-name="Globo" group-title="Abertos",Globo
+http://h/live/u/p/1
+#EXTINF:-1 tvg-name="Terra Revolta" tvg-logo="http://l/X9" group-title="Filmes | Lancamentos",Terra Revolta
+http://h/movie/u/p/449441.mp4
+#EXTINF:-1 tvg-name="Percy Jackson e os Olimpianos [L] S03E06" tvg-logo="http://l/e6" group-title="Series | Legendadas",Percy Jackson e os Olimpianos [L] S03E06
+http://h/series/u/p/449551.mp4
+#EXTINF:-1 group-title="Series | Novelas",A Promessa S01 E12 O Retorno
+http://h/series/u/p/12.mkv
+#EXTINF:-1 group-title="Series | Novelas",Sem Episodio
+http://h/series/u/p/13.mp4
+#EXTINF:-1 group-title="Adultos",Hidden
+http://h/movie/u/p/99.mp4
+`
+	keep, _ := KeepFunc("", "Hidden")
+	live, vod, err := ParsePlaylist(strings.NewReader(in), keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(live) != 1 || live[0].Name != "Globo" {
+		t.Errorf("live = %+v", live)
+	}
+	want := []store.VODEntry{
+		{Kind: "movie", Key: "449441", Name: "Terra Revolta", Group: "Filmes | Lancamentos", Logo: "http://l/X9", URL: "http://h/movie/u/p/449441.mp4"},
+		{Kind: "series", Key: "449551", Name: "Percy Jackson e os Olimpianos [L] S03E06", Group: "Series | Legendadas", Logo: "http://l/e6",
+			URL: "http://h/series/u/p/449551.mp4", Series: "Percy Jackson e os Olimpianos [L]", Season: 3, Episode: 6},
+		{Kind: "series", Key: "12", Name: "A Promessa S01 E12 O Retorno", Group: "Series | Novelas", URL: "http://h/series/u/p/12.mkv",
+			Series: "A Promessa", Season: 1, Episode: 12, Title: "O Retorno"},
+		{Kind: "series", Key: "13", Name: "Sem Episodio", Group: "Series | Novelas", URL: "http://h/series/u/p/13.mp4", Series: "Sem Episodio"},
+	}
+	if len(vod) != len(want) {
+		t.Fatalf("vod = %+v", vod)
+	}
+	for i := range want {
+		if vod[i] != want[i] {
+			t.Errorf("vod[%d] = %+v\nwant %+v", i, vod[i], want[i])
+		}
+	}
+}
+
+func TestParseM3UStillReturnsLiveOnly(t *testing.T) {
+	live, err := ParseM3U(strings.NewReader("#EXTM3U\n#EXTINF:-1,A\nhttp://h/1\n#EXTINF:-1,M\nhttp://h/movie/1.mp4\n"), func(store.ChannelEntry) bool { return true })
+	if err != nil || len(live) != 1 || live[0].Name != "A" {
+		t.Errorf("live = %+v %v", live, err)
+	}
+}
+
+func TestParseM3UKeysAnEntryWithoutTvgIDByItsPathNotItsHost(t *testing.T) {
+	in := "#EXTM3U\n#EXTINF:-1 group-title=\"RADIOS\",89 FM\nhttp://atd32.example:8080/u/p/330664\n" +
+		"#EXTINF:-1 tvg-id=\"g\",Globo\nhttp://atd32.example/u/p/1\n"
+	got, err := ParseM3U(strings.NewReader(in), keepAll)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %+v %v", got, err)
+	}
+	if got[0].Key != "/u/p/330664" || got[0].StreamRef != "http://atd32.example:8080/u/p/330664" {
+		t.Errorf("no tvg-id: key %q (the provider changes hosts), stream %q", got[0].Key, got[0].StreamRef)
+	}
+	if got[1].Key != "g" {
+		t.Errorf("tvg-id key = %q", got[1].Key)
 	}
 }

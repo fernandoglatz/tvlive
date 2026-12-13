@@ -257,3 +257,17 @@ func TestForgetDropsATV(t *testing.T) {
 	}
 	b.Forget(99) // unknown: nothing happens
 }
+
+func TestTwoCopiesOfAChannelAreTwoConnections(t *testing.T) {
+	b := &Board{Now: time.Now}
+	hd := stream(10, 2, "Globo")
+	hd.StreamID = 15 // this account plays the channel's HD copy
+	b.Play(1, "Escritório", hd)
+	got := b.Conflict(2, stream(10, 2, "Globo"), 1) // the best copy: another stream
+	if len(got) != 1 || got[0].TV != "Escritório" {
+		t.Fatalf("another copy of the same channel = %+v", got)
+	}
+	if got := b.Conflict(2, hd, 1); got != nil {
+		t.Errorf("the same copy shares the connection = %+v", got)
+	}
+}

@@ -232,3 +232,29 @@ func TestRefreshReportsEachResult(t *testing.T) {
 		t.Fatalf("results = %+v", got)
 	}
 }
+
+func TestRefreshStoresMoviesAndSeries(t *testing.T) {
+	body := twoChannels + "#EXTINF:-1 group-title=\"Filmes | Drama\",Duna\nhttp://s.test/movie/u/p/7.mp4\n" +
+		"#EXTINF:-1 group-title=\"Series | Netflix\",Dark S01E01\nhttp://s.test/series/u/p/8.mp4\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(body)) }))
+	defer srv.Close()
+	s := newStore(t)
+	src, _ := s.CreateSource(store.Source{Kind: "m3u", Name: "list", URL: srv.URL})
+	r := &Refresher{Store: s, HTTP: srv.Client(), Now: time.Now}
+	if err := r.RefreshSource(context.Background(), src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if chs, _ := s.ListChannels(false); len(chs) != 2 {
+		t.Errorf("channels = %d, want the 2 live ones", len(chs))
+	}
+	movies, _, _ := s.VODCatalog("movie")
+	series, _, _ := s.VODCatalog("series")
+	if len(movies) != 1 || movies[0].Name != "Duna" || len(series) != 1 || series[0].Name != "Dark" {
+		t.Errorf("movies = %+v, series = %+v", movies, series)
+	}
+	// The Sources page's Test still reports the live channels only.
+	got, err := r.Test(context.Background(), src)
+	if err != nil || len(got) != 2 {
+		t.Errorf("test = %d %v", len(got), err)
+	}
+}

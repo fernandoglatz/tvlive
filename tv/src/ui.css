@@ -1,5 +1,12 @@
 html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; color: #fff;
   font-family: "SamsungOneUI", "Samsung Sans", sans-serif; }
+/* webOS (LG) has no Samsung font: its fallback draws "…" (text cut short, "Carregando…") in
+   the middle or at the top of the line. There, the "…" alone comes from this font: Noto Sans,
+   only U+2026 (SIL Open Font License 1.1, Copyright 2015 Google LLC; the license text is in
+   the font's name table). */
+@font-face { font-family: "tvlive-ellipsis"; unicode-range: U+2026;
+  src: url("data:font/woff;base64,d09GRgABAAAAAAW4AA0AAAAACUgAAgEGAAAAAAAAAAAAAAAAAAAAAAAAAABHUE9TAAAFYAAAACAAAAAgRHZMdUdTVUIAAAWAAAAANQAAADaTFYIWT1MvMgAAAggAAABSAAAAYIju/mljbWFwAAACXAAAACoAAAA0AA0geWdhc3AAAAVYAAAACAAAAAgAAAAQZ2x5ZgAAATAAAABMAAAATO31Q2doZWFkAAABpAAAADYAAAA2H7Ckq2hoZWEAAAHoAAAAIAAAACQMsweLaG10eAAAAdwAAAAMAAAADAZ7AO5sb2NhAAABnAAAAAgAAAAIABYAJm1heHAAAAF8AAAAHQAAACAAOQHrbmFtZQAAAogAAAK7AAAGfJgLwGpwb3N0AAAFRAAAABMAAAAg/58AMgABAEj/8gDEAHkACwAANzQ2MzIWFRQGIyImSCQZGiUlGhkkNiUeHiUkICAA//8ASP/yAs8AeQAmAAEAAAAnAAEBBgAAAAcAAQILAAB4nGNgZGBgYGY4xSDBKMEgygDiIQAHAwcAGkABJgAAAAAAAAAAFgAmAAEAAAACAQZ85RmgXw889QAHA+gAAAAA3AXQPwAAAADcC4/d/ZP+ewrwBCsAAAAGAAIAAAAAAAACWABeAQwASAMXAEh4nGNgZGBg0f13m4GBW+Lv5L9TuD4wAEVQADMAmb4GTnicY2BhcmScwMDKwMDUxRTBwMDgDaEZ4xiMGJ2AotysTCysLExMLA0MqMDd39+d0UFBTUGNRfffbQYGFl1GVaAwI0iOSYLpFJBSYGABANrdCdcAAHicY2BgYGJgYGAGYhEgyQimWRgUgDQLEAL5Cmr//0PI+3fA8gwAUycGowAAeJyVVE1PE1EUPR1AxQ9IjD9gwgqNLRTBECUmQAUba5tQ/NqYDO3QEtsZ6EwRNi5duvQnuHbhyvg7/BH+Apeee+YVbO0C8jLvnfvevfed+/EGwCx+YAK5yWkA7/hlOIfblDLsYQaHDk/gIT46PIk5fHd4Ct/wy+Er8HOfHL6KUu6rw9dwL/fb4WnMe3ccvo4Nb83hG3jiDfzfxJr30+Fb3hfvj8MzWJ76jE3EZHWKHg7QQhspfCxhEUWsEG3zNOZ+ByGlCscmCkTr3Olw3TmzSiSFXEP6OubcpGaV1ik/H3UEiHhqOi30aR1Qb4k6ixzLeMy7ahzbRAOrgU1+xOp/r/6IxiuxSMgu5rk/dI9P2xT71OvLS5takeKeJ+8iNVf5PcBd7uQV5apQj/MKfRjedlnKpBPORfo2XOJsHFLdm+c9PpGxCCUHnI/I7EjSG85zHBeP+EDRBoqix7VJva503nMv1n3jq/ZCLMzPKStuJ2VZthR/S3KExljNkiprtbaodikFtP131+rtY48W/hj75pB96uwL6pyUOo+wwPFBo0Ctc/4FMoqpu0A5pO6C8xwTjbfujtx+7iHhXp9crCt2VXfL5Zb0U3WT5S+lF8tneJbtDtcG5UjdbXH2iZvqMYumLd0681fhWtOt0ZDnypCH+9wZ7VDru6Le1mWYNbWmer176ueMX+Yz0DzH11pXdevEPjYkm2Q8XhPt4hlZv+Rq8jp7b4dzlXIZT2Vb447PLqpxtySLsnB2tqU/QhVvuT7niemY75Cssuz0JJ0wMz11QiKOPcXR5a5lOPtjWKyhIrx8Xn3mKB6qSSKbBrX2pZm9zUgvK1BHGc9DMewql4OKJC5/TVf/rmKxd31+bn16LNvo7A2dcq8vDn3HKXuT6QWqOvoeEjK2yh7q/1oQtw5Xi7HFc8t85S+alwjVAHicY2BmAIP/cxiMGLAAACqDAdEAAAEAAf//AA8AAQAAAAoAHAAeAAFERkxUAAgABAAAAAD//wAAAAAAAHicY2BkYGDgYjBiMGFgcXHzCWGQSq4symFQSS9KzWZQyUksyWNQYWABqmH4/58BDgD6hQk6AAAA") format("woff"); }
+html.webos body { font-family: "tvlive-ellipsis", "SamsungOneUI", "Samsung Sans", sans-serif; }
 #av, #cam, #direct { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
 #cam, #direct { background: #000; object-fit: contain; }
 body.kind-stream #cam, body.kind-direct #cam { display: none; }
@@ -36,8 +43,19 @@ body:not(.kind-stream) #av { visibility: hidden; }
   border-radius: 10px; }
 #list li.fav .star { color: #f5c542; }
 #list .channels li { display: flex; align-items: center; }
-#list .channels li .star, #list .channels li .num, #list .channels li .epg { flex: none; }
-#list .channels li .name { flex: 1 0 auto; width: 0; min-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+#list .channels li .star, #list .channels li .quality, #list .channels li .num, #list .channels li .epg { flex: none; }
+/* The quality icon: what plays; with ▾ on channels listed in several (OK opens the popup). */
+#list .channels li .quality { display: none; width: 112px; margin-right: 12px; padding: 0 4px; height: 34px; line-height: 34px;
+  font-size: 18px; font-weight: 700; text-align: center; color: #9fb3c8; border: 2px solid #3a4b5e; border-radius: 6px;
+  box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; }
+#list .channels .with-quality li .quality { display: inline-block; }
+#list .channels .with-quality li .quality.none { visibility: hidden; }
+#list .channels li .quality.pick { color: #fff; border-color: #4a90e2; background: rgba(74,144,226,.18); }
+/* The name takes what is left and shortens with "…"; the parts around it never overflow the
+ * row (an overflowing row clipped the EPG badge and squeezed the TV tags to "○ …"). */
+#list .channels li .name { flex: 1 1 0; width: 0; min-width: 96px; overflow: hidden; text-overflow: ellipsis; }
+/* Outras TVs: which TV watches what; the quality and the guide badge make room for the TV names. */
+#list.mode-tvs .channels li .quality, #list.mode-tvs .channels li .epg { display: none; }
 #list .channels li .epg { margin-left: 12px; padding: 0 8px; height: 30px; line-height: 30px; font-size: 18px; font-weight: 700;
   letter-spacing: 1px; color: #7cc4ff; border: 2px solid #4a7aa8; border-radius: 6px; }
 #list .empty { padding: 32px; font-size: 30px; color: #9fb3c8; line-height: 42px; white-space: normal; }
@@ -49,7 +67,7 @@ body:not(.kind-stream) #av { visibility: hidden; }
 #list ul { list-style: none; margin: 0; padding: 0; flex: 1; overflow: hidden; }
 #list li { height: 64px; line-height: 64px; font-size: 36px; padding: 0 32px; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; border-left: 6px solid transparent; }
-#list li .num { display: inline-block; width: 100px; color: #7cc4ff; font-weight: 700; }
+#list li .num { display: inline-block; width: 104px; padding-right: 8px; box-sizing: border-box; color: #7cc4ff; font-weight: 700; }
 #list .groups li { display: flex; }
 #list .groups li .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #list .groups li .count { flex: none; margin-left: 12px; font-size: 28px; color: #9fb3c8; }
@@ -57,11 +75,13 @@ body:not(.kind-stream) #av { visibility: hidden; }
 #list li.selected { background: rgba(43,108,176,.30); border-left-color: #4a90e2; }
 #list.focus-channels .channels li.selected, #list.focus-groups .groups li.selected,
 #list.focus-menu .menu li.selected { background: #2b6cb0; border-left-color: #fff; }
-#list.focus-channels .groups, #list.focus-groups .channels, #list.focus-menu .groups, #list.focus-star .groups { opacity: .8; }
+#list.focus-channels .groups, #list.focus-groups .channels, #list.focus-menu .groups, #list.focus-star .groups,
+#list.focus-quality .groups { opacity: .8; }
 #list.focus-channels .menu li.selected, #list.focus-groups .menu li.selected,
-#list.focus-star .menu li.selected { background: transparent; border-left-color: transparent; }
+#list.focus-star .menu li.selected, #list.focus-quality .menu li.selected { background: transparent; border-left-color: transparent; }
 /* Star focus: the row keeps a faint highlight and its star gets the solid one. */
 #list.focus-star .channels li.selected .star { background: #2b6cb0; box-shadow: 0 0 0 3px #fff; }
+#list.focus-quality .channels li.selected .quality { background: #2b6cb0; border-color: #fff; color: #fff; }
 #info, #stats { position: absolute; right: 60px; width: 400px; background: rgba(10,14,20,.92); border-radius: 16px;
   padding: 22px 32px 28px; box-sizing: border-box; }
 #info { top: 60px; }
@@ -78,6 +98,7 @@ body:not(.kind-stream) #av { visibility: hidden; }
   image-rendering: pixelated; }
 #info .hint { font-size: 20px; line-height: 26px; color: #dfe7ef; }
 #info-url { font-size: 20px; color: #7cc4ff; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#info-tmdb { font-size: 16px; line-height: 22px; color: #6f8296; margin-top: 6px; }
 #info-versions { font-size: 20px; color: #9fb3c8; margin-top: 6px; }
 #stats { bottom: 60px; }
 #stats ul { list-style: none; margin: 0; padding: 0; }
@@ -125,6 +146,14 @@ body:not(.kind-stream) #av { visibility: hidden; }
 #choice ul { list-style: none; margin: 0; padding: 0; }
 #choice li { font-size: 36px; padding: 18px 32px; margin-top: 12px; border-radius: 40px; background: #1d2733; }
 #choice li.selected { background: #2b6cb0; }
+/* The quality popup: a compact list of the copies, ✓ on the one that plays. */
+#choice.quality .box { width: 640px; padding: 40px 48px; }
+#choice.quality .title { margin-bottom: 24px; }
+#choice.quality li { display: flex; align-items: center; border-radius: 14px; }
+#choice.quality li .check { flex: none; width: 48px; color: #7cc4ff; font-weight: 700; }
+#choice.quality li .label { flex: 1; font-weight: 700; }
+#choice.quality li .note { flex: none; font-size: 24px; color: #9fb3c8; }
+#choice.quality li.selected .check, #choice.quality li.selected .note { color: #fff; }
 #list .channels li .watch { flex: 0 1 auto; min-width: 60px; white-space: nowrap; margin-left: 12px; padding: 0 10px; height: 34px; line-height: 34px; font-size: 22px;
   border-radius: 8px; background: #2f5d36; color: #d9f5dc; max-width: 220px; overflow: hidden; text-overflow: ellipsis; order: 2; }
 #list .channels li .idle { flex: 0 1 auto; min-width: 60px; white-space: nowrap; margin-left: 12px; padding: 0 10px; height: 34px;
@@ -135,7 +164,82 @@ body:not(.kind-stream) #av { visibility: hidden; }
 #clock-time { font-size: 48px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 1px; }
 #clock-date { font-size: 24px; color: #9fb3c8; }
 /* The LG Magic Remote's pointer: rows and buttons are clickable. */
-#list li, #choice li, #exit-yes, #exit-no { cursor: pointer; }
+#list li, #choice li, #exit-yes, #exit-no, #title-buttons li { cursor: pointer; }
+/* Paused, the picture dims and the file says what it is (under the position bar). */
+#pauseinfo { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px;
+  background: linear-gradient(90deg, rgba(0,0,0,.94) 0%, rgba(0,0,0,.86) 60%, rgba(0,0,0,.74) 100%); }
+html.paused-info #subtitle { display: none !important; } /* not over the details while paused */
+#pauseinfo .text { position: absolute; left: 120px; top: 120px; width: 1180px; }
+#pause-label { font-size: 30px; color: #9fb3c8; margin-bottom: 12px; }
+#pause-name { font-size: 76px; font-weight: 800; line-height: 88px; margin-bottom: 12px; }
+#pause-line { font-size: 38px; font-weight: 700; margin-bottom: 12px; }
+#pause-meta { font-size: 30px; color: #9fb3c8; margin-bottom: 28px; }
+#pause-synopsis { font-size: 30px; line-height: 42px; max-height: 420px; overflow: hidden; display: -webkit-box;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 10; } /* the whole synopsis (10 lines at most: never under the bar) */
+#pause-line:empty, #pause-meta:empty { display: none; }
+/* An episode: its series' synopsis under the episode's, which gives up a line for it. */
+#pause-series { font-size: 26px; line-height: 36px; color: #9fb3c8; margin-top: 14px; max-height: 72px; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+#pauseinfo.with-series #pause-synopsis { max-height: 378px; -webkit-line-clamp: 9; }
+#pauseinfo.with-cast.with-series #pause-synopsis { max-height: 210px; -webkit-line-clamp: 5; }
+#pauseinfo.with-cast.with-actions.with-series #pause-synopsis { max-height: 126px; -webkit-line-clamp: 3; }
+/* The cast under the synopsis (TMDB's): 6 round photos at a time with name and character,
+   ‹ / › beside them when the row slides further that way. */
+#cast-row { display: flex; align-items: flex-start; margin: 30px 0 0 -40px; }
+#cast-row .castmore { width: 40px; font-size: 64px; line-height: 104px; color: #9fb3c8; text-align: center; visibility: hidden; cursor: pointer; }
+#pause-cast { list-style: none; margin: 0; padding: 0; display: flex; }
+#pause-cast li { width: 176px; margin-right: 20px; text-align: center; }
+#pause-cast .photo { display: block; width: 104px; height: 104px; margin: 0 auto 10px; border-radius: 50%; object-fit: cover;
+  background: #1d2733; }
+#pause-cast .who, #pause-cast .role { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#pause-cast .who { font-size: 22px; font-weight: 700; }
+#pause-cast .role { font-size: 19px; color: #9fb3c8; margin-top: 2px; }
+#pauseinfo.with-cast #pause-synopsis { max-height: 252px; -webkit-line-clamp: 6; }
+/* The title page: what a movie or series is, before it plays. */
+#title { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; display: flex; align-items: center;
+  padding: 90px 140px; box-sizing: border-box; background-color: #0b0f14; background-size: cover; background-position: center; }
+#title-poster { flex: none; width: 440px; max-height: 660px; object-fit: cover; border-radius: 18px; margin-right: 80px;
+  box-shadow: 0 12px 40px rgba(0,0,0,.6); }
+#title .text { flex: 1; min-width: 0; }
+#title-name { font-size: 68px; font-weight: 800; line-height: 80px; margin-bottom: 18px; }
+#title-meta { font-size: 30px; color: #9fb3c8; margin-bottom: 32px; }
+#title-synopsis { font-size: 32px; line-height: 46px; max-height: 276px; overflow: hidden; display: -webkit-box;
+  -webkit-box-orient: vertical; -webkit-line-clamp: 6; }
+#title-cast { font-size: 26px; line-height: 38px; color: #9fb3c8; margin-top: 24px; max-height: 76px; overflow: hidden; }
+#title-buttons { list-style: none; margin: 56px 0 0; padding: 0; display: flex; flex-wrap: wrap; }
+#title-buttons li { font-size: 34px; font-weight: 700; padding: 18px 44px; margin: 0 24px 16px 0; border-radius: 12px;
+  background: rgba(255,255,255,.14); }
+#title-buttons li.selected { background: #fff; color: #000; }
+/* The page's episodes: seasons on the left, the chosen season's episodes on the right. */
+#title-eps { flex: 1; min-width: 0; align-self: stretch; display: flex; flex-direction: column; }
+#title-eps-name { font-size: 56px; font-weight: 800; line-height: 68px; margin-bottom: 32px; }
+#title-eps .cols { display: flex; flex: 1; min-height: 0; }
+#title-seasons { list-style: none; margin: 0 40px 0 0; padding: 0; width: 340px; flex: none; }
+#title-seasons li { font-size: 34px; padding: 18px 28px; margin-bottom: 8px; border-radius: 12px; color: #9fb3c8; cursor: pointer; }
+#title-seasons li.selected { color: #fff; background: rgba(255,255,255,.10); font-weight: 700; }
+#title-eps.focus-seasons #title-seasons li.selected { background: #fff; color: #000; }
+#title-seasons.more-above { border-top: 3px dashed rgba(255,255,255,.35); padding-top: 8px; }
+#title-seasons.more-below { border-bottom: 3px dashed rgba(255,255,255,.35); }
+#title-eps .episodes { flex: 1; min-width: 0; }
+#title-eps .more { height: 28px; font-size: 22px; color: #9fb3c8; text-align: center; }
+#title-episodes { list-style: none; margin: 0; padding: 0; }
+#title-episodes li { position: relative; display: flex; align-items: center; height: 148px; padding: 0 24px 0 12px;
+  margin-bottom: 8px; border-radius: 12px; cursor: pointer; }
+#title-episodes li .thumb { flex: none; width: 192px; height: 108px; object-fit: cover; border-radius: 8px; margin-right: 28px;
+  background: #1d2733; }
+#title-episodes li .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#title-episodes li .label { font-size: 34px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#title-episodes li .overview { font-size: 24px; line-height: 32px; color: #9fb3c8; margin-top: 6px; max-height: 64px; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+#title-eps.focus-episodes #title-episodes li.selected .overview { color: #333; }
+#title-episodes li .check { flex: none; margin-left: 20px; font-size: 34px; color: #7cc4ff; }
+#title-episodes li.watched .label { color: #9fb3c8; }
+#title-episodes li .progress { position: absolute; left: 232px; right: 24px; bottom: 12px; height: 6px; border-radius: 3px;
+  background: rgba(255,255,255,.2); overflow: hidden; }
+#title-episodes li .progress span { display: block; height: 100%; background: #e50914; }
+#title-episodes li.selected { background: rgba(255,255,255,.12); }
+#title-eps.focus-episodes #title-episodes li.selected { background: #fff; color: #000; }
+#title-eps.focus-episodes #title-episodes li.selected .check { color: #2b6cb0; }
 
 /* The web player (a browser): main.js lays the canvas out on the window (web.layout sets
  * the body's size and scale): landscape keeps the TV's scale and grows the canvas to the
@@ -144,7 +248,7 @@ body:not(.kind-stream) #av { visibility: hidden; }
 html.browser { width: 100%; height: 100%; background: #000; overflow: hidden; touch-action: none; }
 html.browser body { transform-origin: 0 0; background: #000; }
 html.browser #av, html.browser #cam, html.browser #direct, html.browser #loading, html.browser #exit,
-html.browser #choice { width: 100%; height: 100%; }
+html.browser #choice, html.browser #title, html.browser #pauseinfo { width: 100%; height: 100%; }
 html.browser #stats { bottom: 136px; } /* room for the fullscreen button under it */
 /* The fullscreen button (YouTube-like): the video's bottom-right corner; it shows on a
  * touch, mouse move or key (html.controls) and fades after a quiet while. */
@@ -166,8 +270,11 @@ html.portrait #list { position: static; grid-row: 2; grid-column: 1 / -1; min-he
   grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: auto minmax(0, 1fr); gap: 16px; }
 html.portrait #list .menu { grid-column: 1 / -1; width: auto; margin: 0; }
 html.portrait #list .menu .head { display: none; }
-html.portrait #list-menu { display: flex; }
-html.portrait #list .menu li { flex: 1 1 auto; min-width: 0; padding: 0 12px; text-align: center; font-size: 30px; border-left: 0; }
+/* The menu: one row that scrolls sideways (12 entries do not fit a phone's width), each entry
+   at its own width; the list keeps the one with the cursor in sight. */
+html.portrait #list-menu { display: flex; overflow-x: auto; scrollbar-width: none; position: relative; } /* its entries' offsetLeft: from the row */
+html.portrait #list-menu::-webkit-scrollbar { display: none; }
+html.portrait #list .menu li { flex: none; padding: 0 22px; text-align: center; font-size: 30px; border-left: 0; white-space: nowrap; }
 html.portrait #list .channels, html.portrait #list .groups { width: auto; margin: 0; min-height: 0; }
 html.portrait #info { position: static; grid-row: 3; grid-column: 1; width: auto; }
 html.portrait #info .setup { display: none; } /* its QR would open the panel on this same phone */
@@ -177,6 +284,128 @@ html.portrait #digits, html.portrait #sound { right: 24px; top: 24px; }
 html.portrait #shift { left: 24px; top: 24px; }
 html.portrait #message { left: 24px; right: 24px; top: 24px; width: auto; margin: 0; }
 html.portrait #choice .box { width: 1000px; }
+html.portrait #title { flex-direction: column; align-items: stretch; justify-content: flex-start; padding: 48px 40px;
+  overflow-y: auto; }
+html.portrait #title-poster { width: 360px; max-height: 540px; margin: 0 auto 36px; }
+html.portrait #title-name { font-size: 56px; line-height: 66px; }
+html.portrait #title-synopsis { max-height: none; display: block; }
+html.portrait #title-buttons { flex-direction: column; }
+html.portrait #title-buttons li { margin: 0 0 16px; text-align: center; }
+html.portrait #title-eps .cols { flex-direction: column; }
+html.portrait #title-seasons { width: auto; margin: 0 0 24px; display: flex; flex-wrap: wrap; }
+html.portrait #title-seasons li { margin: 0 12px 12px 0; }
+html.portrait #pauseinfo { height: 608px; }
+html.portrait #pauseinfo .text { left: 40px; right: 40px; top: 40px; width: auto; }
+html.portrait #pause-name { font-size: 52px; line-height: 62px; }
+html.portrait #pause-synopsis { max-height: 210px; -webkit-line-clamp: 5; }
+html.portrait #pause-cast, html.portrait #cast-row .castmore { display: none !important; } /* no room under the picture */
 html.portrait #fullscreen { top: 488px; bottom: auto; } /* the video's corner: 608 − 24 − 96 */
 #sound { position: absolute; right: 60px; top: 60px; padding: 20px 36px; border: 0; border-radius: 16px;
   background: rgba(20, 70, 130, .9); color: #fff; font: inherit; font-size: 36px; cursor: pointer; }
+/* A radio has no picture: its logo and name in the middle of the screen. */
+#radio { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; background: #05080c; }
+#radio-logo { max-width: 360px; max-height: 360px; margin-bottom: 40px; border-radius: 24px; }
+#radio-name { font-size: 56px; font-weight: 700; color: #cfe3f7; }
+/* Movies and series: rows without star or number, a red bar with how much was watched. */
+#list .channels li { position: relative; }
+#list li.vod .num, #list li.vod .quality, #list li.vod .epg, #list li.nostar .star { display: none; }
+#list li .progress { position: absolute; left: 32px; right: 32px; bottom: 6px; height: 6px; border-radius: 3px;
+  background: rgba(255,255,255,.18); overflow: hidden; }
+#list li .progress span { display: block; height: 100%; background: #e50914; }
+/* The highlighted title's details, in the top-right panel. */
+#vod-details { display: flex; padding: 8px 0 16px; }
+#vod-poster { flex: none; width: 120px; max-height: 180px; object-fit: cover; border-radius: 10px; margin-right: 18px; }
+#vod-details .text { flex: 1; min-width: 0; }
+#vod-meta { font-size: 22px; color: #7cc4ff; margin-bottom: 8px; }
+#vod-synopsis { font-size: 22px; line-height: 30px; color: #dfe7ef; max-height: 300px; overflow: hidden; }
+#vod-cast { font-size: 20px; color: #9fb3c8; margin-top: 8px; max-height: 56px; overflow: hidden; }
+/* The position bar of the movie or episode playing. */
+#vodbar { position: absolute; left: 80px; right: 80px; bottom: 60px; padding: 24px 32px; border-radius: 16px;
+  background: rgba(10,14,20,.85); }
+#vodbar .top { display: flex; justify-content: space-between; font-size: 34px; margin-bottom: 18px; }
+#vodbar-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 24px; }
+#vodbar-time { flex: none; color: #9fb3c8; }
+#vodbar .track { height: 10px; border-radius: 5px; background: rgba(255,255,255,.2); overflow: hidden; cursor: pointer;
+  border-top: 12px solid transparent; border-bottom: 12px solid transparent; background-clip: padding-box; }
+#vodbar-fill { height: 100%; background: #e50914; }
+/* While a movie's bar shows, the signal panel sits above it. */
+/* A movie's subtitle line, over the picture; above the bar while it shows. */
+#subtitle { position: absolute; left: 8%; right: 8%; bottom: 90px; text-align: center; font-size: 48px; line-height: 1.25;
+    font-weight: 700; color: #fff; white-space: pre-line; pointer-events: none;
+    text-shadow: 0 0 8px #000, 2px 2px 3px #000, -2px -2px 3px #000; }
+#subtitle.raised { bottom: 270px; }
+/* Pular abertura / resumo / créditos, Próximo episódio: over the picture, bottom right, above
+   the bar; OK (or a click) skips. */
+#skip { position: absolute; right: 80px; bottom: 300px; padding: 20px 40px 20px 30px; border-radius: 12px; font-size: 36px;
+  font-weight: 700; color: #0b0f14; background: #fff; box-shadow: 0 4px 24px rgba(0,0,0,.5); cursor: pointer;
+  display: flex; align-items: center; }
+#skip .icon { width: 64px; height: 64px; margin: -10px 8px -10px -8px; fill: #0b0f14; flex: none; }
+#vodbar-cc { flex: none; margin-left: 32px; color: #9fb3c8; cursor: pointer; }
+/* An actor's page: photo on the left; name, facts, a few lines of biography, then their films
+   and series (▶ on the ones that play). Over everything but the dialogs. */
+#person { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #0b0f14; }
+#person-photo { position: absolute; left: 100px; top: 100px; width: 360px; height: 540px; object-fit: cover; border-radius: 18px; }
+#person .text { position: absolute; left: 540px; top: 90px; right: 100px; }
+#person-name { font-size: 64px; font-weight: 700; margin-bottom: 10px; }
+#person-facts { font-size: 30px; color: #9fb3c8; margin-bottom: 20px; }
+#person-bio { font-size: 28px; line-height: 1.4; color: #d5dde6; max-height: 196px; overflow: hidden; display: -webkit-box;
+  -webkit-line-clamp: 5; -webkit-box-orient: vertical; margin-bottom: 26px; }
+#person-heading { font-size: 26px; color: #9fb3c8; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 8px; }
+#person .more { font-size: 22px; color: #9fb3c8; text-align: center; height: 26px; }
+#person-credits { list-style: none; margin: 0; padding: 0; }
+#person-credits li { font-size: 30px; padding: 10px 20px; border-radius: 10px; color: #7d8b99; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; cursor: default; }
+#person-credits li.play { color: #fff; cursor: pointer; }
+#person-credits li.selected { background: rgba(255,255,255,.12); }
+#person-credits li.play.selected { background: #fff; color: #000; }
+#pause-cast li.selected .photo { box-shadow: 0 0 0 4px #0b0f14, 0 0 0 9px #fff; }
+#pause-cast li.selected .who { color: #fff; font-weight: 700; }
+html.browser #person { width: 100%; height: 100%; }
+/* A trailer in YouTube's player, full screen over the picture. */
+/* The loading mark while a screen is on its way: a pill at the top, over everything. */
+#busy { position: absolute; left: 50%; top: 48px; margin-left: -170px; width: 340px; box-sizing: border-box; padding: 18px 28px;
+  border-radius: 40px; background: rgba(10,14,20,.92); font-size: 30px; color: #fff; text-align: center;
+  box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+#busy .spin { display: inline-block; width: 26px; height: 26px; margin-right: 16px; vertical-align: -4px; border-radius: 50%;
+  border: 4px solid rgba(255,255,255,.25); border-top-color: #fff; -webkit-animation: busy-spin .8s linear infinite;
+  animation: busy-spin .8s linear infinite; }
+@-webkit-keyframes busy-spin { to { -webkit-transform: rotate(360deg); } }
+@keyframes busy-spin { to { transform: rotate(360deg); } }
+/* The details' buttons under the photos (Episódios / Coleção). */
+#pause-actions { list-style: none; margin: 26px 0 0; padding: 0; }
+#pause-actions li { display: inline-block; font-size: 30px; padding: 14px 34px; border-radius: 40px; margin-right: 16px;
+  background: rgba(255,255,255,.12); color: #fff; }
+#pause-actions li.selected { background: #fff; color: #000; font-weight: 700; }
+/* With the buttons too: the text starts higher and the synopsis gives up two more lines, so
+   the buttons stay clear of the timeline. */
+#pauseinfo.with-actions .text { top: 80px; }
+#pauseinfo.with-cast.with-actions #pause-synopsis { max-height: 168px; -webkit-line-clamp: 4; }
+/* The menu's side panel: no QR code or versions any more (they are on Sobre). */
+#info .setup { display: none; }
+/* Sobre: what this TV and the server are, over the menu. */
+#about { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #0b0f14; }
+#about .text { position: absolute; left: 120px; top: 100px; width: 1200px; }
+#about-title { font-size: 64px; font-weight: 700; margin-bottom: 36px; }
+#about-rows { list-style: none; margin: 0 0 40px; padding: 0; }
+#about-rows li { display: -webkit-box; display: flex; font-size: 30px; padding: 14px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+#about-rows .label { flex: none; width: 300px; color: #9fb3c8; }
+#about-rows .value { color: #fff; }
+#about .check { font-size: 30px; }
+#about-check { display: inline-block; padding: 16px 40px; border-radius: 40px; background: #fff; color: #000; font-weight: 700;
+  margin-right: 28px; }
+#about-status { color: #9fb3c8; }
+#about-credit { font-size: 22px; color: #7d8b99; margin-top: 40px; }
+#about .setup { position: absolute; right: 120px; top: 120px; width: 360px; text-align: center; }
+#about-qr { width: 220px; height: 220px; background: #fff; border-radius: 16px; padding: 16px; } /* smaller: the release notes below */
+#about-hint { font-size: 24px; color: #9fb3c8; margin-top: 18px; }
+#about-url { font-size: 26px; color: #fff; margin-top: 10px; }
+/* What changed in the newest versions, under the QR. */
+#about-notes-title { text-align: left; font-size: 26px; font-weight: 700; margin-top: 28px; }
+#about .setup .more { font-size: 18px; line-height: 22px; color: #7cc4ff; visibility: hidden; }
+#about-notes-box { text-align: left; height: 430px; overflow: hidden; }
+#about-notes { list-style: none; margin: 0; padding: 0; }
+#about-notes > li { margin-bottom: 14px; }
+#about-notes .when { display: block; font-size: 20px; color: #7cc4ff; }
+#about-notes .what { margin: 4px 0 0; padding: 0 0 0 24px; list-style: disc; font-size: 20px; line-height: 27px; color: #c9d6e2; }
+html.browser #about { width: 100%; height: 100%; }

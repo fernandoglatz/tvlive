@@ -3,6 +3,7 @@
     'use strict';
 
     var LAST_KEY = 'tvlive.lastChannel';
+    var LAST_ID_KEY = 'tvlive.lastChannelId'; // the same channel when the numbers move (sorted by name)
 
     function indexOfNumber(list, number) {
         for (var i = 0; i < list.length; i++) {
@@ -21,16 +22,34 @@
         function remember() {
             if (index >= 0) {
                 storage.setItem(LAST_KEY, String(items[index].number));
+                if (items[index].id != null) {
+                    storage.setItem(LAST_ID_KEY, String(items[index].id));
+                }
             }
         }
 
-        function load(newList, preferNumber) {
+        function indexOfId(id) {
+            for (var i = 0; i < items.length; i++) {
+                if (items[i].id === id) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        // load(newList, preferId, preferNumber): on the channel with that id (numbers move
+        // when channels are added: the list is sorted by name), else that number, else
+        // the first.
+        function load(newList, preferId, preferNumber) {
             items = (newList || []).slice();
             if (!items.length) {
                 index = -1;
                 return;
             }
-            var i = preferNumber == null ? -1 : indexOfNumber(items, preferNumber);
+            var i = preferId == null ? -1 : indexOfId(preferId);
+            if (i < 0 && preferNumber != null) {
+                i = indexOfNumber(items, preferNumber);
+            }
             index = i >= 0 ? i : 0;
         }
 
@@ -102,7 +121,8 @@
         }
 
         var saved = parseInt(storage.getItem(LAST_KEY), 10);
-        load(list, isNaN(saved) ? null : saved);
+        var savedId = parseInt(storage.getItem(LAST_ID_KEY), 10);
+        load(list, isNaN(savedId) ? null : savedId, isNaN(saved) ? null : saved);
 
         return {
             current: function () { return index >= 0 ? items[index] : null; },
@@ -133,8 +153,8 @@
             prevGroup: function (keep) { return jumpGroup(-1, keep); },
             list: function () { return items; },
             load: function (newList) {
-                var cur = index >= 0 ? items[index].number : null;
-                load(newList, cur);
+                var cur = index >= 0 ? items[index] : null;
+                load(newList, cur ? cur.id : null, cur ? cur.number : null);
             }
         };
     }
@@ -180,16 +200,30 @@
         return Math.max(0, Math.min(start, length - rows));
     }
 
-    var MENU = ['search', 'favorites', 'recent', 'cameras', 'tvs', 'all'];
+    var MENU = ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'recent', 'tvs', 'info']; // the user's order
+
+    // hasCopies: the channel is listed in several qualities (the TV may pick one).
+    function hasCopies(item) {
+        return !!(item && item.copies && item.copies.length > 1);
+    }
+
+    // copyLabel: the quality of the copy that plays, as the server labels it ("FHD",
+    // "FHD H265"); '' when the channel's name has no quality tag.
+    function copyLabel(item) {
+        return (item && item.quality) || '';
+    }
 
     // ListNav: the list overlay's columns. Left: a menu (search, favorites, recent, other TVs, all channels);
     // middle: the channels of one group, each with a star in front ('star' focus: OK
-    // stars or unstars that row); right: the groups. Only a window of rows is rendered
+    // stars or unstars that row) and, on a channel with copies, the quality that plays
+    // ('quality' focus: OK picks another); right: the groups. Only a window of rows is rendered
     // (view), so big lists stay cheap on the TV.
     // create(items, currentIndex, opts): items in list order; opens on items[currentIndex].
-    // opts.flat: one group of that name for every item (a plain list, e.g. favorites).
+    // opts.flat: one group of that name for every item (a plain list, e.g. favorites);
+    // opts.noStar: rows without a star (Sobre's counts, episodes): left goes to the menu.
     function createListNav(items, currentIndex, opts) {
         var flat = opts && opts.flat;
+        var noStar = !!(opts && opts.noStar);
         var all = [];
         var names = [];   // group names in order of first appearance
         var members = []; // per group: indexes into all
@@ -245,6 +279,17 @@
 
         function wrap(v, n) { return n ? (v + n) % n : 0; }
 
+        function currentItem() {
+            return names.length ? all[members[g][pos]] : null;
+        }
+
+        // The quality column exists only on rows with copies: elsewhere it is the star's.
+        function fixQuality() {
+            if (focus === 'quality' && !hasCopies(currentItem())) {
+                focus = names.length ? 'star' : 'channels';
+            }
+        }
+
         function move(delta) {
             unpin();
             if (!names.length && focus !== 'menu') {
@@ -257,6 +302,7 @@
                 pos = 0;
             } else {
                 pos = wrap(pos + delta, members[g].length);
+                fixQuality();
             }
         }
 
@@ -269,21 +315,28 @@
         return {
             up: function () { move(-1); },
             down: function () { move(1); },
-            // right: menu/star → channels → groups; left: groups → channels → star → menu
-            // (an empty list has no stars: channels → menu).
-            right: function () { unpin(); focus = focus === 'menu' || focus === 'star' ? 'channels' : 'groups'; },
+            // right: menu/star/quality → channels → groups; left: groups → channels →
+            // quality (rows with copies) → star → menu (an empty list has no stars:
+            // channels → menu).
+            right: function () {
+                unpin();
+                focus = focus === 'menu' || focus === 'star' || focus === 'quality' ? 'channels' : 'groups';
+            },
             left: function () {
                 unpin();
                 if (focus === 'groups') {
                     focus = 'channels';
-                } else if (focus === 'channels' && names.length) {
+                } else if (focus === 'channels' && names.length && !noStar && !(currentItem() && (currentItem().info || currentItem().vod === 'episode'))) {
+                    focus = hasCopies(currentItem()) ? 'quality' : 'star';
+                } else if (focus === 'quality') {
                     focus = 'star';
                 } else {
                     focus = 'menu';
                 }
             },
             // focusAt(column, index, start): the cursor on a row the pointer is on: 'menu',
-            // 'channels' or 'star' (rows of the shown group), 'groups'; start is that column's
+            // 'channels', 'star' or 'quality' (rows of the shown group; 'quality' only on a
+            // row with copies), 'groups'; start is that column's
             // window start on screen, kept (pinned). False when that row is not there.
             focusAt: function (column, index, start) {
                 var pin = typeof start === 'number' ? start : null;
@@ -311,8 +364,11 @@
                     groupPin = pin;
                     return true;
                 }
-                if (column === 'channels' || column === 'star') {
+                if (column === 'channels' || column === 'star' || column === 'quality') {
                     if (index < 0 || index >= members[g].length) {
+                        return false;
+                    }
+                    if (column === 'quality' && !hasCopies(all[members[g][index]])) {
                         return false;
                     }
                     pos = index;
@@ -328,12 +384,13 @@
             scroll: function (delta, rows) {
                 var step = delta > 0 ? 1 : -1;
                 rows = Math.max(1, rows || 1);
-                if ((focus === 'channels' || focus === 'star') && chanPin !== null && names.length) {
+                if ((focus === 'channels' || focus === 'star' || focus === 'quality') && chanPin !== null && names.length) {
                     var len = members[g].length;
                     var next = Math.max(0, Math.min(chanPin + step, Math.max(0, len - rows)));
                     pos = Math.max(0, Math.min(pos + (next - chanPin || step), len - 1));
                     chanPin = next;
                     pos = Math.max(chanPin, Math.min(pos, chanPin + rows - 1));
+                    fixQuality();
                     return;
                 }
                 if (focus === 'groups' && groupPin !== null && names.length) {
@@ -363,7 +420,8 @@
                 focus = 'channels';
             },
             // enter: {type:'menu', id} | {type:'group'} (back to its channels) |
-            // {type:'star', item} | {type:'channel', item}; null when there is nothing to pick.
+            // {type:'star', item} | {type:'quality', item} | {type:'channel', item}; null when
+            // there is nothing to pick.
             enter: function () {
                 if (focus === 'menu') {
                     return { type: 'menu', id: MENU[menuPos] };
@@ -375,7 +433,7 @@
                 if (!names.length) {
                     return null;
                 }
-                return { type: focus === 'star' ? 'star' : 'channel', item: all[members[g][pos]] };
+                return { type: focus === 'star' || focus === 'quality' ? focus : 'channel', item: all[members[g][pos]] };
             },
             // reload(items): new list, same highlight by channel number; when that channel
             // is gone, the same row of the same group (e.g. the next favorite), else group 0.
@@ -387,6 +445,7 @@
                 for (var i = 0; i < all.length; i++) {
                     if (all[i].number === number) {
                         placeAt(i);
+                        fixQuality();
                         return;
                     }
                 }
@@ -398,9 +457,10 @@
                     g = 0;
                     pos = 0;
                 }
-                if (!names.length && focus === 'star') {
+                if (!names.length && (focus === 'star' || focus === 'quality')) {
                     focus = 'channels';
                 }
+                fixQuality();
             },
             // view(rows, playingNumber): the windowed columns; the playing channel is marked.
             view: function (rows, playingNumber) {
@@ -418,8 +478,9 @@
                 for (var i = cs; i < Math.min(cs + rows, chans.length); i++) {
                     var ch = all[chans[i]];
                     channelRows.push({ id: ch.id, number: ch.number, name: ch.name, selected: i === pos,
-                        playing: ch.number === playingNumber, favorite: !!ch.favorite, epg: !!ch.epg,
-                        watch: ch.watch || '', idle: ch.idle || '' });
+                        playing: ch.number === playingNumber || !!ch.playingNow, favorite: !!ch.favorite, epg: !!ch.epg,
+                        watch: ch.watch || '', idle: ch.idle || '', quality: copyLabel(ch), pickable: hasCopies(ch),
+                        vod: ch.vod || '', progress: ch.progress || 0, actor: !!ch.actor, titles: ch.titles || 0 });
                 }
                 var groupRows = [];
                 for (var j = gs; j < Math.min(gs + rows, names.length); j++) {
@@ -433,7 +494,8 @@
                 return {
                     focus: focus,
                     menu: { items: menuRows },
-                    current: cur ? { number: cur.number, id: cur.id, name: cur.name, favorite: !!cur.favorite } : null,
+                    current: cur ? { number: cur.number, id: cur.id, name: cur.name, favorite: !!cur.favorite, logo: cur.logo || '',
+                        vod: cur.vod || '', actor: !!cur.actor, titles: cur.titles || 0 } : null,
                     group: names.length ? names[g] : '',
                     position: chans.length ? pos + 1 : 0,
                     total: chans.length,
@@ -447,7 +509,7 @@
     }
 
     root.TvLive = root.TvLive || {};
-    root.TvLive.Channels = { create: create };
+    root.TvLive.Channels = { create: create, copyLabel: copyLabel };
     root.TvLive.ListNav = { create: createListNav };
     root.TvLive.NumberEntry = { create: createNumberEntry };
 })(typeof window !== 'undefined' ? window : this);

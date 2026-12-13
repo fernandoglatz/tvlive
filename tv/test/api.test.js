@@ -214,14 +214,14 @@ test('log sends the level; others lists every other TV', async () => {
 
 test('recent lists the channels this TV played last, with the bearer token', async () => {
     const seen = [];
-    const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/recent': [200, [14, 13]] }, seen), memoryStorage({ 'tvlive.token': 't' }));
+    const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/recent?full=1': [200, [14, 13]] }, seen), memoryStorage({ 'tvlive.token': 't' }));
     assert.deepEqual(plain(await api.recent()), [14, 13]);
     assert.equal(seen[0].headers.Authorization, 'Bearer t');
     const storage = memoryStorage({ 'tvlive.token': 't' });
-    const gone = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/recent': [401, {}] }, []), storage);
+    const gone = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/recent?full=1': [401, {}] }, []), storage);
     await assert.rejects(gone.recent(), (e) => e.code === 'unpaired');
     assert.equal(storage.getItem('tvlive.token'), null, 'a revoked token is forgotten');
-    const old = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/recent': [404, { error: 'no' }] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    const old = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/recent?full=1': [404, { error: 'no' }] }, []), memoryStorage({ 'tvlive.token': 't' }));
     await assert.rejects(old.recent(), (e) => e.code === 'server', 'an older server without Recentes');
 });
 
@@ -254,4 +254,188 @@ test('link rejects when the server refuses or cannot be reached', async () => {
     const down = Api.create('', fakeXhr({ 'POST /watch/link': 'network' }, []), storage);
     await assert.rejects(down.link('x'), (e) => e.code === 'network');
     assert.equal(storage.getItem('tvlive.token'), null);
+});
+
+test('copy posts the channel and the copy it should play', async () => {
+    const seen = [];
+    const api = Api.create('https://srv.test', fakeXhr({ 'POST /api/tv/copy': [204, null] }, seen), memoryStorage({ 'tvlive.token': 'tok' }));
+    await api.copy(12, 15);
+    assert.deepEqual(JSON.parse(seen[0].body), { channelId: 12, copyId: 15 });
+    assert.equal(seen[0].headers.Authorization, 'Bearer tok');
+});
+
+test('copy rejects when the server refuses, and forgets a revoked token', async () => {
+    let api = Api.create('https://srv.test', fakeXhr({ 'POST /api/tv/copy': [404, { error: 'no' }] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    await assert.rejects(api.copy(12, 99), (e) => e.code === 'server');
+    const storage = memoryStorage({ 'tvlive.token': 't' });
+    api = Api.create('https://srv.test', fakeXhr({ 'POST /api/tv/copy': [401, {}] }, []), storage);
+    await assert.rejects(api.copy(12, 15), (e) => e.code === 'unpaired');
+    assert.equal(storage.getItem('tvlive.token'), null);
+});
+
+test('movies and series: catalog, series, details, play, progress and tune ask the right places', async () => {
+    const seen = [];
+    const cat = { categories: [{ name: 'Drama', ids: [1] }], titles: [{ id: 1, name: 'Duna' }] };
+    const api = Api.create('https://srv.test', fakeXhr({
+        'GET /api/tv/vod/catalog?kind=movie': [200, cat],
+        'GET /api/tv/vod/series/7': [200, { id: 7, name: 'Dark', seasons: [] }],
+        'GET /api/tv/vod/details?kind=series&id=7': [200, { found: true, synopsis: 'x' }],
+        'GET /api/tv/vod/play?kind=episode&id=31': [200, { url: 'http://h/31.mp4', proxy: '/p', position: 300, duration: 3000, next: 32 }],
+        'POST /api/tv/vod/progress': [204, null],
+        'POST /api/tv/tune': [409, { conflict: [{ tv: 'Sala', channelId: 3, channel: 'Globo' }] }]
+    }, seen), memoryStorage({ 'tvlive.token': 'tok' }));
+    assert.deepEqual(plain(await api.vodCatalog('movie')), cat);
+    assert.equal((await api.vodSeries(7)).name, 'Dark');
+    assert.equal((await api.vodDetails('series', 7)).synopsis, 'x');
+    assert.equal((await api.vodPlay('episode', 31)).next, 32);
+    await api.vodProgress('episode', 31, 310.6, 3000);
+    assert.deepEqual(JSON.parse(seen[4].body), { kind: 'episode', id: 31, position: 310.6, duration: 3000 });
+    const r = await api.tuneVod('movie', 1, true);
+    assert.deepEqual(JSON.parse(seen[5].body), { vod: { kind: 'movie', id: 1 }, force: true });
+    assert.equal(r.conflict[0].tv, 'Sala');
+    assert.ok(seen.every((s) => s.headers.Authorization === 'Bearer tok'));
+});
+
+test('movies and series: refusals reject, a revoked token is forgotten', async () => {
+    let api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/vod/play?kind=movie&id=9': [404, { error: 'no' }] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    await assert.rejects(api.vodPlay('movie', 9), (e) => e.code === 'server');
+    const storage = memoryStorage({ 'tvlive.token': 't' });
+    api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/vod/catalog?kind=series': [401, {}] }, []), storage);
+    await assert.rejects(api.vodCatalog('series'), (e) => e.code === 'unpaired');
+    assert.equal(storage.getItem('tvlive.token'), null);
+});
+
+test('vodSearch asks for movies and series with the typed text', async () => {
+    const seen = [];
+    const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/vod/search?q=a%C3%A7%C3%A3o%20mortal': [200, { movies: [{ id: 1 }], series: [] }] }, seen),
+        memoryStorage({ 'tvlive.token': 'tok' }));
+    const r = await api.vodSearch('ação mortal');
+    assert.equal(r.movies[0].id, 1);
+    assert.equal(seen[0].headers.Authorization, 'Bearer tok');
+});
+
+test('news asks what is new, with the bearer token; a refusal rejects', async () => {
+    const seen = [];
+    const answer = { days: 14, channels: [3], movies: [], series: [] };
+    const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/news': [200, answer] }, seen), memoryStorage({ 'tvlive.token': 'tok' }));
+    assert.deepEqual(plain(await api.news()), answer);
+    assert.equal(seen[0].headers.Authorization, 'Bearer tok');
+    const down = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/news': [500, {}] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    await assert.rejects(down.news());
+});
+
+test('vodFavorite posts the kind, the title and the new state; rejects when refused', async () => {
+    const seen = [];
+    const api = Api.create('https://srv.test', fakeXhr({ 'POST /api/tv/vod/favorite': [204, null] }, seen), memoryStorage({ 'tvlive.token': 'tok' }));
+    await api.vodFavorite('series', 7, true);
+    assert.deepEqual(JSON.parse(seen[0].body), { kind: 'series', id: 7, favorite: true });
+    assert.equal(seen[0].headers.Authorization, 'Bearer tok');
+    const refused = Api.create('https://srv.test', fakeXhr({ 'POST /api/tv/vod/favorite': [404, { error: 'not found' }] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    await assert.rejects(refused.vodFavorite('movie', 99, true), (e) => e.code === 'server');
+});
+
+test('vodFavorites returns the starred movies and series', async () => {
+    const favs = { movies: [{ id: 2, name: 'Duna' }], series: [{ id: 7, name: 'Dark' }] };
+    const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/vod/favorites': [200, favs] }, []), memoryStorage({ 'tvlive.token': 'tok' }));
+    assert.deepEqual(plain(await api.vodFavorites()), favs);
+});
+
+test('person asks for an actor by TMDB id', async () => {
+    const seen = [];
+    const actor = { name: 'Timothée Chalamet', credits: [{ kind: 'movie', title: 'Duna', year: 2021, play: { kind: 'movie', id: 2 } }] };
+    const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/person?id=1190668': [200, actor] }, seen), memoryStorage({ 'tvlive.token': 'tok' }));
+    assert.deepEqual(plain(await api.person(1190668)), actor);
+    assert.equal(seen[0].headers.Authorization, 'Bearer tok');
+});
+
+test('trailerUrl: the server\'s MP4 of a trailer, with the token in the address', () => {
+    const api = Api.create('https://srv.test/', fakeXhr({}, []), memoryStorage({ 'tvlive.token': 't k' }));
+    assert.equal(api.trailerUrl('dQw4w9WgXcQ'), 'https://srv.test/api/tv/trailer/dQw4w9WgXcQ.mp4?token=t%20k');
+});
+
+test('collection asks for a film series by TMDB id', async () => {
+    const col = { name: 'Duna: Coleção', films: [{ kind: 'movie', title: 'Duna', year: 2021, play: { kind: 'movie', id: 2 } }] };
+    const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/collection?id=726871': [200, col] }, []), memoryStorage({ 'tvlive.token': 'tok' }));
+    assert.deepEqual(plain(await api.collection(726871)), col);
+});
+
+test('imageUrl sends TMDB pictures through the server and leaves other links alone', () => {
+    const api = Api.create('https://srv.test/', fakeXhr({}, []), memoryStorage({ 'tvlive.token': 'tok 1' }));
+    assert.equal(api.imageUrl('https://image.tmdb.org/t/p/w185/abc.jpg'), 'https://srv.test/api/tv/img/w185/abc.jpg?token=tok%201');
+    assert.equal(api.imageUrl('http://image.tmdb.org/t/p/w1280/b_c-d.png'), 'https://srv.test/api/tv/img/w1280/b_c-d.png?token=tok%201');
+    for (const other of ['http://iptv.test/logo.png', 'data:image/png;base64,QR', '', 'https://image.tmdb.org/t/p/w185/a/b.jpg',
+        'https://evil.test/https://image.tmdb.org/t/p/w185/abc.jpg']) {
+        assert.equal(api.imageUrl(other), other, other);
+    }
+    assert.equal(api.imageUrl(null), null);
+});
+
+test('answers carry TMDB pictures through the server, nested ones included', async () => {
+    const T = 'https://image.tmdb.org/t/p/';
+    const details = { found: true, poster: T + 'w500/p.jpg', backdrop: T + 'w1280/b.jpg', logo: 'http://iptv.test/l.png',
+        people: [{ id: 1, name: 'Ana', photo: T + 'w185/a.jpg' }, { id: 2, name: 'Bia', photo: '' }],
+        seasons: [{ episodes: [{ still: T + 'w300/s.jpg' }] }] };
+    const actor = { name: 'Ana', photo: T + 'w300/ana.jpg', credits: [{ title: 'Duna', poster: T + 'w185/d.jpg' }] };
+    const api = Api.create('https://srv.test', fakeXhr({
+        'GET /api/tv/vod/details?kind=movie&id=2': [200, details],
+        'GET /api/tv/person?id=1': [200, actor]
+    }, []), memoryStorage({ 'tvlive.token': 'tok' }));
+    const S = 'https://srv.test/api/tv/img/';
+    const d = await api.vodDetails('movie', 2);
+    assert.equal(d.poster, S + 'w500/p.jpg?token=tok');
+    assert.equal(d.backdrop, S + 'w1280/b.jpg?token=tok');
+    assert.equal(d.logo, 'http://iptv.test/l.png', 'a provider link is left alone');
+    assert.equal(d.people[0].photo, S + 'w185/a.jpg?token=tok');
+    assert.equal(d.people[1].photo, '');
+    assert.equal(d.seasons[0].episodes[0].still, S + 'w300/s.jpg?token=tok');
+    const a = await api.person(1);
+    assert.equal(a.photo, S + 'w300/ana.jpg?token=tok');
+    assert.equal(a.credits[0].poster, S + 'w185/d.jpg?token=tok');
+});
+
+test('tune sends copyId when the TV plays another quality than the pick', async () => {
+    const seen = [];
+    const api = Api.create('https://srv.test', fakeXhr({ 'POST /api/tv/tune': [200, { ok: true }] }, seen), memoryStorage({ 'tvlive.token': 'tok' }));
+    await api.tune(14, false, 16);
+    await api.tune(14, true);
+    assert.deepEqual(JSON.parse(seen[0].body), { channelId: 14, force: false, copyId: 16 });
+    assert.deepEqual(JSON.parse(seen[1].body), { channelId: 14, force: true });
+});
+
+test('vodCopies asks a film\'s copies; vodCopy saves the pick', async () => {
+    const seen = [];
+    const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/vod/copies?id=2': [200, { copy: 21, copies: [{ id: 21 }] }],
+        'POST /api/tv/vod/copy': [204, null] }, seen), memoryStorage({ 'tvlive.token': 'tok' }));
+    assert.equal((await api.vodCopies(2)).copy, 21);
+    await api.vodCopy(2, 23);
+    assert.deepEqual(JSON.parse(seen[1].body), { id: 2, copyId: 23 });
+    assert.equal(seen[1].headers.Authorization, 'Bearer tok');
+});
+
+test('actors asks for Atores; actorSearch for the typed name; photos go through tvlive; a refusal rejects', async () => {
+    const seen = [];
+    const T = 'https://image.tmdb.org/t/p/';
+    const kept = { actors: [{ id: 10, name: 'Bruno Garcia', photo: T + 'w185/b.jpg', titles: 2 }] };
+    const found = { actors: [{ id: 30, name: 'Zé Ninguém', photo: '', titles: 0 }] };
+    const api = Api.create('https://srv.test', fakeXhr({
+        'GET /api/tv/actors': [200, kept],
+        'GET /api/tv/actors/search?q=z%C3%A9%20n': [200, found]
+    }, seen), memoryStorage({ 'tvlive.token': 'tok' }));
+    const a = await api.actors();
+    assert.equal(a.actors[0].photo, 'https://srv.test/api/tv/img/w185/b.jpg?token=tok');
+    assert.equal(seen[0].headers.Authorization, 'Bearer tok');
+    assert.deepEqual(plain(await api.actorSearch('zé n')), found);
+    const off = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/actors': [404, { error: 'no TMDB' }] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    await assert.rejects(off.actors(), (e) => e.code === 'server');
+});
+
+test('vodSkips asks where a movie\'s or episode\'s intro, recap and credits are', async () => {
+    const seen = [];
+    const answer = { intro: { start: 60, end: 130 }, recap: null, credits: 2900, source: 'theintrodb' };
+    const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/vod/skips?kind=episode&id=32': [200, answer] }, seen),
+        memoryStorage({ 'tvlive.token': 'tok' }));
+    assert.deepEqual(plain(await api.vodSkips('episode', 32)), answer);
+    assert.equal(seen[0].headers.Authorization, 'Bearer tok');
+    const down = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/vod/skips?kind=movie&id=2': [500, {}] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    await assert.rejects(down.vodSkips('movie', 2));
 });

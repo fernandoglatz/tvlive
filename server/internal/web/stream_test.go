@@ -171,3 +171,40 @@ func TestStreamsComeFromTheAddressATVUsedWhenItBypassesTheProxy(t *testing.T) {
 		t.Errorf("no proxy configured = %s", got)
 	}
 }
+
+// A TV away from home reaches tvlive on the public address (TVLIVE_ADMIN_URL's host,
+// through the proxy): its streams come from that public host, since the LAN address is
+// out of its reach. TVs on any other host keep the LAN address.
+func TestStreamsOfATVOnThePublicHostComeFromThePublicHost(t *testing.T) {
+	e := newEnv(t)
+	e.addCameras()
+	e.srv.Cfg.AdminURL = "https://tvlive.example/"
+	token := e.pairTV()
+	list := func(host string) string {
+		req := httptest.NewRequest(http.MethodGet, "/api/tv/channels", nil)
+		req.RemoteAddr = "192.0.2.1:5000" // the trusted proxy
+		req.Host = host
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		e.h.ServeHTTP(rec, req)
+		var out []map[string]any
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		if len(out) != 1 {
+			t.Fatalf("channels = %d %s", rec.Code, rec.Body)
+		}
+		return out[0]["url"].(string)
+	}
+	q := "/api/ws?src=cam01_sd&token=" + url.QueryEscape(token)
+	if got := list("tvlive.example"); got != "wss://tvlive.example"+q {
+		t.Errorf("on the public host = %s", got)
+	}
+	if got := list("TVLIVE.example"); got != "wss://TVLIVE.example"+q {
+		t.Errorf("on the public host, other case = %s", got)
+	}
+	for _, host := range []string{"tvlive-lan.example:8443", "tv.example.com"} {
+		if got := list(host); got != "wss://tvlive-lan.example:8443"+q {
+			t.Errorf("on %s = %s, want the LAN address", host, got)
+		}
+	}
+}

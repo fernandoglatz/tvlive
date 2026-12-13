@@ -41,6 +41,21 @@ test('webOS keys: Back, channel up/down, arrows, OK and digits', () => {
     assert.equal(p.isBackKey(10009), false);
 });
 
+test('webOS remote Play and Pause keys (415, 19) are named', () => {
+    const p = Platform.detect({ PalmSystem: {} });
+    assert.deepEqual([415, 19].map((c) => p.keyName(c)), ['Play', 'Pause']);
+});
+
+test('Tizen remote media keys are registered and named: Play, Pause, Play/Pause', () => {
+    const registered = [];
+    const p = Platform.detect({ tizen: { tvinputdevice: { registerKey(n) { registered.push(n); } } } });
+    p.setup();
+    for (const name of ['MediaPlay', 'MediaPause', 'MediaPlayPause']) {
+        assert.ok(registered.includes(name), name + ' registered');
+    }
+    assert.deepEqual([415, 19, 10252].map((c) => p.keyName(c)), ['Play', 'Pause', 'PlayPause']);
+});
+
 test('Tizen keys stay as they were', () => {
     const p = Platform.detect({ tizen: { tvinputdevice: { registerKey() {} } } });
     assert.deepEqual([10009, 427, 428, 458, 10073, 13, 50].map((c) => p.keyName(c)),
@@ -135,4 +150,13 @@ test('browser device, version, start and exit', async () => {
     p.exit();
     assert.equal(root.location.href, '/', 'exit goes back to the admin');
     assert.equal(Platform.detect(browserRoot({ TvLiveWatch: {} })).appVersion(), null);
+});
+
+test('the version told is the interface running: the server\'s when it came from there', () => {
+    const tizen = { tizen: { application: { getCurrentApplication: () => ({ appInfo: { version: '0.37.1' } }) } } };
+    assert.equal(Platform.detect(tizen).appVersion(), '0.37.1', 'packaged');
+    tizen.TvLive = { Running: { version: '0.38.0', remote: true } };
+    assert.equal(Platform.detect(tizen).appVersion(), '0.38.0', 'from the server');
+    const webos = { PalmSystem: {}, TvLive: { Config: { version: '0.37.1' }, Running: { version: '0.38.0', remote: true } } };
+    assert.equal(Platform.detect(webos).appVersion(), '0.38.0');
 });

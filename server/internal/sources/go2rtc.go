@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 
-	"fernandoglatz/tvlive/internal/channels"
 	"fernandoglatz/tvlive/internal/store"
 )
 
@@ -39,7 +38,7 @@ func ListGo2rtc(ctx context.Context, client *http.Client, baseURL, user, pass st
 	for name := range streams {
 		// tvlive's own run-time streams (IPTV channels played through go2rtc) are channels
 		// already, not cameras.
-		if strings.HasPrefix(name, channels.ChannelStreamPrefix) {
+		if strings.HasPrefix(name, OwnStreamPrefix) { // tvlive's own (channels, movies): never cameras
 			continue
 		}
 		names = append(names, name)
@@ -81,3 +80,44 @@ func (g *Go2rtc) Register(ctx context.Context, name, source string) error {
 	}
 	return nil
 }
+
+// StreamSDP returns the SDP of a running stream's first producer that has one: what
+// go2rtc received (codecs, H.264 parameter sets). "" while it has not started.
+func (g *Go2rtc) StreamSDP(ctx context.Context, name string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		strings.TrimRight(g.BaseURL, "/")+"/api/streams?"+url.Values{"src": {name}}.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	if g.User != "" || g.Pass != "" {
+		req.SetBasicAuth(g.User, g.Pass)
+	}
+	resp, err := g.HTTP.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("go2rtc stream %s: HTTP %d", name, resp.StatusCode)
+	}
+	var info struct {
+		Producers []struct {
+			SDP string `json:"sdp"`
+		} `json:"producers"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		return "", fmt.Errorf("go2rtc stream %s: %w", name, err)
+	}
+	for _, p := range info.Producers {
+		if p.SDP != "" {
+			return p.SDP, nil
+		}
+	}
+	return "", nil
+}
+
+// OwnStreamPrefix starts every go2rtc stream tvlive registers itself (channels.ChannelStreamPrefix,
+// channels.VODStreamPrefix and any later one): skipped when listing go2rtc's cameras, so a
+// renamed prefix cannot bring old streams in as cameras (2026-12-10: tvlive_vod_… after the
+// move to tvlive_vod10_…).
+const OwnStreamPrefix = "tvlive_"

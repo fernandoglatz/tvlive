@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"fernandoglatz/tvlive/internal/store"
@@ -42,12 +43,53 @@ func KeepFunc(includeGroups, excludeNames string) (func(store.ChannelEntry) bool
 }
 
 // ParseM3U reads a playlist line by line and returns the live entries that keep accepts.
-// VOD entries (URL path with /movie/ or /series/) are skipped.
+// VOD entries (URL path with /movie/ or /series/) are left out.
 func ParseM3U(r io.Reader, keep func(store.ChannelEntry) bool) ([]store.ChannelEntry, error) {
+	live, _, err := ParsePlaylist(r, keep)
+	return live, err
+}
+
+var episodeRe = regexp.MustCompile(`(?i)^(.*?)[\s._-]*\bS(\d{1,3})\s*E(\d{1,4})\b\s*[-:]?\s*(.*)$`)
+
+// vodEntry turns a /movie/ or /series/ entry into a VODEntry.
+func vodEntry(e store.ChannelEntry, url string) store.VODEntry {
+	v := store.VODEntry{Kind: "movie", Name: e.Name, Group: e.Group, Logo: e.Logo, URL: url, Key: fileKey(url)}
+	if strings.Contains(url, "/series/") {
+		v.Kind = "series"
+		v.Series = e.Name
+		if m := episodeRe.FindStringSubmatch(e.Name); m != nil && strings.TrimSpace(m[1]) != "" {
+			v.Series = strings.TrimSpace(m[1])
+			v.Season, _ = strconv.Atoi(m[2])
+			v.Episode, _ = strconv.Atoi(m[3])
+			v.Title = strings.TrimSpace(m[4])
+		}
+	}
+	return v
+}
+
+// fileKey is the file's id in a VOD URL: its last path segment without the extension.
+func fileKey(url string) string {
+	base := url[strings.LastIndex(url, "/")+1:]
+	if i := strings.IndexAny(base, "?#"); i >= 0 {
+		base = base[:i]
+	}
+	if i := strings.LastIndex(base, "."); i > 0 {
+		base = base[:i]
+	}
+	if base == "" {
+		return url
+	}
+	return base
+}
+
+// ParsePlaylist reads a playlist line by line: the live entries and the movies and
+// series episodes (URL path with /movie/ or /series/) that keep accepts.
+func ParsePlaylist(r io.Reader, keep func(store.ChannelEntry) bool) ([]store.ChannelEntry, []store.VODEntry, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 
 	var out []store.ChannelEntry
+	var vod []store.VODEntry
 	var pending *store.ChannelEntry
 	first := true
 	for sc.Scan() {
@@ -58,7 +100,7 @@ func ParseM3U(r io.Reader, keep func(store.ChannelEntry) bool) ([]store.ChannelE
 			}
 			first = false
 			if !strings.HasPrefix(strings.TrimPrefix(line, "\ufeff"), "#EXTM3U") {
-				return nil, ErrNotPlaylist
+				return nil, nil, ErrNotPlaylist
 			}
 			continue
 		}
@@ -75,11 +117,14 @@ func ParseM3U(r io.Reader, keep func(store.ChannelEntry) bool) ([]store.ChannelE
 			e := *pending
 			pending = nil
 			if strings.Contains(line, "/movie/") || strings.Contains(line, "/series/") {
+				if e.Name != "" && keep(e) {
+					vod = append(vod, vodEntry(e, line))
+				}
 				continue
 			}
 			e.StreamRef = line
 			if e.Key == "" {
-				e.Key = line
+				e.Key = store.StreamKey(line) // the provider changes hosts: the path stays
 			}
 			if e.Name == "" {
 				e.Name = e.Key
@@ -90,12 +135,12 @@ func ParseM3U(r io.Reader, keep func(store.ChannelEntry) bool) ([]store.ChannelE
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if first {
-		return nil, ErrNotPlaylist
+		return nil, nil, ErrNotPlaylist
 	}
-	return out, nil
+	return out, vod, nil
 }
 
 func parseExtinf(line string) store.ChannelEntry {

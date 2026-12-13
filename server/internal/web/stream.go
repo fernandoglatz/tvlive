@@ -78,6 +78,13 @@ func (s *Server) lanBase(r *http.Request) string {
 	if len(s.Cfg.TrustedProxies) > 0 && !s.Cfg.Trusted(remoteAddr(r)) {
 		return requestBase(r)
 	}
+	// On the public (admin) host: a TV away from home. The LAN address is out of its
+	// reach; the public host it used is not.
+	if s.Cfg.AdminURL != "" {
+		if u, err := url.Parse(s.Cfg.AdminURL); err == nil && u.Host != "" && strings.EqualFold(u.Host, r.Host) {
+			return requestBase(r)
+		}
+	}
 	return s.Cfg.LanBaseURL
 }
 

@@ -19,11 +19,18 @@ func fakeApp(t *testing.T) string {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "src"), 0o755)
 	files := map[string]string{
-		"index.html":  "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<script src=\"$WEBAPIS/webapis/webapis.js\"></script>\n</head>\n<body><script src=\"src/app.js\"></script></body>\n</html>\n",
-		"src/app.js":  "var app = 1;\n",
-		"icon.png":    "\x89PNG",
-		"config.xml":  "<widget/>",
-		"secret.json": "{}",
+		// The installed app's page is a loader; the interface is app.html.
+		"index.html": "<!DOCTYPE html>\n<html>\n<head>\n<script src=\"src/config.js\"></script><script src=\"src/loader.js\"></script>\n</head>\n<body></body>\n</html>\n",
+		"app.html": "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<link rel=\"stylesheet\" href=\"src/ui.css\">\n" +
+			"<script src=\"$WEBAPIS/webapis/webapis.js\"></script>\n</head>\n<body>\n<div id=\"list\"></div>\n<div id=\"title\"></div>\n\n" +
+			"<script src=\"src/config.js\"></script>\n<script src=\"src/i18n.js\"></script>\n<script src=\"src/app.js\"></script>\n</body>\n</html>\n",
+		"src/app.js":    "var app = 1;\n",
+		"src/i18n.js":   "var i18n = 1;\n",
+		"src/ui.css":    "body { color: #fff; }\n",
+		"src/config.js": "var config = {server: ''};\n",
+		"icon.png":      "\x89PNG",
+		"config.xml":    "<?xml version=\"1.0\"?>\n<widget xmlns=\"http://www.w3.org/ns/widgets\" id=\"x\" version=\"0.38.0\" viewmodes=\"fullscreen\"/>",
+		"secret.json":   "{}",
 	}
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {

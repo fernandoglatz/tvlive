@@ -266,6 +266,8 @@ func (s *Server) channelsSelected(c *gin.Context) {
 	switch action := c.PostForm("action"); action {
 	case "show", "hide":
 		_, err = s.Store.SetChannelsHidden(ids, action == "hide")
+	case "unlink", "relink": // not the same channel as the same-named ones (no quality link), or again
+		_, err = s.Store.SetChannelsNoLink(ids, action == "unlink")
 	case "group":
 		_, err = s.Store.SetChannelsGroup(ids, strings.TrimSpace(c.PostForm("group")))
 	case "move":
@@ -276,7 +278,7 @@ func (s *Server) channelsSelected(c *gin.Context) {
 		}
 		err = s.Store.MoveChannels(ids, pos)
 	default:
-		c.String(http.StatusBadRequest, "action must be show, hide, group or move")
+		c.String(http.StatusBadRequest, "action must be show, hide, unlink, relink, group or move")
 		return
 	}
 	if errors.Is(err, store.ErrNotFound) {
@@ -354,7 +356,7 @@ func (s *Server) sourcesPage(c *gin.Context) {
 	matched, visible := s.epgCoverage()
 	render(c, "sources.html", "sources", gin.H{"Sources": srcs, "Go2rtcURL": s.Cfg.Go2rtcURL,
 		"EPGURL": epgURL, "EPG": s.EPG.Status(), "EPGMatched": matched, "EPGVisible": visible, "EPGHours": epgHours(s.Store),
-		"Saved": c.Query("saved") == "1"})
+		"NewsDays": s.Store.NewsDays(), "Saved": c.Query("saved") == "1"})
 }
 
 func sourceFromForm(c *gin.Context) (store.Source, bool) {
@@ -524,7 +526,7 @@ func (s *Server) tvStatus() map[int64]tvLive {
 	for _, src := range srcs {
 		names[src.ID] = src.Name
 	}
-	list := channels.BuildTVList(chs, "", "", names)
+	list := s.tvList(chs, "", "", names)
 	byID := make(map[int64]channels.TVChannel, len(list))
 	for _, ch := range list {
 		byID[ch.ID] = ch

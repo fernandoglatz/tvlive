@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -53,7 +54,7 @@ func (s *Server) visibleChannels() (map[int64]channels.TVChannel, []channels.TVC
 	for _, src := range srcs {
 		names[src.ID] = src.Name
 	}
-	list := channels.BuildTVList(chs, "", "", names)
+	list := s.tvList(chs, "", "", names)
 	byID := make(map[int64]channels.TVChannel, len(list))
 	for _, ch := range list {
 		byID[ch.ID] = ch
@@ -210,27 +211,86 @@ func (s *Server) tvHistory(c *gin.Context) {
 
 // pickerChannel is one channel of the TVs page's channel picker.
 type pickerChannel struct {
-	ID     int64  `json:"id"`
-	Number int    `json:"number"`
-	Name   string `json:"name"`
-	Logo   string `json:"logo,omitempty"`
-	Group  string `json:"group,omitempty"`
-	Camera bool   `json:"camera,omitempty"`
+	ID       int64  `json:"id"`
+	Number   int    `json:"number"`
+	Name     string `json:"name"`
+	Logo     string `json:"logo,omitempty"`
+	Group    string `json:"group,omitempty"`
+	Camera   bool   `json:"camera,omitempty"`
+	Radio    bool   `json:"radio,omitempty"`
+	Favorite bool   `json:"favorite,omitempty"`
 }
 
-// tvsChannels is the visible channels, numbered as on the TVs, for the channel picker.
-func (s *Server) tvsChannels(c *gin.Context) {
-	_, list, err := s.visibleChannels()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+// tvPickerChannels is what the channel picker shows for one TV, as its menu does: the
+// channels it shows (numbered as on the TVs, its blocked ones left out), its account's
+// favorites, its recent and the new channels (ids, newest first), and what the other TVs
+// play.
+func (s *Server) tvPickerChannels(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
 		return
 	}
-	out := make([]pickerChannel, 0, len(list))
-	for _, ch := range list {
-		out = append(out, pickerChannel{ID: ch.ID, Number: ch.Number, Name: ch.Name, Logo: ch.Logo, Group: ch.Group, Camera: ch.Kind == "camera"})
+	tv, err := s.tvByID(id)
+	if errors.Is(err, store.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "no such TV"})
+		return
+	}
+	fail := func(err error) { c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()}) }
+	if err != nil {
+		fail(err)
+		return
+	}
+	byID, err := s.channelsForTV(tv)
+	if err != nil {
+		fail(err)
+		return
+	}
+	favs, err := s.Store.Favorites(tv.Owner)
+	if err != nil {
+		fail(err)
+		return
+	}
+	out := make([]pickerChannel, 0, len(byID))
+	for _, ch := range byID {
+		out = append(out, pickerChannel{ID: ch.ID, Number: ch.Number, Name: ch.Name, Logo: ch.Logo, Group: ch.Group,
+			Camera: ch.Kind == "camera", Radio: ch.Radio, Favorite: favs[ch.ID]})
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Number < out[b].Number })
+	ids, err := s.Store.RecentChannels(tv.ID, 3*recentMax)
+	if err != nil {
+		fail(err)
+		return
+	}
+	recent := []int64{}
+	for _, cid := range ids {
+		if _, ok := byID[cid]; ok && len(recent) < recentMax {
+			recent = append(recent, cid)
+		}
+	}
+	since := s.now().Add(-time.Duration(s.Store.NewsDays()) * 24 * time.Hour).Unix()
+	newChs, err := s.Store.NewChannels(since)
+	if err != nil {
+		fail(err)
+		return
+	}
+	news := []int64{}
+	for _, n := range newChs {
+		if _, ok := byID[n.ID]; ok {
+			news = append(news, n.ID)
+		}
+	}
+	type other struct {
+		TV        string `json:"tv"`
+		ChannelID int64  `json:"channelId"`
+	}
+	others := []other{}
+	for _, w := range s.Presence.Watching(tv.ID) {
+		if _, ok := byID[w.ChannelID]; ok && w.Playing.ChannelID != 0 {
+			others = append(others, other{TV: w.TV, ChannelID: w.ChannelID})
+		}
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, out)
+	c.JSON(http.StatusOK, gin.H{"channels": out, "recent": recent, "news": news, "others": others})
 }
 
 // tvRemoteTune changes an online TV's channel from the admin: {"channelId", "force"}.
@@ -264,23 +324,26 @@ func (s *Server) tvRemoteTune(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "offline"})
 		return
 	}
-	chs, err := s.Store.ListChannels(true)
+	chs, err := s.Store.ListPlayable() // the channel's copies are hidden
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	var ch *store.Channel
 	for i := range chs {
-		if chs[i].ID == body.ChannelID && !chs[i].Missing {
+		if chs[i].ID == body.ChannelID && !chs[i].Hidden && !chs[i].Missing {
 			ch = &chs[i]
 			break
 		}
 	}
-	if ch == nil {
+	if ch == nil || s.channelBlockedFor(tv, *ch) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "no such channel"})
 		return
 	}
 	p := presence.Playing{ChannelID: ch.ID, SourceID: ch.SourceID, Kind: ch.Kind, Name: ch.Name}
+	if ch.Kind == "stream" {
+		p.StreamID = s.playingCopy(tv.Owner, *ch, chs) // the copy the TV's account plays
+	}
 	limit := 0
 	if ch.Kind == "stream" {
 		if src, err := s.Store.GetSource(ch.SourceID); err == nil {
@@ -314,15 +377,95 @@ func (s *Server) tvRecent(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	byID, _, err := s.visibleChannels()
+	byID, err := s.channelsForTV(tv)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if c.Query("full") != "" {
+		s.tvRecentFull(c, tv, ids, byID)
 		return
 	}
 	out := make([]int64, 0, recentMax)
 	for _, id := range ids {
 		if _, ok := byID[id]; ok && len(out) < recentMax {
 			out = append(out, id)
+		}
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// channelsForTV are the channels a TV shows: the visible ones minus what it may not see.
+func (s *Server) channelsForTV(tv store.TV) (map[int64]channels.TVChannel, error) {
+	byID, _, err := s.visibleChannels()
+	if err != nil {
+		return nil, err
+	}
+	if blocks, err := s.Store.TVBlocks(tv.ID); err == nil {
+		for id, ch := range byID {
+			if blocks.Channels[id] || blocks.Groups[ch.Group] {
+				delete(byID, id) // not on this TV
+			}
+		}
+	}
+	return byID, nil
+}
+
+// recentJSON is one entry of the full Recentes: a channel ({id}) or a movie or series
+// ({id, vod, name, logo, progress}).
+type recentJSON struct {
+	ID       int64   `json:"id"`
+	VOD      string  `json:"vod,omitempty"` // "movie" | "series"
+	Name     string  `json:"name,omitempty"`
+	Logo     string  `json:"logo,omitempty"`
+	Progress float64 `json:"progress,omitempty"`
+}
+
+// tvRecentFull answers ?full=1 (apps that list movies and series): the channels, movies
+// and series (a series once, for its latest episode) played last, newest first.
+func (s *Server) tvRecentFull(c *gin.Context, tv store.TV, ids []int64, byID map[int64]channels.TVChannel) {
+	movies, err := s.Store.VODProgressOf(tv.Owner, "movie")
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	series, err := s.Store.LastEpisodes(tv.Owner)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	out := []recentJSON{}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if len(out) == recentMax {
+			break
+		}
+		if _, ok := byID[id]; ok {
+			out = append(out, recentJSON{ID: id})
+			continue
+		}
+		kind, item, ok := vodOfPresence(id)
+		if !ok {
+			continue
+		}
+		it, err := s.vodItemFor(tv, kind, item)
+		if err != nil {
+			continue // no longer in the catalog
+		}
+		entry := recentJSON{ID: it.ID, VOD: "movie", Name: it.Name, Progress: fraction(movies[it.ID])}
+		if kind == "episode" {
+			t, err := s.Store.VODTitle(it.TitleID)
+			if err != nil {
+				continue
+			}
+			entry = recentJSON{ID: t.ID, VOD: "series", Name: t.Name, Logo: t.Logo, Progress: fraction(series[t.ID])}
+		} else if t, err := s.Store.VODTitle(it.ID); err == nil {
+			entry.Logo = t.Logo
+		}
+		ref := entry.VOD + itoa(entry.ID)
+		if !seen[ref] {
+			seen[ref] = true
+			out = append(out, entry)
 		}
 	}
 	c.JSON(http.StatusOK, out)

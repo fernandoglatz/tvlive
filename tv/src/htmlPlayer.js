@@ -7,9 +7,9 @@
     // create(video, now): video is the <video> element; now() in ms (for fps).
     function create(video, now) {
         now = now || function () { return new Date().getTime(); };
-        var self = { onError: null, onStarted: null };
+        var self = { onError: null, onStarted: null, onEnded: null };
         var session = 0;    // bumps on every play/stop; events of an older one are ignored
-        var playing = null; // {id, announced, sample}
+        var playing = null; // {id, announced, sample, startAt}
 
         function frames() {
             if (typeof video.getVideoPlaybackQuality === 'function') {
@@ -26,20 +26,60 @@
                 }
             }
         });
+        // A file starts where it was left once the video knows its length.
+        video.addEventListener('loadedmetadata', function () {
+            if (playing && playing.id === session && playing.startAt > 0) {
+                try { video.currentTime = playing.startAt; } catch (e) { /* not seekable */ }
+                playing.startAt = 0;
+            }
+        });
+        video.addEventListener('ended', function () {
+            if (playing && playing.id === session && typeof self.onEnded === 'function') {
+                self.onEnded();
+            }
+        });
         video.addEventListener('error', function () {
             if (playing && playing.id === session && typeof self.onError === 'function') {
                 self.onError('video error ' + (video.error && video.error.code));
             }
         });
 
-        self.play = function (url) {
+        self.play = function (url, startAt) {
             session++;
-            playing = { id: session, announced: false, sample: { t: now(), frames: 0 } };
+            playing = { id: session, announced: false, sample: { t: now(), frames: 0 }, startAt: startAt || 0 };
             video.src = url;
             var p = video.play();
             if (p && p.catch) {
                 p.catch(function () { /* surfaces as an error event or no picture */ });
             }
+        };
+
+        // Files (movies, episodes): from startAt seconds; pause, seek, position.
+        self.playFile = function (url, startAt) { self.play(url, startAt); };
+        self.position = function () { return playing ? video.currentTime || 0 : 0; };
+        self.duration = function () {
+            var d = video.duration;
+            return playing && d > 0 && d !== Infinity ? d : 0;
+        };
+        self.seekBy = function (seconds) {
+            var d = self.duration();
+            var to = Math.max(0, self.position() + seconds);
+            if (d > 0) {
+                to = Math.min(to, d - 1);
+            }
+            try { video.currentTime = to; } catch (e) { /* not seekable now */ }
+            return { position: to, duration: d };
+        };
+        self.togglePause = function () {
+            if (video.paused) {
+                var p = video.play();
+                if (p && p.catch) {
+                    p.catch(function () { /* stays paused */ });
+                }
+                return false;
+            }
+            video.pause();
+            return true;
         };
 
         self.stop = function () {

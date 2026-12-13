@@ -151,6 +151,9 @@ dialog.schedule li .d{grid-column:2;font-size:13px;color:var(--on-surface-varian
   <button name="action" value="show" title="{{t .Lang "sel.show"}}"><span class="icon">visibility</span><span class="lbl">{{t .Lang "sel.show"}}</span></button>
   <button name="action" value="hide" title="{{t .Lang "sel.hide"}}"><span class="icon">visibility_off</span><span class="lbl">{{t .Lang "sel.hide"}}</span></button>
   <span class="divider"></span>
+  <button name="action" value="unlink" title="{{t .Lang "sel.unlinkTitle"}}"><span class="icon">link_off</span><span class="lbl">{{t .Lang "sel.unlink"}}</span></button>
+  <button name="action" value="relink" title="{{t .Lang "sel.relinkTitle"}}"><span class="icon">link</span><span class="lbl">{{t .Lang "sel.relink"}}</span></button>
+  <span class="divider"></span>
   <span class="group">
     <input type="number" name="position" min="1" placeholder="#" style="width:80px">
     <button name="action" value="move" title="{{t .Lang "sel.movePos"}}"><span class="icon">swap_vert</span><span class="lbl">{{t .Lang "sel.movePos"}}</span></button>

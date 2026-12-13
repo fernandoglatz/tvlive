@@ -63,6 +63,12 @@ func (s *Server) sourcesSave(c *gin.Context) {
 			return
 		}
 	}
+	if n, err := strconv.Atoi(strings.TrimSpace(c.PostForm("news_days"))); err == nil && n >= 1 && n <= 90 {
+		if err := s.Store.SetSetting("news_days", strconv.Itoa(n)); err != nil {
+			c.String(http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	if guideURL != before {
 		s.reloadGuide()
 	}

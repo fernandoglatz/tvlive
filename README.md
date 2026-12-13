@@ -19,9 +19,17 @@ All channels, programmes, TVs and accounts below are made up.
 
 **On the TV** (1920×1080):
 
-| Changing channel | Câmeras: the cameras in their own list | Outras TVs: what each other TV watches |
+| Changing channel | Câmeras: the cameras in their own list | Outras TVs: what each other TV watches (channels, radios, cameras, movies, series) |
 | --- | --- | --- |
-| ![The channel banner over the picture](docs/images/tv-banner.jpg) | ![The cameras' list, opened from the menu](docs/images/tv-cameras.jpg) | ![The list of other TVs, each tagged with its name](docs/images/tv-other-tvs.jpg) |
+| ![The channel banner over the picture](docs/images/tv-banner.jpg) | ![The cameras' list, opened from the menu](docs/images/tv-cameras.jpg) | ![The list of other TVs, each tagged with its name, with the movie one of them watches](docs/images/tv-other-tvs.jpg) |
+
+**Movies and series** (details, cast and pictures from TMDB):
+
+| Filmes: by category, the highlighted one's details | A series' page: continue, episodes, cast | Its episodes by season, with what was watched |
+| --- | --- | --- |
+| ![The movies list with the highlighted movie's poster, synopsis and cast](docs/images/tv-movies.jpg) | ![A series' page with its poster, synopsis and buttons](docs/images/tv-title.jpg) | ![A series' episodes by season, with stills and progress](docs/images/tv-episodes.jpg) |
+| **Atores:** the actors of the titles opened so far | **An actor's page:** ▶ on what the playlist has | **Skip buttons:** intro, recap, credits, next episode |
+| ![The actors list, by first letter, with the highlighted actor's photo](docs/images/tv-actors.jpg) | ![An actor's page with photo, biography and filmography](docs/images/tv-actor.jpg) | ![The Next episode button over the picture, above the timeline](docs/images/tv-skip.jpg) |
 
 **The admin** (`/`, behind sign-in):
 
@@ -99,15 +107,52 @@ On the TV:
   the list).
 - **OK:** the list (menu, channels, groups, guide). **←** on a channel reaches its ☆:
   OK there adds or removes the favorite.
+- **Quality:** a channel listed in several qualities (a playlist with "Best quality only" on)
+  shows the one that plays, e.g. `HD ▾`, between its ☆ and its number. **←** on the channel
+  reaches it; OK lists the copies (best first) and picks another, for example when the best
+  one is offline or stutters. The pick is saved for the account, like favorites.
 - **Recentes** (in the list's menu): the last 10 channels this TV played, newest first (channels
   zapped past in under 10 s are left out).
 - **Câmeras** (in the list's menu): every camera, in one list; Todos os canais lists the rest. The
   list opens on Câmeras while a camera plays.
-- **Outras TVs** (in the list's menu): every other TV with what it is watching, or watched last
-  when it is off; OK on one watches the same.
-- **Back:** the previous channel; twice: exit.
+- **Rádios** (in the list's menu): the playlist channels whose group says radio (e.g. `RADIOS`),
+  out of Todos os canais; they play audio only, with their logo and name on screen. Like every
+  playlist channel they arrive hidden: show them on the Channels page.
+- **Filmes / Séries** (in the list's menu): the playlist's movies and series, by category, with
+  their details (synopsis, genre, cast…; from TMDB with `TVLIVE_TMDB_KEY`, else the content
+  guide) next to the highlighted one and a
+  red bar under what was started. OK on a series lists its episodes by season; OK on a movie or
+  episode plays it, asking "Continuar de 41:10" or "Do início" when it was started before
+  (where it stopped is kept per account). While it plays: **←/→** 10 s, **↑/↓** show the bar,
+  **OK** pause, **Back** the menu over it (it goes on; Back again closes the menu; choose
+  something else to stop it); the next episode follows on its own. In the web player, a click on
+  the timeline jumps there; → at the live point of a shared movie jumps to the next minute.
+  **↓** with the bar up (or its **▼ Legendas** button) picks subtitles: Desligadas, Português or
+  Inglês, found on SubDL (`TVLIVE_SUBDL_KEY`), kept on the server once downloaded; the language
+  chosen loads by itself on the next movies.
+  A movie takes the playlist's place like a channel. In the web player a tap pauses.
+  **Skip buttons:** while the picture is in a movie's or episode's intro, recap or credits, a
+  button shows at the bottom right: **Pular abertura**, **Pular resumo**, and from the credits
+  **Próximo episódio** (or **Pular créditos** on a movie or the last episode). OK (or a click)
+  skips; nothing skips by itself. The times come from [TheIntroDB](https://theintrodb.org) by
+  the title's TMDB id, else from the title's subtitle (credits after the last spoken line; an
+  episode's opening as its longest early stretch without dialogue), worked out by the server
+  and kept for a week (a day when nothing was found).
+  When a movie or a series' last episode ends, its page shows over its list with nothing
+  playing; the list stays open until something is picked (Back on it asks to leave the app).
+- **Atores** (in the list's menu, after Séries; needs TMDB): the actors of the casts kept so far,
+  by first letter, with their photo and how many of the playlist's titles they are in. A title's
+  cast is kept the first time its page is opened, so the list grows as movies and series are
+  opened. OK opens the actor's page, as from a title's Elenco; Back returns to the list.
+  **Buscar** also asks TMDB for actors by name: they come after Filmes and Séries, the ones in
+  the playlist first.
+- **Outras TVs** (in the list's menu): every other TV with what it is watching (a channel, radio,
+  camera, movie or series), or watched last when it is off. OK on a channel watches the same; on
+  a movie or series, opens its page (titles blocked on this TV are left out).
+- **Back:** opens the menu (like OK); Back again closes it. Back on the menu's left column
+  (Buscar, Favoritos…) asks to exit. The channel before is the first in Recentes.
 - **LG Magic Remote pointer:** pointing at a row highlights it, a click acts like OK (on a row, a
-  ☆, a dialog button), the wheel scrolls the list; a click elsewhere opens or closes the list.
+  ☆, a quality, a dialog button), the wheel scrolls the list; a click elsewhere opens or closes the list.
 - **←/→ (list closed):** rewind or go forward 10 s, up to about 5 minutes back (less on
   high-bitrate streams: the TV keeps them in memory). Rewound to the oldest point with the
   TV's memory full, the kept part plays on and the picture goes back to live when it ends. Works for cameras, and for channels
@@ -125,6 +170,11 @@ IP and MAC address, connection (Wi-Fi network), gateway, DNS and DUID.
   taking the place from the other TV.
 - **Watch here** (TVs playing something): opens the [web player](#the-web-player) in a new tab
   on that TV's channel (a playlist channel shares the TV's connection, so it takes no extra place).
+- **🔒 What this TV may see:** tick channel groups (or single channels, radios and cameras
+  inside them) and movie or series categories this TV must not have. They vanish from that TV
+  entirely: its lists, numbers, search, Recentes and Outras TVs; the server also refuses to play
+  them there (a title listed in several categories is hidden when any of them is ticked).
+  Other TVs are not affected.
 - **Remove** (revoked TVs): deletes the TV and its history; a TV removed by mistake links again
   with a new code.
 - **History:** what the TV played, when and for how long, and the time per channel, for the
@@ -166,10 +216,48 @@ ffmpeg:
 
 and `TVLIVE_GO2RTC_INPUT=tvlive` for tvlive.
 
+Channels whose H.264 has B-frames (about a third of a sampled IPTV list) play out of order
+through go2rtc's MSE output: it looks like low fps. tvlive reads each channel's SPS from
+go2rtc while it plays; when it declares reordered frames, tvlive remembers the channel and
+from its next tune on has go2rtc decode and encode it again, here on an Intel GPU (VAAPI,
+`/dev/dri` mapped into the go2rtc container):
+
+```yaml
+# go2rtc.yaml
+ffmpeg:
+  tvlive_vaapi: "-init_hw_device vaapi=va:/dev/dri/renderD128 -filter_hw_device va -hwaccel vaapi -hwaccel_device va -hwaccel_output_format vaapi -hwaccel_flags allow_profile_mismatch -fflags nobuffer -flags low_delay -analyzeduration 1000000 -probesize 1000000 -i {input}"
+  tvlive_h264: "-vf format=nv12|vaapi,hwupload -c:v h264_vaapi -bf 0 -g 60 -profile:v high -level:v 4.1 -sei:v 0 -b:v 6M -maxrate 8M"
+```
+
+and `TVLIVE_GO2RTC_REENCODE_INPUT=tvlive_vaapi`, `TVLIVE_GO2RTC_REENCODE_VIDEO=tvlive_h264`.
+The first tune of a newly found channel still plays the copy; the remembered channels are in
+the `reencode_channels` setting.
+
+### Camera mosaic
+
+A grid of cameras is one go2rtc stream composed by `tvlive-mosaic` (`server/cmd/mosaic`): one
+ffmpeg decoder per camera, one x264 encoder. Unlike an ffmpeg `xstack`, which waits for every
+camera before its first frame (~10 s for nine DVR cameras), the grid starts black at once and
+each camera appears as it arrives (all nine in ~6 s); a camera that stalls only blacks its
+own cell, and its decoder starts again. Build a static binary
+(`CGO_ENABLED=0 go build -o tvlive-mosaic ./cmd/mosaic` in `server/`), mount it into the go2rtc
+container and list the cameras left to right, top to bottom:
+
+```yaml
+# go2rtc.yaml
+streams:
+  mosaic:
+    - "exec:tvlive-mosaic -out {output} -in rtsp://127.0.0.1:8554/cam01_sd?video -in rtsp://127.0.0.1:8554/cam02_sd?video ...#killsignal=15#killtimeout=3"
+```
+
+Options: `-cols 3`, `-tile 640x360`, `-fps 10`, `-first 15s` (wait for a camera's first
+frame), `-stale 5s` (wait for later frames), `-ffmpeg ffmpeg`. Nine 704x480 HEVC cameras take
+~1.5 cores of an i3-5005U while someone watches (the `xstack` took ~1.1).
+
 ## The web player
 
 **Watch** in the admin's top bar (`/watch/`) opens the TV app in the browser: the same list,
-groups, favorites, guide, Recentes, Câmeras, Outras TVs and rewind. The first visit links the browser to
+groups, favorites, guide, Recentes, Câmeras, Rádios, Filmes, Séries, Atores, Outras TVs and rewind. The first visit links the browser to
 your account as one more TV (no code to type): it shows on the TVs page, where it can be
 renamed or revoked, and takes a playlist's "channels at once" place like a TV.
 
@@ -181,7 +269,7 @@ renamed or revoked, and takes a playlist's "channels at once" place like a TV.
   mouse move or key brings it back), F or a double-tap. Added to a phone's home screen, the
   player opens full screen.
 - **Phones:** sideways, the picture fills the screen; upright, the picture sits on top and the
-  list stays open under it, with the guide below.
+  list stays open under it, with the guide below; the menu is a row that scrolls sideways.
 - **Browsers:** Chrome, Edge and Firefox on computers, Chrome on Android, Safari on iPhone and
   iPad from iOS 17.1.
 - Everything plays through go2rtc, so **playlist channels need `GO2RTC_URL`**: browsers cannot
@@ -233,7 +321,7 @@ people in and forwards their e-mail in a header. tvlive believes that header onl
 addresses in `TVLIVE_TRUSTED_PROXIES`. See `deploy/docker-compose.proxy.yml`.
 
 Either way, an account is an e-mail address. TVs are linked to the account that approved them,
-and favorites belong to the account.
+and favorites (and the quality picked for each channel) belong to the account.
 
 ## Configuration
 
@@ -248,7 +336,14 @@ and favorites belong to the account.
 | `TVLIVE_LAN_BASE_URL` | address the TV used | where TVs open camera streams (`/api/ws`); with trusted proxies set, a TV that connects straight to tvlive (not through the proxy) gets the address it used |
 | `GO2RTC_URL`, `GO2RTC_USER`, `GO2RTC_PASS` | | go2rtc API, for camera sources and streams |
 | `TVLIVE_GO2RTC_INPUT` | | an ffmpeg input template from go2rtc's config, for channels (see above) |
+| `TVLIVE_GO2RTC_REENCODE_INPUT`, `TVLIVE_GO2RTC_REENCODE_VIDEO` | | ffmpeg input and video templates from go2rtc's config that re-encode channels with B-frames (see above); both or none |
 | `TVLIVE_ALERT_URL`, `TVLIVE_ALERT_TOKEN` | | webhook told when IPTV stops and starts working (see above), and its secret |
+| `TVLIVE_GO2RTC_VOD_INPUT` | | prefix of go2rtc's input templates, one every 10 seconds (`<prefix>_0` … `<prefix>_2160`: `-re -ss <n×10>` plus GPU decoding; the example uses `tvlive_vod10`, see `deploy/examples/go2rtc-vod.yaml`). Set (with `TVLIVE_GO2RTC_REENCODE_VIDEO`), H.264 movies and episodes play through go2rtc, one provider stream shared by every TV on the same title; HEVC/MKV files still play directly, one TV each. Each file's codec is read once from its MP4 index |
+| `TVLIVE_SORT_BY_NAME` | off | `1`: the TVs list channels by name inside their groups (radio groups by name, last), numbered in that order. Turn it on with TV apps of 0.31.0 or later: older ones keep their channel by number and jump when numbers shift |
+| `TVLIVE_SUBDL_KEY` | | SubDL API key (free account at subdl.com) movie and episode subtitles are searched with; each subtitle is downloaded once and kept. Unset: no subtitles |
+| `TVLIVE_TMDB_KEY` | | TMDB API key (v3) or read token (v4) from a free themoviedb.org account: movie and series details (pt-BR, then pt-PT, the content guide, English), episode names, synopses and stills. Movies are matched by the IPTV panel's TMDB id. Unset: the content guide only. This product uses the TMDB API but is not endorsed or certified by TMDB |
+| `TVLIVE_IMAGE_DIR` | `images` beside the database | where TMDB's pictures (actor photos, posters, backdrops, episode stills) are kept. The TVs load them from tvlive (`/api/tv/img/<size>/<file>`), which fetches each from image.tmdb.org once: some TVs (LG webOS 4.7) cannot fetch them themselves |
+| `TVLIVE_VOD_INFO_URL` | `https://guiadeconteudo.blog` | content guide asked for movie and series details (on demand, kept 30 days); `off`: none |
 | `TVLIVE_WATCH_DIR` | `/watch` in the image | the TV app's folder, served as the web player at `/watch/` |
 | `TZ` | `UTC` | time zone for times shown in the admin |
 

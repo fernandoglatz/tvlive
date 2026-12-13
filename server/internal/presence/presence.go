@@ -28,6 +28,21 @@ type Playing struct {
 	Kind      string    `json:"-"` // "camera" | "stream"
 	Name      string    `json:"channel"`
 	Since     time.Time `json:"-"` // set by Play when the channel changes
+	// StreamID is the copy of the channel that plays (its account's pick); 0: the
+	// channel itself. TVs share a provider connection only on the same stream.
+	StreamID int64 `json:"-"`
+	// A movie or episode (ChannelID negative): its kind ("movie" | "episode") and id,
+	// so a TV told to follow can open it.
+	VODKind string `json:"-"`
+	VODID   int64  `json:"-"`
+}
+
+// Stream is the stream that plays: the picked copy, else the channel.
+func (p Playing) Stream() int64 {
+	if p.StreamID != 0 {
+		return p.StreamID
+	}
+	return p.ChannelID
 }
 
 // State is one TV for the admin: online or not, and what it plays.
@@ -54,6 +69,12 @@ type Notice struct {
 	Follow    bool   `json:"follow,omitempty"`
 	Remote    bool   `json:"remote,omitempty"`
 	Force     bool   `json:"force,omitempty"`
+	// A shared movie or episode moved (someone jumped): VODKind/VODID and the stream's
+	// new start (Position, seconds); the TV joins it again.
+	VODKind  string  `json:"vodKind,omitempty"`
+	VODID    int64   `json:"vodId,omitempty"`
+	Position float64 `json:"position,omitempty"`
+	Moved    bool    `json:"moved,omitempty"` // a jump on a shared movie (not a follow nor a take-over)
 }
 
 type entry struct {
@@ -185,15 +206,15 @@ func (b *Board) conflict(id int64, p Playing, limit int, moving map[int64]bool) 
 	if limit <= 0 || p.Kind != "stream" {
 		return nil
 	}
-	others := map[int64][]Watch{} // channel → TVs on it
+	others := map[int64][]Watch{} // stream → TVs on it
 	for _, w := range b.Watching(id) {
 		if moving[w.TVID] || w.Kind != "stream" || w.SourceID != p.SourceID {
 			continue
 		}
-		if w.ChannelID == p.ChannelID {
+		if w.Stream() == p.Stream() {
 			return nil
 		}
-		others[w.ChannelID] = append(others[w.ChannelID], w)
+		others[w.Stream()] = append(others[w.Stream()], w)
 	}
 	if len(others) < limit {
 		return nil
@@ -212,13 +233,13 @@ func (b *Board) conflict(id int64, p Playing, limit int, moving map[int64]bool) 
 // (a conflict, as before).
 func (b *Board) Followers(id int64, p Playing, limit int) []Watch {
 	cur := b.NowPlaying(id)
-	if cur.Kind != "stream" || cur.SourceID != p.SourceID || cur.ChannelID == p.ChannelID {
+	if cur.Kind != "stream" || cur.SourceID != p.SourceID || cur.Stream() == p.Stream() {
 		return nil
 	}
 	var along []Watch
 	moving := map[int64]bool{}
 	for _, w := range b.Watching(id) {
-		if w.Kind == "stream" && w.ChannelID == cur.ChannelID {
+		if w.Kind == "stream" && w.Stream() == cur.Stream() {
 			along = append(along, w)
 			moving[w.TVID] = true
 		}
@@ -249,7 +270,7 @@ func (b *Board) tell(ctx context.Context, by string, p Playing, victims []Watch,
 		if e == nil {
 			continue
 		}
-		e.notice = &Notice{By: by, ChannelID: p.ChannelID, Channel: p.Name, Follow: follow}
+		e.notice = &Notice{By: by, ChannelID: p.ChannelID, Channel: p.Name, Follow: follow, VODKind: p.VODKind, VODID: p.VODID}
 		close(e.wake)
 		e.wake = make(chan struct{})
 	}

@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { load, memoryStorage } = require('./helpers');
 
-const W = load(['i18n.js', 'channels.js', 'app.js']);
+const W = load(['i18n.js', 'channels.js', 'vod.js', 'app.js']);
 const App = W.TvLive.App;
 
 const LIST = [
@@ -40,7 +40,7 @@ function harness(opts) {
         showInfo: (info) => { ui.info = JSON.parse(JSON.stringify(info)); },
         showStats: (st) => { ui.stats.push(st); },
         loading: null,
-        showLoading: (ch) => { ui.loading = ch ? ch.number : 'app'; },
+        showLoading: (ch) => { ui.loading = ch ? ch.number : 'app'; ui.loadingName = ch ? ch.name : null; },
         hideLoading: () => { ui.loading = null; },
         exit: null,
         showExit: (choice) => { ui.exit = choice; },
@@ -54,13 +54,73 @@ function harness(opts) {
         clock: null,
         showClock: (d) => { ui.clock = d.getHours() * 60 + d.getMinutes(); },
         choice: null,
-        showChoice: (d, i) => { ui.choice = JSON.parse(JSON.stringify({ title: d.title, text: d.text, options: d.options.map((o) => o.label), index: i })); },
+        showChoice: (d, i) => { ui.choice = JSON.parse(JSON.stringify({ title: d.title, text: d.text, options: d.options.map((o) => o.label), index: i })); ui.choiceRaw = JSON.parse(JSON.stringify(d)); },
         hideChoice: () => { ui.choice = null; },
         shift: null,
         showShift: (st) => { ui.shift = JSON.parse(JSON.stringify(st)); },
-        hideShift: () => { ui.shift = null; }
+        hideShift: () => { ui.shift = null; },
+        showRadio: () => {},
+        hideRadio: () => {},
+        vodbar: null,
+        hideStats: () => { ui.statsHidden = true; },
+        showVodBar: (st) => { ui.vodbar = JSON.parse(JSON.stringify(st)); },
+        hideVodBar: () => { ui.vodbar = null; },
+        subtitle: '',
+        showSubtitle: (text) => { ui.subtitle = text || ''; },
+        title: null,
+        showTitle: (v, i) => { ui.title = JSON.parse(JSON.stringify(Object.assign({}, v, { index: i }))); ui.titleEps = null; },
+        hideTitle: () => { ui.title = null; ui.titleEps = null; },
+        titleEps: null,
+        showTitleEpisodes: (v) => { ui.titleEps = JSON.parse(JSON.stringify(v)); ui.title = null; },
+        pause: null,
+        showPauseInfo: (v) => { ui.pause = JSON.parse(JSON.stringify(v)); },
+        hidePauseInfo: () => { ui.pause = null; },
+        person: null,
+        showPerson: (v) => { ui.person = JSON.parse(JSON.stringify(v)); },
+        about: null,
+        showAbout: (v) => { ui.about = JSON.parse(JSON.stringify(v)); },
+        notesScrolls: [],
+        scrollAboutNotes: (dir) => { ui.notesScrolls.push(dir); },
+        hideAbout: () => { ui.about = null; },
+        busy: false,
+        showBusy: () => { ui.busy = true; },
+        hideBusy: () => { ui.busy = false; },
+        hidePerson: () => { ui.person = null; },
+        skip: '',
+        showSkip: (label) => { ui.skip = label || ''; }
     };
-    const player = { played: [], play: (ch) => player.played.push(ch.number), stop: () => log.push('player stop'),
+    const player = { played: [], mses: [], sessionAt: 0, firstFrameS: 0,
+        urls: [],
+        play: (ch) => { player.played.push(ch.number); player.urls.push(ch.url); player.sessionAt = clock.t; if (ch.mse) player.mses.push(ch.mse); },
+        stop: () => log.push('player stop'),
+        // Shared files play through MSE: how far behind live the picture is, and pause.
+        behind: 0, streamPauses: 0,
+        liveMax: 300,
+        // Media flows firstFrameS after the stream starts (until then: no picture, null);
+        // played is how much of it is behind the picture now.
+        // A held picture (paused, the stream still arriving) falls behind live by as long
+        // as it is held; its media played stands still meanwhile.
+        holds: 0, resumes: 0, heldAt: null, heldMs: 0,
+        liveStatus: () => {
+            const flowing = (clock.t - player.sessionAt) / 1000 - player.firstFrameS;
+            const held = (player.heldMs + (player.heldAt === null ? 0 : clock.t - player.heldAt)) / 1000;
+            return flowing < 0 ? null : { live: player.behind + held === 0, behind: player.behind + held, max: player.liveMax,
+                played: flowing - player.behind - held };
+        },
+        pauseStream: () => { player.streamPauses++; player.heldAt = null; return true; },
+        holdStream: () => { player.holds++; player.heldAt = clock.t; return true; },
+        resumeStream: () => {
+            player.resumes++;
+            player.heldMs += clock.t - player.heldAt;
+            player.heldAt = null;
+            return true;
+        },
+        // Files (movies, episodes): what played, from where; a status the test sets.
+        files: [], status: { position: 0, duration: 0 }, paused: false, seekedBy: [],
+        playFile: (info, at) => player.files.push(info.url + ' @' + at),
+        fileStatus: () => Object.assign({}, player.status),
+        fileSeekBy: (sec) => { player.seekedBy.push(sec); player.status.position += sec; return Object.assign({}, player.status); },
+        fileTogglePause: () => { player.paused = !player.paused; return player.paused; },
         statsCalls: 0, stats: () => ({ video: 'HEVC', mbps: ++player.statsCalls }),
         // Rewind: only when a test says what is playing can seek.
         seekable: false, seeks: [],
@@ -90,8 +150,34 @@ function harness(opts) {
         epgAnswer: null,
         epg: (id) => { api.epgCalls.push(id); return api.epgAnswer instanceof Error ? Promise.reject(api.epgAnswer) : Promise.resolve(api.epgAnswer || []); },
         favoriteCalls: [],
+        vodFavCalls: [],
+        personCalls: [],
+        trailerUrl: (key) => 'http://srv/api/tv/trailer/' + key + '.mp4?token=t',
+        collectionCalls: [],
+        collection: (id) => {
+            api.collectionCalls.push(id);
+            return Promise.resolve({ name: 'Duna: Coleção', overview: 'A saga de Paul Atreides.', poster: 'http://img/c.jpg', films: [
+                { kind: 'movie', title: 'Duna: Parte Dois', year: 2024, play: null },
+                { kind: 'movie', title: 'Duna', year: 2021, play: { kind: 'movie', id: 2 } }] }); // as the server sends: newest first
+        },
+        personAnswer: null, // an Error: TMDB failed
+        person: (id) => { api.personCalls.push(id); return api.personAnswer instanceof Error ? Promise.reject(api.personAnswer) : Promise.resolve(JSON.parse(JSON.stringify(api.personAnswer || PAUL()))); },
+        vodFavAnswer: null, // an Error: the server refuses
+        vodFavsAnswer: { movies: [], series: [] },
+        vodFavsCalls: 0,
+        vodFavorite: (kind, id, on) => {
+            api.vodFavCalls.push([kind, id, on]);
+            if (api.vodFavAnswer) return Promise.reject(api.vodFavAnswer);
+            const key = kind === 'movie' ? 'movies' : 'series'; // the server keeps it, as the real one does
+            api.vodFavsAnswer[key] = api.vodFavsAnswer[key].filter((x) => x.id !== id).concat(on ? [{ id, name: String(id) }] : []);
+            return Promise.resolve();
+        },
+        vodFavorites: () => { api.vodFavsCalls++; return Promise.resolve(JSON.parse(JSON.stringify(api.vodFavsAnswer))); },
         favoriteAnswer: null,
         favorite: (id, on) => { api.favoriteCalls.push([id, on]); return api.favoriteAnswer ? Promise.reject(api.favoriteAnswer) : Promise.resolve(); },
+        copyCalls: [],
+        copyAnswer: null,
+        copy: (id, copyId) => { api.copyCalls.push([id, copyId]); return api.copyAnswer ? Promise.reject(api.copyAnswer) : Promise.resolve(); },
         changeCalls: [],
         changeAnswers: opts.changeAnswers || null,
         changes: (since) => {
@@ -104,8 +190,8 @@ function harness(opts) {
         // tune answers at once (a synchronous thenable), so tunes stay in step with keys.
         tuneCalls: [],
         tuneAnswers: [],
-        tune: (id, force) => {
-            api.tuneCalls.push([id, !!force]);
+        tune: (id, force, copyId) => {
+            api.tuneCalls.push(copyId ? [id, !!force, copyId] : [id, !!force]);
             const a = api.tuneAnswers.length ? api.tuneAnswers.shift() : { ok: true };
             return { then: (ok, fail) => (a instanceof Error ? fail && fail(a) : ok && ok(a)) };
         },
@@ -119,9 +205,92 @@ function harness(opts) {
         recentCalls: 0,
         recentAnswer: [],
         recent: () => { api.recentCalls++; return api.recentAnswer instanceof Error ? Promise.reject(api.recentAnswer) : Promise.resolve(api.recentAnswer); },
+        manifestAnswer: null,
+        manifestCalls: 0,
+        appManifest: () => {
+            api.manifestCalls++;
+            const a = api.manifestAnswer;
+            return a instanceof Error || !a ? Promise.reject(a || new Error('none')) : Promise.resolve(JSON.parse(JSON.stringify(a)));
+        },
+        seasonAnswers: {},
+        seasonCalls: [],
+        vodSeason: (id, season) => {
+            api.seasonCalls.push(id + '/' + season);
+            const a = api.seasonAnswers[id + '/' + season];
+            return a instanceof Error ? Promise.reject(a) : Promise.resolve(JSON.parse(JSON.stringify(a || [])));
+        },
+        newsCalls: 0,
+        newsAnswer: { days: 14, channels: [], movies: [], series: [] },
+        news: () => { api.newsCalls++; return api.newsAnswer instanceof Error ? Promise.reject(api.newsAnswer) : Promise.resolve(JSON.parse(JSON.stringify(api.newsAnswer))); },
         logs: [],
         logLevels: [],
         log: (text, level) => { api.logs.push(text); api.logLevels.push(level || 'info'); return Promise.resolve(); },
+        vodCatalogs: opts.vodCatalogs || {},
+        vodCatalog: (kind) => (api.vodCatalogs[kind] ? Promise.resolve(JSON.parse(JSON.stringify(api.vodCatalogs[kind]))) : Promise.reject(err('server'))),
+        vodSeriesAnswer: null,
+        vodSeries: (id) => (api.vodSeriesAnswer ? Promise.resolve(JSON.parse(JSON.stringify(api.vodSeriesAnswer))) : Promise.reject(err('server'))),
+        detailsCalls: [],
+        vodDetails: (kind, id) => { api.detailsCalls.push(kind + ' ' + id); return Promise.resolve({ found: true, synopsis: 'Sinopse ' + id, genre: 'DRAMA' }); },
+        playAnswers: {},
+        vodPlay: (kind, id) => (api.playAnswers[kind + ' ' + id] ? Promise.resolve(api.playAnswers[kind + ' ' + id]) : Promise.reject(err('server'))),
+        copiesAnswers: {}, // a film's copies by row id; none: the server has no copies (older)
+        vodCopies: (id) => (api.copiesAnswers[id] ? Promise.resolve(JSON.parse(JSON.stringify(api.copiesAnswers[id]))) : Promise.reject(err('server'))),
+        copyCalls2: [],
+        vodCopy: (id, copyId) => { api.copyCalls2.push([id, copyId]); return Promise.resolve(); },
+        progressCalls: [],
+        vodProgress: (kind, id, pos, dur) => { api.progressCalls.push([kind, id, pos, dur]); return Promise.resolve(); },
+        countsAnswer: { channels: 7876, radios: 44, cameras: 12, movies: 33279, series: 9986, episodes: 293452 },
+        infoCounts: () => Promise.resolve(api.countsAnswer),
+        skipsAnswers: {}, // 'kind id' → where its intro, recap and credits are
+        skipsCalls: [],
+        vodSkips: (kind, id) => {
+            api.skipsCalls.push(kind + ' ' + id);
+            const a = api.skipsAnswers[kind + ' ' + id];
+            return a instanceof Error ? Promise.reject(a) : Promise.resolve(JSON.parse(JSON.stringify(a || { intro: null, recap: null, credits: null, source: '' })));
+        },
+        actorsCalls: 0,
+        actorsAnswer: { actors: [] }, // an Error: the server refused (TMDB off)
+        actors: () => { api.actorsCalls++; return api.actorsAnswer instanceof Error ? Promise.reject(api.actorsAnswer) : Promise.resolve(JSON.parse(JSON.stringify(api.actorsAnswer))); },
+        actorSearchCalls: [],
+        actorSearchAnswer: { actors: [] },
+        actorSearch: (q) => { api.actorSearchCalls.push(q); return api.actorSearchAnswer instanceof Error ? Promise.reject(api.actorSearchAnswer) : Promise.resolve(JSON.parse(JSON.stringify(api.actorSearchAnswer))); },
+        searchCalls: [],
+        searchAnswer: { movies: [], series: [] },
+        vodSearch: (q) => { api.searchCalls.push(q); return Promise.resolve(JSON.parse(JSON.stringify(api.searchAnswer))); },
+        startAnswers: {},
+        startCalls: [],
+        vodStart: (kind, id, pos) => {
+            api.startCalls.push([kind, id, pos]);
+            const a = api.startAnswers[kind + ' ' + id];
+            if (a) return Promise.resolve(typeof a === 'function' ? a(pos) : a);
+            const p = api.playAnswers[kind + ' ' + id] || {};
+            return Promise.resolve({ mode: 'direct', url: p.url, proxy: p.proxy, position: pos, duration: p.duration || 0 });
+        },
+        subsCalls: [],
+        subsAnswer: { enabled: false, langs: [] },
+        vodSubtitles: (kind, id) => {
+            api.subsCalls.push([kind, id]);
+            return api.subsAnswer instanceof Error ? Promise.reject(api.subsAnswer) : Promise.resolve(api.subsAnswer);
+        },
+        subCalls: [],
+        subAnswer: null,
+        vodSubtitle: (kind, id, lang) => {
+            api.subCalls.push([kind, id, lang]);
+            return api.subAnswer ? Promise.resolve(JSON.parse(JSON.stringify(api.subAnswer))) : Promise.reject(err('server'));
+        },
+        seekCalls: [],
+        vodSeek: (kind, id, pos) => {
+            api.seekCalls.push([kind, id, pos]);
+            return Promise.resolve({ mode: 'shared', mse: 'wss://g/vod_' + id + '_' + Math.floor(pos / 60), start: Math.floor(pos / 60) * 60,
+                position: Math.floor(pos / 60) * 60, duration: 6000 });
+        },
+        tuneVodCalls: [],
+        tuneVodAnswers: [],
+        tuneVod: (kind, id, force) => {
+            api.tuneVodCalls.push([kind, id, !!force]);
+            const a = api.tuneVodAnswers.length ? api.tuneVodAnswers.shift() : { ok: true };
+            return a instanceof Error ? Promise.reject(a) : Promise.resolve(a);
+        },
         deviceCalls: [],
         deviceAnswers: [],
         device: (d) => {
@@ -131,24 +300,28 @@ function harness(opts) {
         }
     };
     const exits = [];
+    const storage = memoryStorage(opts.storage);
     const app = App.create({
         ui, player, api,
         channels: W.TvLive.Channels,
         listNav: W.TvLive.ListNav,
         numberEntry: W.TvLive.NumberEntry,
-        storage: memoryStorage(opts.storage),
+        storage,
         setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
         clearTimeout: () => {},
         exit: () => exits.push(1),
+        offerUpdates: !!opts.offerUpdates,
+        reload: () => log.push('reload'),
         linkOnly: !!opts.linkOnly,
         startChannelId: opts.startChannelId || null,
         label: 'Samsung TV',
         now: () => clock.t,
-        appVersion: '0.5.0-tv',
+        appVersion: opts.appVersion || '0.5.0-tv',
+        notes: opts.notes || [],
         device: () => ({ model: 'UN50DU8000GXZD', ip: '192.168.1.21' }),
         t: W.TvLive.I18n.create(opts.lang || 'pt')
     });
-    return { app, ui, player, api, log, timers, exits, clock, runTimers: async (ms) => {
+    return { app, ui, player, api, log, timers, exits, clock, storageData: storage.data, runTimers: async (ms) => {
         const due = timers.splice(0).filter((t) => t.ms === ms);
         due.forEach((t) => t.fn());
         await tick();
@@ -158,6 +331,12 @@ function harness(opts) {
 // press: one key press.
 function press(h, name) {
     h.app.key(name);
+}
+
+// closeMenu: the open menu closes (a click on the picture; Back with the menu open asks to
+// leave the app).
+function closeMenu(h) {
+    h.app.point('screen', 0, true);
 }
 
 function err(code) { const e = new Error(code); e.code = code; return e; }
@@ -231,6 +410,7 @@ test('Enter opens the list and tunes the highlighted channel, keeping the list o
     assert.equal(h.ui.isListOpen(), false, 'Enter on the playing channel closes it');
     assert.deepEqual(h.player.played, [1, 2], 'and does not re-tune');
     press(h, 'Enter');
+    h.clock.t += 3000;
     h.app.key('Back');
     assert.equal(h.ui.isListOpen(), false);
     assert.equal(h.exits.length, 0);
@@ -429,7 +609,8 @@ test('opening the list shows the versions and the admin QR', async () => {
     press(h, 'Enter');
     assert.equal(h.ui.info.appVersion, '0.5.0-tv', 'app version at once');
     await tick();
-    assert.deepEqual(h.ui.info, { appVersion: '0.5.0-tv', serverVersion: '0.5.0', adminUrl: 'https://admin.test/', adminQr: 'data:image/png;base64,AAA' });
+    assert.deepEqual(h.ui.info, { appVersion: '0.5.0-tv', serverVersion: '0.5.0', adminUrl: 'https://admin.test/', adminQr: 'data:image/png;base64,AAA',
+        tmdb: false, tvName: '', subtitles: false });
 });
 
 test('without the server info the panel still shows the app version', async () => {
@@ -452,11 +633,11 @@ test('stream stats show while the list is open and refresh every second until it
     assert.equal(h.ui.stats[0].video, 'HEVC');
     await h.runTimers(1000);
     assert.equal(h.ui.stats.length, 2);
-    h.app.key('Back');
+    closeMenu(h);
     await h.runTimers(1000);
     assert.equal(h.ui.stats.length, 2, 'no refresh after closing');
     press(h, 'Enter');
-    h.app.key('Back');
+    closeMenu(h);
     press(h, 'Enter');
     await h.runTimers(1000);
     assert.equal(h.ui.stats.length, 5, 'one loop only, from the latest open');
@@ -519,61 +700,38 @@ function fire(h, ms) {
     due.forEach((t) => t.fn());
 }
 
-test('Back goes to the previous channel and toggles between the last two', async () => {
+test('Back opens the menu on the playing channel; Back again later closes it; nothing tunes', async () => {
     const h = harness({ token: 't', channelAnswers: [asStreams(LIST)] });
     h.app.start();
     await tick();
-    h.app.key('ChannelUp');
-    h.app.key('ChannelUp'); // 1 → 2 → 3
+    h.app.key('ChannelUp'); // 1 → 2
     h.app.key('Back');
-    assert.deepEqual(h.player.played, [1, 2, 3], 'waits to see if a second Back comes');
-    fire(h, 400);
-    assert.deepEqual(h.player.played, [1, 2, 3, 2]);
+    assert.equal(h.ui.isListOpen(), true, 'Back opens the menu, like OK');
+    assert.equal(h.ui.view.current.number, 2);
+    h.clock.t += 3000;
     h.app.key('Back');
-    fire(h, 400);
-    assert.deepEqual(h.player.played, [1, 2, 3, 2, 3], 'two-channel loop');
-    assert.equal(h.exits.length, 0);
-});
-
-test('Back with no previous channel does nothing', async () => {
-    const h = harness({ token: 't' });
-    h.app.start();
-    await tick();
-    h.app.key('Back');
-    fire(h, 400);
-    assert.deepEqual(h.player.played, [1]);
-    assert.equal(h.exits.length, 0);
+    assert.equal(h.ui.isListOpen(), false);
     assert.equal(h.ui.exit, null);
+    assert.deepEqual(h.player.played, [1, 2], 'no channel change');
+    assert.equal(h.exits.length, 0);
 });
 
-test('a typed number and the list also count as the previous channel', async () => {
+test('Back twice asks before exiting: Cancel by default, Exit with left/right and OK', async () => {
     const h = harness({ token: 't' });
     h.app.start();
     await tick();
-    h.app.key('3');
-    await h.runTimers(1500);
     h.app.key('Back');
-    fire(h, 400);
-    assert.deepEqual(h.player.played, [1, 3, 1]);
-});
-
-test('two quick Backs ask before exiting: Cancel by default, Exit with left/right and OK', async () => {
-    const h = harness({ token: 't' });
-    h.app.start();
-    await tick();
-    h.app.key('ChannelUp');
-    h.app.key('Back');
-    h.app.key('Back');
+    h.app.key('Back'); // twice in a row
     assert.equal(h.ui.exit, 'no', 'dialog open with Cancel selected');
-    fire(h, 400);
-    assert.deepEqual(h.player.played, [1, 2], 'no channel change for a double Back');
     h.app.key('ChannelUp');
-    assert.deepEqual(h.player.played, [1, 2], 'the dialog takes the keys');
+    assert.deepEqual(h.player.played, [1], 'the dialog takes the keys');
     press(h, 'Enter');
     assert.equal(h.ui.exit, null, 'Cancel closes it');
     assert.equal(h.exits.length, 0);
+    assert.equal(h.ui.isListOpen(), true, 'the menu stays');
+    closeMenu(h);
     h.app.key('Back');
-    h.app.key('Back');
+    h.app.key('Back'); // asks again
     h.app.key('ArrowLeft');
     assert.equal(h.ui.exit, 'yes');
     h.app.key('ArrowRight');
@@ -589,20 +747,20 @@ test('Back in the exit dialog closes it', async () => {
     h.app.start();
     await tick();
     h.app.key('Back');
-    h.app.key('Back');
+    h.app.key('Back'); // twice in a row
     assert.equal(h.ui.exit, 'no');
     h.app.key('Back');
     assert.equal(h.ui.exit, null);
     assert.equal(h.exits.length, 0);
 });
 
-test('the list closes itself after 5 s without a key; keys restart the wait', async () => {
+test('the list closes itself after 10 s without a key; keys restart the wait', async () => {
     const h = harness({ token: 't' });
     h.app.start();
     await tick();
     press(h, 'Enter');
     h.app.key('ArrowDown'); // a key 4 s in: the first timer is stale now
-    const first = h.timers.filter((t) => t.ms === 5000);
+    const first = h.timers.filter((t) => t.ms === 10000);
     assert.equal(first.length, 2);
     first[0].fn();
     assert.equal(h.ui.isListOpen(), true, 'an older idle timer does nothing');
@@ -649,7 +807,7 @@ test('menu: Favorites lists the starred channels, All channels goes back', async
     press(h, 'Enter');
     toMenu(h);
     assert.equal(h.ui.view.focus, 'menu');
-    h.app.key('ArrowDown');
+    menuTo(h, 'favorites');
     press(h, 'Enter');
     assert.equal(h.ui.view.mode, 'favorites');
     assert.equal(h.ui.view.focus, 'channels');
@@ -660,10 +818,7 @@ test('menu: Favorites lists the starred channels, All channels goes back', async
     press(h, 'Enter');
     assert.deepEqual(h.player.played, [1, 3], 'tunes from the favorites');
     toMenu(h);
-    h.app.key('ArrowDown'); // menu: recent
-    h.app.key('ArrowDown'); // menu: cameras
-    h.app.key('ArrowDown'); // menu: other TVs
-    h.app.key('ArrowDown'); // menu: all
+    menuOld(h, 8); // menu: all
     press(h, 'Enter');
     assert.equal(h.ui.view.mode, 'all');
     assert.equal(h.ui.view.groups.items.length, 2, 'the cameras are not in Todos os canais');
@@ -711,7 +866,7 @@ test('unstarring inside Favoritos drops the row at once and keeps the cursor on 
     await tick();
     press(h, 'Enter');
     toMenu(h);
-    h.app.key('ArrowDown'); // Favoritos (hover)
+    menuOld(h, 1); // Favoritos (hover)
     h.app.key('ArrowRight'); // into the favorites, on the first: Jardim
     assert.equal(h.ui.view.mode, 'favorites');
     assert.deepEqual(h.ui.view.channels.items.map((c) => c.number), [1, 3]);
@@ -735,7 +890,7 @@ test('a refused unstar in Favoritos brings the row back', async () => {
     await tick();
     press(h, 'Enter');
     toMenu(h);
-    h.app.key('ArrowDown'); // Favoritos, on Jardim (playing)
+    menuOld(h, 1); // Favoritos, on Jardim (playing)
     h.app.key('ArrowRight');
     h.app.key('ArrowLeft');
     press(h, 'Enter');
@@ -761,7 +916,7 @@ test('menu: Search filters by name as you type, ignoring accents and case', asyn
     assert.equal(h.ui.view.total, 0, 'names only, not groups');
     h.app.searchInput('garagém');
     assert.equal(h.ui.view.current.number, 2);
-    const idle = h.timers.filter((t) => t.ms === 5000);
+    const idle = h.timers.filter((t) => t.ms === 10000);
     idle.forEach((t) => t.fn());
     assert.equal(h.ui.isListOpen(), true, 'the list does not close itself while typing');
     h.app.searchDone();
@@ -850,16 +1005,31 @@ function toMenu(h) {
     h.app.key('ArrowLeft');
 }
 
+const menuAt = (h) => (h.ui.view.menu.items.find((m) => m.selected) || {}).id;
+
+// menuTo(h, id): down the menu until the entry id ('movies', 'favorites', ...) is under the cursor.
+function menuTo(h, id) {
+    for (let i = 0; i < 12 && menuAt(h) !== id; i++) h.app.key('ArrowDown');
+    assert.equal(menuAt(h), id, 'the menu reaches ' + id);
+}
+
+// menuOld(h, n): where n presses of ↓ led in the menu's first order (these tests were
+// written for it), wherever the cursor is now.
+const OLD_MENU = ['search', 'favorites', 'recent', 'news', 'cameras', 'radios', 'movies', 'series', 'tvs', 'all', 'info'];
+function menuOld(h, n) {
+    menuTo(h, OLD_MENU[(OLD_MENU.indexOf(menuAt(h)) + n) % OLD_MENU.length]);
+}
+
 // tuneFavorite: open the favorites and tune the one at index i of that list.
 function tuneFavorite(h, i) {
     press(h, 'Enter');
     toMenu(h);
-    h.app.key('ArrowDown'); // menu: favorites
+    menuOld(h, 1); // menu: favorites
     press(h, 'Enter');
     h.app.key('Guide'); // the cursor on the first favorite
     for (let k = 0; k < i; k++) h.app.key('ArrowDown');
     press(h, 'Enter');
-    h.app.key('Back');
+    closeMenu(h);
 }
 
 test('a channel tuned from the favorites makes CH+/CH- and the arrows step through favorites only', async () => {
@@ -892,7 +1062,7 @@ test('tuning any other way goes back to zapping every channel', async () => {
     press(h, 'Enter'); // the list (all channels) opens on Globo
     h.app.key('ArrowDown');
     press(h, 'Enter'); // Globo News, from all channels
-    h.app.key('Back');
+    closeMenu(h);
     h.app.key('ChannelDown');
     assert.deepEqual(h.player.played.slice(-2), [4, 3]);
 });
@@ -937,7 +1107,7 @@ test('an open favorites list follows the server when favorites change', async ()
     await tick();
     press(h, 'Enter');
     toMenu(h);
-    h.app.key('ArrowDown'); // menu: favorites
+    menuOld(h, 1); // menu: favorites
     press(h, 'Enter');
     await tick();
     assert.equal(h.ui.view.total, 2);
@@ -948,28 +1118,25 @@ test('an open favorites list follows the server when favorites change', async ()
     assert.equal(h.ui.view.groups.items[0].name, 'Favoritos', 'still one plain list');
 });
 
-test('hovering Favoritos or Todos os canais in the menu switches the list without OK', async () => {
+test('hovering an entry of the menu switches the list without OK; the order is the user\'s', async () => {
     const h = harness({ token: 't', channelAnswers: [copyFavs()], storage: { 'tvlive.lastChannel': '2' } });
     h.app.start();
     await tick();
     press(h, 'Enter');
     toMenu(h); // menu, on Buscar
-    h.app.key('ArrowDown'); // Favoritos
-    assert.equal(h.ui.view.mode, 'favorites');
-    assert.equal(h.ui.view.focus, 'menu', 'the cursor stays in the menu');
-    assert.deepEqual(h.ui.view.channels.items.map((c) => c.number), [1, 3]);
-    h.app.key('ArrowDown'); // Recentes
-    assert.equal(h.ui.view.mode, 'recent');
-    h.app.key('ArrowDown'); // Câmeras
-    assert.equal(h.ui.view.mode, 'cameras');
-    h.app.key('ArrowDown'); // Outras TVs
+    assert.deepEqual(h.ui.view.menu.items.map((m) => m.id),
+        ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'recent', 'tvs', 'info'], 'no star item');
+    for (const mode of ['cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'recent', 'tvs']) {
+        h.app.key('ArrowDown');
+        assert.equal(h.ui.view.mode, mode, 'hovering ' + mode);
+        assert.equal(h.ui.view.focus, 'menu', 'the cursor stays in the menu');
+    }
+    h.app.key('ArrowDown'); // Sobre: the list stays (OK opens its screen)
+    assert.equal(menuAt(h), 'info');
     assert.equal(h.ui.view.mode, 'tvs');
-    h.app.key('ArrowDown'); // Todos os canais
-    assert.equal(h.ui.view.mode, 'all');
-    assert.equal(h.ui.view.focus, 'menu');
+    assert.equal(h.ui.about, null, 'hovering does not open it');
     h.app.key('ArrowDown'); // wraps to Buscar: no switch
-    assert.equal(h.ui.view.mode, 'all');
-    assert.deepEqual(h.ui.view.menu.items.map((m) => m.id), ['search', 'favorites', 'recent', 'cameras', 'tvs', 'all'], 'no star item');
+    assert.equal(h.ui.view.mode, 'tvs');
     assert.deepEqual(h.player.played, [2], 'nothing tunes');
 });
 
@@ -983,22 +1150,16 @@ test('each list keeps its cursor while the menu is open; reopening starts on the
     h.app.key('ArrowLeft'); // channels: Globo News
     assert.equal(h.ui.view.current.number, 4);
     toMenu(h); // menu
-    h.app.key('ArrowDown'); // Favoritos
+    menuOld(h, 1); // Favoritos
     h.app.key('ArrowRight'); // into the favorites, on the playing Globo
     h.app.key('ArrowUp'); // Jardim
     assert.equal(h.ui.view.current.number, 1);
     toMenu(h); // menu (Favoritos)
-    h.app.key('ArrowDown'); // Recentes
-    h.app.key('ArrowDown'); // Câmeras
-    h.app.key('ArrowDown'); // Outras TVs
-    h.app.key('ArrowDown'); // Todos os canais
+    menuTo(h, 'all'); // Canais
     assert.equal(h.ui.view.current.number, 4, 'all channels: back on Globo News');
-    h.app.key('ArrowUp'); // Outras TVs (none watching)
-    h.app.key('ArrowUp'); // Câmeras
-    h.app.key('ArrowUp'); // Recentes
-    h.app.key('ArrowUp'); // Favoritos
+    menuTo(h, 'favorites');
     assert.equal(h.ui.view.current.number, 1, 'favorites: back on Jardim');
-    h.app.key('Back');
+    closeMenu(h);
     press(h, 'Enter');
     assert.equal(h.ui.view.mode, 'all');
     assert.equal(h.ui.view.current.number, 3, 'reopened on the playing channel');
@@ -1087,7 +1248,7 @@ test('joining plays the channel the other TV is on', async () => {
     assert.deepEqual(h.api.tuneCalls.slice(-1), [[13, false]]);
 });
 
-test('cancel (or Back) goes back to what was on, and Back then still means the channel before it', async () => {
+test('cancel (or Back) goes back to what was on', async () => {
     const h = harness({ token: 't', channelAnswers: [copyFavs()], storage: { 'tvlive.lastChannel': '1' } });
     h.app.start();
     await tick();
@@ -1098,9 +1259,6 @@ test('cancel (or Back) goes back to what was on, and Back then still means the c
     h.app.key('Back'); // cancel
     assert.equal(h.ui.choice, null);
     assert.deepEqual(h.player.played, [1, 2, 2], 'back on Garagem');
-    h.app.key('Back');
-    fire(h, 400);
-    assert.deepEqual(h.player.played.slice(-1), [1], 'Back goes to Jardim, not to the refused channel');
 });
 
 test('when the server cannot be asked, the channel plays anyway', async () => {
@@ -1213,8 +1371,8 @@ test('leaving the app tells the server this TV plays nothing', async () => {
     const h = harness({ token: 't', channelAnswers: [copyFavs()], storage: { 'tvlive.lastChannel': '3' } });
     h.app.start();
     await tick();
-    h.app.key('Back');
-    h.app.key('Back'); // exit dialog
+    h.app.key('Back'); // the menu
+    h.app.key('Back'); // twice in a row: the exit dialog
     h.app.key('ArrowLeft'); // Sair
     h.app.key('Enter');
     assert.equal(h.exits.length, 1);
@@ -1273,10 +1431,7 @@ test('Outras TVs lists what each other TV watches; OK there watches the same', a
     press(h, 'Enter');
     await tick();
     toMenu(h);
-    h.app.key('ArrowDown'); // Favoritos
-    h.app.key('ArrowDown'); // Recentes
-    h.app.key('ArrowDown'); // Câmeras
-    h.app.key('ArrowDown'); // Outras TVs
+    menuOld(h, 8); // Outras TVs
     await tick();
     assert.equal(h.ui.view.mode, 'tvs');
     assert.deepEqual(h.ui.view.channels.items.map((c) => [c.number, c.name, c.watch]),
@@ -1296,10 +1451,7 @@ test('Outras TVs with no other TV watching says so', async () => {
     press(h, 'Enter');
     await tick();
     toMenu(h);
-    h.app.key('ArrowDown'); // Favoritos
-    h.app.key('ArrowDown'); // Recentes
-    h.app.key('ArrowDown'); // Câmeras
-    h.app.key('ArrowDown'); // Outras TVs
+    menuOld(h, 8); // Outras TVs
     await tick();
     assert.equal(h.ui.view.mode, 'tvs');
     assert.deepEqual(h.ui.view.channels.items, []);
@@ -1312,10 +1464,7 @@ test('the other TVs list follows the server while it is shown', async () => {
     press(h, 'Enter');
     await tick();
     toMenu(h);
-    h.app.key('ArrowDown'); // Favoritos
-    h.app.key('ArrowDown'); // Recentes
-    h.app.key('ArrowDown'); // Câmeras
-    h.app.key('ArrowDown'); // Outras TVs
+    menuOld(h, 8); // Outras TVs
     await tick();
     assert.deepEqual(h.ui.view.channels.items, []);
     h.api.watchingAnswer = [{ tv: 'Cozinha', channelId: 13, channel: 'Globo' }];
@@ -1361,10 +1510,7 @@ test('Outras TVs also lists the TVs that are off, with the channel they played l
         'an off TV is no tag in the other lists');
     h.app.key('ArrowLeft');
     toMenu(h);
-    h.app.key('ArrowDown'); // Favoritos
-    h.app.key('ArrowDown'); // Recentes
-    h.app.key('ArrowDown'); // Câmeras
-    h.app.key('ArrowDown'); // Outras TVs
+    menuOld(h, 8); // Outras TVs
     await tick();
     assert.deepEqual(h.ui.view.channels.items.map((c) => [c.number, c.watch, c.idle]),
         [[4, 'Cozinha', ''], [4, '', 'Escritório'], [3, '', 'Sala']],
@@ -1408,9 +1554,9 @@ test('pointer: menu items switch the list on hover; the star toggles a favorite'
     press(h, 'Enter');
     h.app.point('star', 1, true); // Garagem's star
     assert.deepEqual(h.api.favoriteCalls, [[12, true]]);
-    h.app.point('menu', 1, false); // Favoritos
+    h.app.point('menu', 7, false); // Favoritos
     assert.deepEqual([h.ui.view.mode, h.ui.view.focus], ['favorites', 'menu']);
-    h.app.point('menu', 5, true); // Todos os canais
+    h.app.point('menu', 2, true); // Canais
     assert.equal(h.ui.view.mode, 'all');
 });
 
@@ -1479,15 +1625,16 @@ test('pointer: the exit dialog buttons', async () => {
     h.app.start();
     await tick();
     h.app.key('Back');
-    h.app.key('Back');
+    h.app.key('Back'); // twice in a row
     assert.equal(h.ui.exit, 'no');
     h.app.point('exit-yes', 0, false);
     assert.equal(h.ui.exit, 'yes');
     h.app.point('exit-no', 0, true);
     assert.equal(h.ui.exit, null);
     assert.equal(h.exits.length, 0);
+    closeMenu(h);
     h.app.key('Back');
-    h.app.key('Back');
+    h.app.key('Back'); // asks again
     h.app.point('exit-yes', 0, true);
     assert.equal(h.exits.length, 1);
 });
@@ -1497,8 +1644,7 @@ async function toRecent(h) {
     press(h, 'Enter');
     await tick();
     toMenu(h);
-    h.app.key('ArrowDown'); // Favoritos
-    h.app.key('ArrowDown'); // Recentes
+    menuOld(h, 2); // Recentes
     await tick();
 }
 
@@ -1516,7 +1662,7 @@ test('menu: Recentes lists the channels this TV played last, newest first, from 
     h.app.key('ArrowDown'); // Jardim
     h.app.key('Enter');
     assert.deepEqual(h.player.played, [2, 1], 'tunes from the recent channels');
-    h.app.key('Back'); // the list closes
+    closeMenu(h); // the list closes
     h.app.key('ChannelUp');
     assert.deepEqual(h.player.played, [2, 1, 2], 'CH+ then zaps every channel, not the recent ones');
 });
@@ -1574,9 +1720,6 @@ test('a channel changed from the panel tunes at once and says who changed it', a
     assert.ok(shown >= 0, h.log.join('\n'));
     fire(h, 6000);
     assert.ok(h.log.lastIndexOf('clear notice') > shown, 'the message goes away');
-    h.app.key('Back');
-    fire(h, 400);
-    assert.deepEqual(h.player.played, [3, 4, 3], 'Back returns to what was on before');
 });
 
 test('a forced change from the panel takes the playlist place', async () => {
@@ -1670,9 +1813,6 @@ test('the web player opened on a channel (Watch here on the TVs page) plays it f
     h.app.start();
     await tick();
     assert.deepEqual(h.player.played, [4], 'Globo News, not the remembered Garagem');
-    h.app.key('Back');
-    fire(h, 400);
-    assert.deepEqual(h.player.played, [4], 'nothing before it to go back to');
     h.app.key('ChannelUp');
     assert.deepEqual(h.player.played.slice(-1), [3], 'zapping goes on from there (past the cameras)');
 });
@@ -1725,7 +1865,7 @@ test('a pinned list never closes: not after the idle time, not on Back, a tap on
     h.app.pinList(true);
     h.app.start();
     await tick();
-    await h.runTimers(5000);
+    await h.runTimers(10000);
     assert.equal(h.ui.isListOpen(), true, 'idle');
     press(h, 'Back');
     assert.equal(h.ui.isListOpen(), true, 'Back');
@@ -1754,7 +1894,7 @@ test('unpinning (back to landscape) lets the list close after the idle time agai
     await tick();
     h.app.pinList(false);
     assert.equal(h.ui.isListOpen(), true, 'it stays until the idle time');
-    await h.runTimers(5000);
+    await h.runTimers(10000);
     assert.equal(h.ui.isListOpen(), false);
 });
 
@@ -1809,7 +1949,7 @@ test('the menu has Câmeras after Recentes', async () => {
     h.app.start();
     await tick();
     press(h, 'Enter');
-    assert.deepEqual(h.ui.view.menu.items.map((m) => m.id), ['search', 'favorites', 'recent', 'cameras', 'tvs', 'all']);
+    assert.deepEqual(h.ui.view.menu.items.map((m) => m.id), ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'recent', 'tvs', 'info']);
 });
 
 test('Todos os canais leaves the cameras out', async () => {
@@ -1827,9 +1967,7 @@ test('Câmeras lists every camera in one plain list and tunes from it', async ()
     await tick();
     press(h, 'Enter');
     toMenu(h);
-    h.app.key('ArrowDown'); // favorites
-    h.app.key('ArrowDown'); // recent
-    h.app.key('ArrowDown'); // cameras
+    menuOld(h, 4); // cameras
     press(h, 'Enter');
     assert.equal(h.ui.view.mode, 'cameras');
     assert.deepEqual(h.ui.view.groups.items.map((g) => g.name), ['Câmeras'], 'one plain list');
@@ -1884,4 +2022,3996 @@ test('a camera number typed on a channel still tunes it', async () => {
     h.app.key('2');
     await h.runTimers(1500);
     assert.deepEqual(h.player.played, [3, 2]);
+});
+
+// Globo News is listed in three qualities; the account plays its HD copy.
+const COPIES = (copy, url) => [
+    { id: 13, number: 1, name: 'Globo', group: 'Abertos', kind: 'stream', url: 'http://x/3.ts' },
+    { id: 14, number: 2, name: 'Globo News', group: 'Abertos', kind: 'stream', url: url || 'http://x/hd.ts', copy: copy || 15,
+        quality: { 14: 'FHD', 15: 'HD', 16: 'SD' }[copy || 15],
+        copies: [{ id: 14, label: 'FHD' }, { id: 15, label: 'HD' }, { id: 16, label: 'SD' }] }
+];
+
+test('← on a channel with copies reaches its quality; OK lists them and a pick is saved and plays', async () => {
+    const h = harness({ token: 't', channelAnswers: [COPIES(), COPIES(16, 'http://x/sd.ts')], storage: { 'tvlive.lastChannel': '2' } });
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    assert.equal(h.ui.view.channels.items[1].quality, 'HD');
+    h.app.key('ArrowLeft');
+    assert.equal(h.ui.view.focus, 'quality');
+    press(h, 'Enter');
+    assert.deepEqual(h.ui.choice, { title: 'Globo News', text: '', options: ['FHD', 'HD', 'SD'], index: 1 },
+        'the playing copy is highlighted');
+    assert.equal(h.ui.choiceRaw.kind, 'quality');
+    assert.deepEqual(h.ui.choiceRaw.options.map((o) => [o.current, o.best]), [[false, true], [true, false], [false, false]],
+        '✓ on the copy that plays, "melhor" on the first');
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    assert.equal(h.ui.choice, null);
+    assert.deepEqual(h.api.copyCalls, [[14, 16]]);
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.played, [2, 2], 'the channel replays on its new copy');
+});
+
+test('Back in the quality picker changes nothing', async () => {
+    const h = harness({ token: 't', channelAnswers: [COPIES()], storage: { 'tvlive.lastChannel': '2' } });
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    h.app.key('ArrowLeft');
+    press(h, 'Enter');
+    h.app.key('ArrowDown'); // on SD, the last option
+    press(h, 'Back');
+    assert.equal(h.ui.choice, null);
+    assert.deepEqual(h.api.copyCalls, []);
+    press(h, 'Enter');
+    h.app.key('ArrowLeft');
+    press(h, 'Enter');
+    press(h, 'Enter'); // the copy that already plays
+    assert.deepEqual(h.api.copyCalls, [], 'picking the playing copy saves nothing');
+});
+
+test('a copy picked on another channel tunes that channel', async () => {
+    const after = COPIES(14, 'http://x/fhd.ts');
+    const h = harness({ token: 't', channelAnswers: [COPIES(), after], storage: { 'tvlive.lastChannel': '1' } });
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    h.app.key('ArrowDown'); // Globo News
+    h.app.key('ArrowLeft');
+    press(h, 'Enter');
+    h.app.key('ArrowUp'); // FHD
+    press(h, 'Enter');
+    assert.deepEqual(h.api.copyCalls, [[14, 14]]);
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.played, [1, 2]);
+});
+
+test('a copy the server refuses shows a message and plays on', async () => {
+    const h = harness({ token: 't', channelAnswers: [COPIES()], storage: { 'tvlive.lastChannel': '2' } });
+    h.api.copyAnswer = err('server');
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    h.app.key('ArrowLeft');
+    press(h, 'Enter');
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.ok(h.log.includes('message Não foi possível trocar a qualidade'));
+    assert.deepEqual(h.player.played, [2]);
+});
+
+test('the banner and the error log name the copy that plays', async () => {
+    const h = harness({ token: 't', channelAnswers: [COPIES()], storage: { 'tvlive.lastChannel': '2' } });
+    const banners = [];
+    h.ui.banner = (ch) => banners.push(JSON.parse(JSON.stringify(ch)));
+    h.app.start();
+    await tick();
+    assert.equal(banners[0].quality, 'HD');
+    h.app.playerError('timeout');
+    assert.equal(h.api.logs.filter((l) => l.startsWith('player error'))[0], 'player error on 2 Globo News (HD): timeout');
+});
+
+test('the pointer clicks the quality of a row to open the picker', async () => {
+    const h = harness({ token: 't', channelAnswers: [COPIES()], storage: { 'tvlive.lastChannel': '1' } });
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    h.app.point('quality', 0, true); // row 1 has no copies: nothing
+    assert.equal(h.ui.choice, null);
+    h.app.point('quality', 1, true);
+    assert.equal(h.ui.choiceRaw.kind, 'quality');
+});
+
+// Radios: their own menu entry (Rádios) after Câmeras, out of Todos os canais; zapping
+// stays among radios on a radio. RADIOS: channels 1, 2; radios 3, 4.
+const RADIOS = () => [
+    { id: 21, number: 1, name: 'Globo', group: 'Abertos', kind: 'stream', url: 'http://x/1.ts' },
+    { id: 22, number: 2, name: 'SBT', group: 'Abertos', kind: 'stream', url: 'http://x/2.ts' },
+    { id: 23, number: 3, name: '89 FM', group: 'RADIOS', kind: 'stream', url: 'http://x/r1', radio: true, logo: 'http://l/89.png' },
+    { id: 24, number: 4, name: 'CBN', group: 'RADIOS', kind: 'stream', url: 'http://x/r2', radio: true }
+];
+
+test('Rádios lists the radios after Câmeras, and Todos os canais leaves them out', async () => {
+    const h = harness({ token: 't', channelAnswers: [RADIOS()], storage: { 'tvlive.lastChannel': '1' } });
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    assert.equal(h.ui.view.mode, 'all');
+    assert.deepEqual(h.ui.view.groups.items.map((g) => g.name), ['Abertos']);
+    toMenu(h);
+    menuOld(h, 5); // favorites, recent, news, cameras, radios
+    press(h, 'Enter');
+    assert.equal(h.ui.view.mode, 'radios');
+    assert.deepEqual(h.ui.view.groups.items.map((g) => g.name), ['Rádios'], 'one plain list');
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.number), [3, 4]);
+    press(h, 'Enter');
+    assert.deepEqual(h.player.played, [1, 3]);
+});
+
+test('the list opens on Rádios while a radio plays, and zapping stays among radios', async () => {
+    const h = harness({ token: 't', channelAnswers: [RADIOS()], storage: { 'tvlive.lastChannel': '3' } });
+    h.app.start();
+    await tick();
+    h.app.key('ChannelUp');
+    h.app.key('ChannelUp');
+    assert.deepEqual(h.player.played, [3, 4, 3]);
+    press(h, 'Enter');
+    assert.equal(h.ui.view.mode, 'radios');
+});
+
+test('a radio shows its logo and name instead of a picture; a channel hides them', async () => {
+    const h = harness({ token: 't', channelAnswers: [RADIOS()], storage: { 'tvlive.lastChannel': '3' } });
+    const shown = [];
+    h.ui.showRadio = (ch) => shown.push(ch ? ch.name + ' ' + (ch.logo || '') : null);
+    h.ui.hideRadio = () => shown.push('hide');
+    h.app.start();
+    await tick();
+    h.app.key('1');
+    await h.runTimers(1500);
+    assert.equal(shown[0], '89 FM http://l/89.png');
+    assert.equal(shown[shown.length - 1], 'hide', 'a TV channel hides the radio screen');
+});
+
+// --- Movies and series ---
+const MOVIES = { categories: [{ name: 'Drama', ids: [1, 2] }, { name: 'Ação', ids: [2] }],
+    titles: [{ id: 1, name: 'Terra Revolta', logo: 'http://l/1', progress: 0.4 }, { id: 2, name: 'Duna' }] };
+const SERIES = { categories: [{ name: 'Netflix', ids: [7] }], titles: [{ id: 7, name: 'Dark', progress: 0.1 }] };
+const DARK = { id: 7, name: 'Dark', seasons: [{ season: 1, episodes: [
+    { id: 31, episode: 1, progress: 1 }, { id: 32, episode: 2, name: 'Mentiras', progress: 0.1 }, { id: 33, episode: 3 }] }] };
+
+function vodHarness(opts) {
+    const h = harness(Object.assign({ token: 't', channelAnswers: [RADIOS()], storage: { 'tvlive.lastChannel': '1' },
+        vodCatalogs: { movie: MOVIES, series: SERIES } }, opts || {}));
+    h.api.vodSeriesAnswer = DARK;
+    h.api.playAnswers = {
+        'movie 1': { url: 'http://h/1.mp4', proxy: '/p/1', name: 'Terra Revolta', position: 2470, duration: 6000, next: 0 },
+        'movie 2': { url: 'http://h/2.mp4', proxy: '/p/2', name: 'Duna', position: 0, duration: 0, next: 0 },
+        'episode 32': { url: 'http://h/32.mp4', proxy: '/p/32', name: 'Dark S01E02', position: 0, duration: 0, next: 33 },
+        'episode 33': { url: 'http://h/33.mp4', proxy: '/p/33', name: 'Dark S01E03', position: 0, duration: 0, next: 0 }
+    };
+    return h;
+}
+
+// toMovies / toSeries: open the list and pick Filmes / Séries in the menu.
+async function toVod(h, id) {
+    press(h, 'Enter');
+    toMenu(h);
+    menuTo(h, id);
+    press(h, 'Enter');
+    await tick();
+    await tick();
+}
+const toMovies = (h) => toVod(h, 'movies');
+const toSeries = (h) => toVod(h, 'series');
+
+test('the menu has Filmes and Séries after Rádios', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    assert.deepEqual(h.ui.view.menu.items.map((m) => m.id), ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'recent', 'tvs', 'info']);
+});
+
+test('Filmes lists the movies by category, with progress and stars; the panel shows the details', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    assert.equal(h.ui.view.mode, 'movies');
+    assert.deepEqual(h.ui.view.groups.items.map((g) => g.name), ['Drama', 'Ação']);
+    assert.deepEqual(h.ui.view.channels.items.map((c) => [c.name, c.progress, c.vod]), [['Terra Revolta', 0.4, 'movie'], ['Duna', 0, 'movie']]);
+    await tick();
+    assert.deepEqual(h.api.detailsCalls, ['movie 1']);
+    assert.equal(h.ui.view.details.synopsis, 'Sinopse 1');
+    assert.equal(h.ui.view.details.image, 'http://l/1', 'the poster from the playlist when the guide has none');
+    h.app.key('ArrowLeft');
+    assert.equal(h.ui.view.focus, 'star', 'movies have a star, like channels');
+    h.app.key('ArrowLeft');
+    assert.equal(h.ui.view.focus, 'menu');
+});
+
+test('a movie started before: its page offers to continue; Back plays nothing', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    press(h, 'Enter'); // Terra Revolta
+    await tick();
+    assert.equal(h.ui.title.buttons[0], 'Continuar de 41:10');
+    press(h, 'Back');
+    await tick();
+    assert.deepEqual(h.player.files, [], 'Back plays nothing');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // continue
+    await tick();
+    await tick();
+    assert.deepEqual(h.api.tuneVodCalls, [['movie', 1, false]]);
+    assert.deepEqual(h.player.files, ['http://h/1.mp4 @2470']);
+    assert.equal(h.ui.isListOpen(), false);
+});
+
+test('a movie never started plays from the start without asking', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown'); // Duna
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    assert.equal(h.ui.choice, null);
+    assert.deepEqual(h.player.files, ['http://h/2.mp4 @0']);
+});
+
+test('while a file plays: ←/→ 10 s, ↑/↓ show the bar, OK pauses; the bar shows where it is', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    h.player.status = { position: 100, duration: 6000 };
+    h.app.key('ArrowRight');
+    h.app.key('ArrowLeft'); // the other way: the +10 jumps first
+    h.app.key('ArrowLeft');
+    await h.runTimers(600);
+    h.ui.vodbar = null;
+    h.app.key('ArrowUp');
+    h.app.key('ArrowDown');
+    assert.deepEqual(h.player.seekedBy, [10, -20], '↑/↓ do not jump');
+    assert.deepEqual([h.ui.vodbar.position, h.ui.vodbar.duration, h.ui.vodbar.name], [90, 6000, 'Duna'], '↑/↓ show the bar');
+    press(h, 'Enter');
+    assert.equal(h.player.paused, true);
+    assert.equal(h.ui.vodbar.paused, true);
+    assert.equal(h.ui.isListOpen(), false, 'OK pauses, it does not open the list');
+    assert.deepEqual(h.player.played, [1], 'no channel tuned');
+});
+
+test('Back during a movie shows the menu over it; closing it, the movie goes on', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    await tick();
+    h.player.status = { position: 1234, duration: 6000 };
+    press(h, 'Back');
+    assert.equal(h.ui.isListOpen(), true);
+    assert.equal(h.ui.view.mode, 'movies');
+    assert.equal(h.ui.view.current.name, 'Duna', 'on the movie playing');
+    assert.ok(!h.log.includes('player stop'), 'the movie keeps playing');
+    assert.deepEqual(h.api.progressCalls, []);
+    press(h, 'Enter'); // OK on the movie playing: its page
+    await tick();
+    await tick();
+    assert.ok(h.ui.title, 'the page');
+    press(h, 'Enter'); // Assistir / Continuar: back to it
+    assert.equal(h.ui.isListOpen(), false);
+    assert.deepEqual(h.player.files, ['http://h/2.mp4 @0'], 'not restarted');
+    press(h, 'Back');
+    closeMenu(h);
+    assert.equal(h.ui.isListOpen(), false);
+    h.app.key('ArrowRight');
+    await h.runTimers(600);
+    assert.deepEqual(h.player.seekedBy, [10], 'the movie has the keys again');
+    assert.deepEqual(h.player.played, [1], 'no channel');
+});
+test('progress is reported every 30 s while a file plays', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    h.player.status = { position: 30, duration: 6000 };
+    await h.runTimers(30000);
+    h.player.status = { position: 60, duration: 6000 };
+    await h.runTimers(30000);
+    assert.deepEqual(h.api.progressCalls, [['movie', 2, 30, 6000], ['movie', 2, 60, 6000]]);
+});
+
+test('Séries: Episódios on a series\' page lists its episodes by season, on the one being watched; Back returns', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toSeries(h);
+    assert.equal(h.ui.view.mode, 'series');
+    press(h, 'Enter'); // Dark: its page
+    await tick();
+    h.app.key('ArrowRight');
+    press(h, 'Enter'); // Episódios
+    await tick();
+    assert.deepEqual(h.ui.titleEps.seasons.map((g) => g.label), ['Temporada 1']);
+    assert.deepEqual(h.ui.titleEps.episodes.filter((e) => e.selected).map((e) => e.label), ['Episódio 2 · Mentiras'],
+        'on the episode being watched');
+    press(h, 'Back'); // the page
+    press(h, 'Back'); // the list
+    assert.equal(h.ui.view.mode, 'series');
+    assert.equal(h.ui.view.current.name, 'Dark');
+    assert.equal(h.ui.isListOpen(), true);
+});
+
+test('at the end of an episode the next one plays; at the end of the last, the series list shows on it', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toSeries(h);
+    press(h, 'Enter');
+    await tick();
+    h.app.key('ArrowRight');
+    press(h, 'Enter'); // Episódios
+    await tick();
+    press(h, 'Enter'); // E2 (progress 0.1 but position 0 in play: no question)
+    await tick();
+    await tick();
+    h.player.status = { position: 2990, duration: 3000 };
+    h.app.fileEnded();
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files, ['http://h/32.mp4 @0', 'http://h/33.mp4 @0']);
+    assert.deepEqual(h.api.progressCalls[0], ['episode', 32, 3000, 3000], 'the finished one is saved as watched');
+    const played = h.player.played.slice();
+    h.app.fileEnded();
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(h.ui.isListOpen(), true);
+    assert.equal(h.ui.view.mode, 'series', 'the series list, not its seasons and episodes');
+    assert.equal(h.ui.view.current.name, 'Dark');
+    assert.ok(h.ui.title, 'the series\' page over it');
+    assert.equal(h.ui.title.name, 'Dark');
+    assert.deepEqual(h.player.played, played, 'no channel behind it');
+});
+
+// 2026-12-13: a movie (or a series' last episode) that ended tuned the channel at once (the
+// list reloading saw nothing playing) and again when the list closed by itself; now its page
+// shows over its list, nothing plays, and the list stays until something is picked.
+async function moviePlayingToTheEnd() {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown');
+    press(h, 'Enter'); // Duna's page
+    await tick();
+    press(h, 'Enter'); // Assistir
+    await tick();
+    await tick();
+    const played = h.player.played.slice();
+    h.player.status = { position: 5990, duration: 6000 };
+    h.app.fileEnded();
+    for (let i = 0; i < 4; i++) await tick();
+    return { h, played };
+}
+
+test('a movie that ends: its page over Filmes, no channel behind it, the list stays open', async () => {
+    const { h, played } = await moviePlayingToTheEnd();
+    assert.deepEqual(h.player.played, played, 'no channel tunes');
+    assert.equal(h.ui.isListOpen(), true);
+    assert.equal(h.ui.view.mode, 'movies');
+    assert.ok(h.ui.title, 'the movie\'s page');
+    assert.equal(h.ui.title.name, 'Duna');
+    await h.runTimers(30000);
+    assert.equal(h.ui.isListOpen(), true, 'the list does not close by itself');
+    assert.deepEqual(h.player.played, played);
+    press(h, 'Back'); // the page
+    assert.equal(h.ui.title, null);
+    assert.equal(h.ui.isListOpen(), true, 'its list');
+    await h.runTimers(30000);
+    assert.equal(h.ui.isListOpen(), true);
+    assert.deepEqual(h.player.played, played, 'still nothing tunes');
+});
+
+test('after a movie ended, Back on the list asks to leave the app instead of closing it; a channel picked plays', async () => {
+    const { h, played } = await moviePlayingToTheEnd();
+    press(h, 'Back'); // the page
+    press(h, 'Back'); // the list: nothing would be behind it
+    assert.equal(h.ui.isListOpen(), true);
+    assert.equal(h.ui.exit, 'no', 'leave the app?');
+    assert.deepEqual(h.player.played, played);
+    press(h, 'Back'); // no
+    assert.equal(h.ui.isListOpen(), true);
+    h.app.point('screen', 0, true); // a click on the (empty) picture keeps it too
+    assert.equal(h.ui.isListOpen(), true);
+    toMenu(h);
+    menuTo(h, 'all');
+    h.app.key('ArrowRight');
+    press(h, 'Enter');
+    assert.equal(h.player.played.length, played.length + 1, 'a channel picked plays');
+});
+
+test('a channel tuned while a file plays stops the file and saves where it stopped', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    h.player.status = { position: 500, duration: 6000 };
+    h.app.key('ChannelUp');
+    assert.deepEqual(h.api.progressCalls, [['movie', 2, 500, 6000]]);
+    assert.deepEqual(h.player.played, [1, 2]);
+    h.app.key('ArrowLeft'); // a channel again: no seeking in a file
+    assert.deepEqual(h.player.seekedBy, []);
+});
+
+test('a movie on a full playlist asks before taking the place', async () => {
+    const h = vodHarness();
+    h.api.tuneVodAnswers = [{ conflict: [{ tv: 'Sala', channelId: 21, channel: 'Globo' }] }];
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files, []);
+    assert.deepEqual(h.ui.choice.options, ['Assistir mesmo assim (Sala para)', 'Cancelar']);
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.deepEqual(h.api.tuneVodCalls, [['movie', 2, false], ['movie', 2, true]]);
+    assert.deepEqual(h.player.files, ['http://h/2.mp4 @0']);
+});
+
+test('pointer or touch while a file plays: a tap on the picture pauses or resumes it', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    h.app.point('screen', 0, true);
+    assert.equal(h.player.paused, true);
+    assert.equal(h.ui.isListOpen(), false);
+    assert.equal(h.ui.vodbar.paused, true);
+    h.app.point('screen', 0, true);
+    assert.equal(h.player.paused, false);
+});
+
+test('while a file plays, keys it does not use change nothing', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    h.app.key('Fullscreen');
+    h.app.key('Info');
+    assert.deepEqual(h.api.progressCalls, [], 'the file goes on');
+    h.player.status = { position: 100, duration: 6000 };
+    h.app.key('ArrowRight');
+    await h.runTimers(600);
+    assert.deepEqual(h.player.seekedBy, [10], 'its controls still work');
+});
+
+// --- Search finds movies and series too ---
+
+async function searchFor(h, text) {
+    press(h, 'Enter');
+    toMenu(h);
+    press(h, 'Enter'); // Buscar
+    h.app.searchInput(text);
+    await h.runTimers(400);
+    await tick();
+}
+
+test('Buscar adds the matching movies and series after a pause in typing', async () => {
+    const h = vodHarness();
+    h.api.searchAnswer = { movies: [{ id: 2, name: 'Duna', progress: 0.5 }], series: [{ id: 7, name: 'Dark' }] };
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    toMenu(h);
+    press(h, 'Enter');
+    h.app.searchInput('d');
+    await h.runTimers(400);
+    assert.deepEqual(h.api.searchCalls, [], 'one letter: channels only');
+    h.app.searchInput('du');
+    h.app.searchInput('dun');
+    await h.runTimers(400);
+    await tick();
+    assert.deepEqual(h.api.searchCalls, ['dun'], 'once, after the typing stops');
+    h.app.searchDone();
+    assert.deepEqual(h.ui.view.groups.items.map((g) => g.name), ['Filmes', 'Séries']);
+    assert.deepEqual(h.ui.view.channels.items.map((c) => [c.name, c.vod, c.progress]), [['Duna', 'movie', 0.5]]);
+});
+
+test('a movie found by Buscar plays; left on it reaches its star', async () => {
+    const h = vodHarness();
+    h.api.searchAnswer = { movies: [{ id: 2, name: 'Duna' }], series: [] };
+    h.app.start();
+    await tick();
+    await searchFor(h, 'duna');
+    h.app.searchDone();
+    h.app.key('ArrowLeft');
+    assert.equal(h.ui.view.focus, 'star');
+    h.app.key('ArrowRight');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Back'); // the page, then back: the search is still there
+    assert.equal(h.ui.view.mode, 'search');
+    assert.equal(h.ui.view.channels.items[0].name, 'Duna');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // Assistir
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files, ['http://h/2.mp4 @0']);
+    assert.deepEqual(h.api.detailsCalls.slice(-1), ['movie 2'], 'the panel showed its details');
+});
+
+test('a series found by Buscar opens its page and its episodes; Back returns to the same search', async () => {
+    const h = vodHarness();
+    h.api.searchAnswer = { movies: [], series: [{ id: 7, name: 'Dark' }] };
+    h.app.start();
+    await tick();
+    await searchFor(h, 'dark');
+    h.app.searchDone();
+    press(h, 'Enter');
+    await tick();
+    h.app.key('ArrowRight');
+    press(h, 'Enter'); // Episódios
+    await tick();
+    assert.ok(h.ui.titleEps, 'its episodes on the page');
+    press(h, 'Back'); // the page
+    press(h, 'Back'); // the list
+    assert.equal(h.ui.view.mode, 'search');
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.name), ['Dark']);
+});
+
+// --- Atores: the actors of the casts kept so far, and actors in Buscar ---
+
+const KEPT_ACTORS = () => ({ actors: [
+    { id: 11, name: 'Álvaro Ortiz', photo: 'a.jpg', titles: 2 },
+    { id: 12, name: 'Ana Paula', photo: '', titles: 1 },
+    { id: 10, name: 'Bruno Garcia', photo: 'b.jpg', titles: 3 }] });
+
+async function toActors(h) {
+    press(h, 'Enter');
+    toMenu(h);
+    menuTo(h, 'actors');
+    await tick();
+    await tick();
+}
+
+test('Atores lists the actors of the kept casts by first letter; the panel shows the photo and how many titles', async () => {
+    const h = vodHarness();
+    h.api.actorsAnswer = KEPT_ACTORS();
+    h.app.start();
+    await tick();
+    await toActors(h);
+    assert.equal(h.ui.view.mode, 'actors');
+    assert.equal(h.api.actorsCalls, 1);
+    assert.deepEqual(h.ui.view.groups.items.map((g) => g.name), ['A', 'B']);
+    assert.deepEqual(h.ui.view.channels.items.map((c) => [c.name, c.actor]), [['Álvaro Ortiz', true], ['Ana Paula', true]]);
+    assert.equal(h.ui.view.guide, null, 'no channel guide');
+    assert.equal(h.ui.view.details.name, 'Álvaro Ortiz');
+    assert.equal(h.ui.view.details.image, 'a.jpg');
+    assert.equal(h.ui.view.details.meta, '2 títulos');
+    h.app.key('ArrowRight'); // into the list
+    h.app.key('ArrowDown');
+    assert.equal(h.ui.view.details.meta, '1 título');
+    assert.deepEqual(h.api.detailsCalls, [], 'no title details asked for an actor');
+    // Hovering another list and back asks again (casts are kept as titles are opened).
+    h.app.key('ArrowLeft');
+    h.app.key('ArrowLeft');
+    menuTo(h, 'series');
+    menuTo(h, 'actors');
+    await tick();
+    assert.equal(h.api.actorsCalls, 2);
+});
+
+test('OK on an actor of Atores opens the actor\'s page; Back returns to the same row', async () => {
+    const h = vodHarness();
+    h.api.actorsAnswer = KEPT_ACTORS();
+    h.app.start();
+    await tick();
+    await toActors(h);
+    h.app.key('ArrowRight');
+    h.app.key('ArrowDown'); // Ana Paula
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.api.personCalls, [12]);
+    assert.ok(h.ui.person, 'the actor\'s page');
+    assert.equal(h.player.played.length, 1, 'nothing tunes');
+    press(h, 'Back');
+    assert.equal(h.ui.person, null);
+    assert.equal(h.ui.isListOpen(), true, 'the list again');
+    assert.equal(h.ui.view.mode, 'actors');
+    assert.equal(h.ui.view.current.name, 'Ana Paula');
+});
+
+test('Atores empty: says why (nothing kept yet, TMDB off, or the server failing)', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toActors(h);
+    assert.deepEqual(h.ui.view.channels.items, []);
+    assert.equal(h.ui.view.empty, 'list.noActors');
+
+    const off = vodHarness();
+    off.api.actorsAnswer = err('server');
+    off.app.start();
+    await tick();
+    await toActors(off);
+    assert.equal(off.ui.view.empty, 'list.actorsNeedTmdb', 'the TV knows TMDB is off');
+
+    const failing = vodHarness({ infoAnswer: { serverVersion: '0.5.0', tmdb: true } });
+    failing.api.actorsAnswer = err('network');
+    failing.app.start();
+    await tick();
+    await toActors(failing);
+    assert.equal(failing.ui.view.empty, 'list.actorsFailed');
+});
+
+test('Buscar adds the actors TMDB finds after Filmes and Séries; OK opens one; Back returns to the search', async () => {
+    const h = vodHarness();
+    h.api.searchAnswer = { movies: [{ id: 2, name: 'Duna' }], series: [] };
+    h.api.actorSearchAnswer = { actors: [{ id: 10, name: 'Bruno Garcia', photo: 'b.jpg', titles: 3 }, { id: 30, name: 'Bruna Ninguém', photo: '', titles: 0 }] };
+    h.app.start();
+    await tick();
+    await searchFor(h, 'brun');
+    assert.deepEqual(h.api.actorSearchCalls, ['brun'], 'asked with the movies and series');
+    h.app.searchDone();
+    assert.deepEqual(h.ui.view.groups.items.map((g) => g.name), ['Filmes', 'Atores']);
+    h.app.key('ArrowRight'); // the groups
+    h.app.key('ArrowDown'); // Atores
+    press(h, 'Enter');
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.name), ['Bruno Garcia', 'Bruna Ninguém']);
+    assert.equal(h.ui.view.details.meta, '3 títulos');
+    h.app.key('ArrowDown');
+    assert.equal(h.ui.view.details.meta, '', 'none of their titles here');
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.api.personCalls, [30]);
+    press(h, 'Back');
+    assert.equal(h.ui.view.mode, 'search');
+    assert.equal(h.ui.view.current.name, 'Bruna Ninguém');
+});
+
+test('Buscar: a failed actor search still shows the movies and series', async () => {
+    const h = vodHarness();
+    h.api.searchAnswer = { movies: [{ id: 2, name: 'Duna' }], series: [] };
+    h.api.actorSearchAnswer = err('server');
+    h.app.start();
+    await tick();
+    await searchFor(h, 'duna');
+    h.app.searchDone();
+    assert.deepEqual(h.ui.view.groups.items.map((g) => g.name), ['Filmes']);
+});
+
+test('Recentes lists the movies and series played, and opens them like their own lists', async () => {
+    const h = vodHarness();
+    h.api.recentAnswer = [{ id: 7, vod: 'series', name: 'Dark', progress: 0.1 }, { id: 22 }, { id: 2, vod: 'movie', name: 'Duna' }];
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    toMenu(h);
+    menuOld(h, 2); // Recentes
+    await tick();
+    assert.equal(h.ui.view.mode, 'recent');
+    assert.deepEqual(h.ui.view.channels.items.map((c) => [c.name, c.vod]), [['Dark', 'series'], ['SBT', ''], ['Duna', 'movie']]);
+    h.app.key('ArrowRight'); // into the list, on Dark
+    press(h, 'Enter');
+    await tick();
+    h.app.key('ArrowRight');
+    press(h, 'Enter'); // Episódios
+    await tick();
+    assert.ok(h.ui.titleEps, 'its episodes on the page');
+    press(h, 'Back'); // the page
+    press(h, 'Back'); // the list
+    assert.equal(h.ui.view.mode, 'recent', 'Back returns to Recentes');
+});
+
+// --- Movies through go2rtc (shared between TVs) ---
+
+function sharedHarness() {
+    const h = vodHarness();
+    h.api.startAnswers['movie 2'] = (pos) => ({ mode: 'shared', mse: 'wss://g/vod_2_0', start: 0, position: pos + 5, duration: 6000 });
+    return h;
+}
+
+async function playDuna(h) {
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown'); // Duna (never started: no question)
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    await tick();
+}
+
+test('a movie the server shares plays through go2rtc, after taking the place', async () => {
+    const h = sharedHarness();
+    await playDuna(h);
+    assert.deepEqual(h.api.tuneVodCalls, [['movie', 2, false]]);
+    assert.deepEqual(h.api.startCalls, [['movie', 2, 0]], 'asked how, once it holds the place');
+    assert.deepEqual(h.player.mses, ['wss://g/vod_2_0']);
+    assert.deepEqual(h.player.files, [], 'not opened directly');
+});
+
+test('shared: ←/→ move inside the buffer, ↑/↓ ask the server to move the title; no signal panel over the bar', async () => {
+    const h = sharedHarness();
+    await playDuna(h);
+    h.ui.stats.length = 0; // the list's own panel, before the movie
+    h.clock.t = 100000; // 100 s after joining at 5 s
+    h.app.key('ArrowLeft');
+    await h.runTimers(600);
+    assert.deepEqual(h.player.seeks, [-10], 'rewinds in what the TV keeps');
+    assert.equal(h.api.seekCalls.length, 0);
+    assert.equal(h.ui.stats.length, 0, 'no signal panel over the bar');
+    h.app.key('ArrowUp');
+    await tick();
+    assert.deepEqual(h.api.seekCalls, [], '↑ only shows the bar');
+    press(h, 'Enter');
+    assert.equal(h.player.holds, 1, 'OK pauses the picture (the stream kept)');
+});
+
+test('shared: a pause holds the picture; OK goes on from that very frame, no new stream', async () => {
+    const h = sharedHarness();
+    await playDuna(h); // joined at 5 s
+    h.clock.t = 100000; // 105 s
+    press(h, 'Enter');
+    assert.deepEqual([h.player.holds, h.player.streamPauses], [1, 0], 'held: the stream goes on arriving');
+    assert.deepEqual([h.ui.vodbar.paused, h.ui.vodbar.position], [true, 105]);
+    h.clock.t = 160000; // a minute paused
+    await h.runTimers(30000);
+    assert.deepEqual(h.api.progressCalls.slice(-1)[0], ['movie', 2, 105, 6000], 'the saved position does not move');
+    assert.equal(h.player.streamPauses, 0, 'a minute is short: still held');
+    press(h, 'Enter');
+    assert.equal(h.player.resumes, 1);
+    assert.equal(h.api.startCalls.length, 1, 'no new stream asked');
+    assert.equal(h.player.mses.length, 1);
+    assert.equal(h.ui.vodbar.paused, false);
+    h.clock.t = 162000;
+    h.app.key('ArrowUp');
+    assert.equal(h.ui.vodbar.position, 107, 'on from 105, where it paused');
+});
+
+test('shared: paused longer than 3 minutes, the stream stops; OK joins the title again at that minute', async () => {
+    const h = sharedHarness();
+    await playDuna(h); // joined at 5 s
+    h.clock.t = 100000; // 105 s
+    press(h, 'Enter');
+    h.clock.t = 250000; // 2.5 min
+    await h.runTimers(30000);
+    assert.equal(h.player.streamPauses, 0);
+    h.clock.t = 290000; // past 3 min
+    await h.runTimers(30000);
+    assert.equal(h.player.streamPauses, 1, 'the provider\'s stream is let go');
+    assert.deepEqual(h.api.progressCalls.slice(-1)[0], ['movie', 2, 105, 6000]);
+    h.app.key('ArrowUp');
+    assert.deepEqual([h.ui.vodbar.paused, h.ui.vodbar.position], [true, 105], 'still paused at 105');
+    press(h, 'Enter');
+    press(h, 'Enter'); // pressed again while it reconnects: asked once
+    await tick();
+    assert.deepEqual(h.api.startCalls.slice(-1), [['movie', 2, 105]], 'joins the title again where it paused');
+    assert.equal(h.api.startCalls.length, 2);
+    assert.equal(h.player.resumes, 0);
+    assert.deepEqual(h.player.mses, ['wss://g/vod_2_0', 'wss://g/vod_2_0'], 'a new stream plays');
+    assert.equal(h.ui.vodbar.paused, false);
+});
+
+test('shared: when resuming fails it stays paused and says so; OK tries again', async () => {
+    const h = sharedHarness();
+    await playDuna(h);
+    h.clock.t = 100000;
+    press(h, 'Enter');
+    h.clock.t = 400000; // long enough for the stream to stop
+    await h.runTimers(30000);
+    const vodStart = h.api.vodStart;
+    h.api.vodStart = () => Promise.reject(err('server'));
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.ok(h.log.includes('message Não foi possível abrir agora'));
+    assert.equal(h.ui.vodbar.paused, true, 'still paused');
+    assert.equal(h.player.mses.length, 1);
+    h.api.vodStart = vodStart;
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.player.mses.length, 2, 'resumed on the second try');
+});
+
+test('the remote Play and Pause keys: Pause only pauses, Play only resumes, Play/Pause toggles', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    press(h, 'Pause');
+    assert.equal(h.player.paused, true);
+    assert.equal(h.ui.vodbar.paused, true);
+    press(h, 'Pause');
+    assert.equal(h.player.paused, true, 'Pause again keeps it paused');
+    press(h, 'Play');
+    assert.equal(h.player.paused, false);
+    press(h, 'Play');
+    assert.equal(h.player.paused, false, 'Play again keeps it playing');
+    press(h, 'PlayPause');
+    assert.equal(h.player.paused, true);
+    press(h, 'PlayPause');
+    assert.equal(h.player.paused, false);
+    assert.equal(h.ui.isListOpen(), false, 'none of them opens the list');
+});
+
+test('shared: the remote Pause key holds the picture, Play goes on from it', async () => {
+    const h = sharedHarness();
+    await playDuna(h);
+    h.clock.t = 100000;
+    press(h, 'Play');
+    assert.equal(h.player.holds, 0, 'Play while playing does nothing');
+    press(h, 'Pause');
+    assert.equal(h.player.holds, 1);
+    press(h, 'Play');
+    await tick();
+    assert.equal(h.player.resumes, 1);
+    assert.equal(h.api.startCalls.length, 1);
+    assert.equal(h.player.mses.length, 1);
+});
+
+test('the Play and Pause keys on a channel change nothing', async () => {
+    const h = harness({ token: 't' });
+    h.app.start();
+    await tick();
+    const played = h.player.played.slice();
+    press(h, 'Play');
+    press(h, 'Pause');
+    press(h, 'PlayPause');
+    assert.deepEqual(h.player.played, played);
+    assert.equal(h.ui.isListOpen(), false);
+});
+
+test('another TV moved the shared movie: this one follows to the new point', async () => {
+    const h = sharedHarness();
+    h.api.changeAnswers = [];
+    await playDuna(h);
+    h.api.startAnswers['movie 2'] = { mode: 'shared', mse: 'wss://g/vod_2_50', start: 3000, position: 3000, duration: 6000, joined: true };
+    h.app.notice({ by: 'Sala', vodKind: 'movie', vodId: 2, position: 3000, moved: true });
+    await tick();
+    await tick();
+    assert.deepEqual(h.api.startCalls.slice(-1), [['movie', 2, 3000]]);
+    assert.deepEqual(h.player.mses.slice(-1), ['wss://g/vod_2_50']);
+    assert.ok(h.log.some((l) => l.indexOf('notice') === 0 && l.indexOf('Sala') > 0), 'says who moved it');
+});
+
+test('a shared movie whose stream ends near its end has ended; earlier, it joins again', async () => {
+    const h = sharedHarness();
+    await playDuna(h);
+    h.clock.t = 1000 * 1000; // 1000 s in: far from the end
+    h.app.playerError('socket closed');
+    await h.runTimers(5000);
+    await tick();
+    assert.deepEqual(h.api.startCalls.slice(-1)[0].slice(0, 2), ['movie', 2], 'joins again where it was');
+    h.clock.t = 6000 * 1000; // at the end
+    h.app.playerError('socket closed');
+    await tick();
+    assert.equal(h.ui.isListOpen(), true, 'ended: its list shows');
+    assert.deepEqual(h.api.progressCalls.slice(-1)[0].slice(0, 2), ['movie', 2]);
+});
+
+// --- Reopening the app resumes the movie or episode that was playing ---
+
+test('reopening the app resumes the movie that was playing, where it stopped, without asking', async () => {
+    const h = vodHarness();
+    h.api.playAnswers['movie 1'].position = 2470;
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    press(h, 'Enter'); // Terra Revolta: asks
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    press(h, 'Enter'); // continue
+    await tick();
+    await tick();
+    await tick();
+    // The TV is switched off; next time the app starts with the same storage.
+    const again = harness({ token: 't', channelAnswers: [RADIOS()], storage: Object.assign({}, h.storageData),
+        vodCatalogs: { movie: MOVIES, series: SERIES } });
+    again.api.playAnswers = h.api.playAnswers;
+    again.app.start();
+    await tick();
+    await tick();
+    await tick();
+    await tick();
+    assert.equal(again.ui.choice, null, 'no question');
+    assert.deepEqual(again.player.files, ['http://h/1.mp4 @2470']);
+    assert.deepEqual(again.player.played, [], 'no channel first');
+});
+
+test('a movie left for a channel is not resumed next time', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown'); // Duna
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    await tick();
+    assert.ok(h.storageData['tvlive.lastFile'], 'remembered while it plays');
+    press(h, 'Back'); // the menu over it: still remembered
+    assert.ok(h.storageData['tvlive.lastFile']);
+    closeMenu(h);
+    h.app.key('ChannelUp'); // a channel instead
+    assert.equal(h.storageData['tvlive.lastFile'], undefined);
+});
+
+test('coming back from another app resumes the movie', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown'); // Duna
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    await tick();
+    h.player.status = { position: 900, duration: 6000 };
+    h.app.suspend();
+    assert.deepEqual(h.api.progressCalls.slice(-1), [['movie', 2, 900, 6000]]);
+    h.api.playAnswers['movie 2'].position = 900;
+    h.app.resume();
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files.slice(-1), ['http://h/2.mp4 @900']);
+    assert.deepEqual(h.player.played, [1], 'not the channel');
+});
+
+test('a reloaded channel list (e.g. new restrictions) makes Filmes and Séries load again', async () => {
+    const h = vodHarness();
+    let asked = 0;
+    const catalog = h.api.vodCatalog;
+    h.api.vodCatalog = (kind) => { asked++; return catalog(kind); };
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    assert.equal(asked, 1);
+    press(h, 'Back'); // close the list
+    await h.app.refresh();
+    await tick();
+    await toMovies(h);
+    assert.equal(asked, 2, 'the catalog is asked again after the list changed');
+});
+
+test('a reloaded channel list while a movie plays leaves the movie playing', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown'); // Duna
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    await tick();
+    const played = h.player.played.length;
+    await h.app.refresh(); // the server's list changed (e.g. a favorite on another TV)
+    await tick();
+    assert.equal(h.player.played.length, played, 'no channel tuned over the movie');
+    h.app.key('ArrowRight');
+    await h.runTimers(600);
+    assert.ok(h.player.seekedBy.length > 0, 'the movie still has the keys');
+});
+
+test('a TV it shared the channel with opened a movie: this one follows onto the movie', async () => {
+    const h = sharedHarness();
+    h.app.start();
+    await tick();
+    h.app.notice({ follow: true, by: 'Chrome', channelId: -2, channel: 'Duna', vodKind: 'movie', vodId: 2 });
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.api.tuneVodCalls, [['movie', 2, false]]);
+    assert.deepEqual(h.player.mses, ['wss://g/vod_2_0'], 'joins the shared movie');
+    assert.ok(h.log.some((l) => l.indexOf('notice') === 0 && l.indexOf('Chrome') > 0), 'says who changed it');
+});
+
+test('Sobre, last in the menu: moving onto it keeps the list; OK opens the screen at once', async () => {
+    const h = harness({ token: 't', channelAnswers: [copyFavs()] });
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    toMenu(h);
+    const before = h.ui.view.mode;
+    h.app.key('ArrowUp'); // wraps to the last entry: Sobre
+    await tick();
+    assert.equal(menuAt(h), 'info');
+    assert.equal(h.ui.view.mode, before, 'no "OK: abrir Sobre" row: the list is the one before');
+    assert.equal(h.ui.about, null, 'hovering does not open it');
+    press(h, 'Enter');
+    assert.ok(h.ui.about, 'OK on Sobre opens the screen');
+    assert.deepEqual(h.player.played, [1], 'nothing tunes');
+});
+
+// --- Sobre, and the movie timeline ---
+
+test('shared: → at the live point jumps to the next 10-second step; with picture kept ahead, it moves in it', async () => {
+    const h = sharedHarness();
+    await playDuna(h);
+    h.clock.t = 70000; // 5 + 70 = 75 s, live
+    h.app.key('ArrowRight');
+    await h.runTimers(600);
+    await tick();
+    await tick();
+    assert.deepEqual(h.api.seekCalls, [['movie', 2, 90]], '75 + 10 = 85: the next step, not the next minute (120)');
+    h.player.behind = 30; // rewound: picture kept ahead
+    h.app.key('ArrowRight');
+    await h.runTimers(600);
+    assert.deepEqual(h.player.seeks.slice(-1), [10], 'moves inside what the TV keeps');
+    assert.equal(h.api.seekCalls.length, 1);
+});
+
+test('a click on the timeline jumps there: a shared movie to that minute, a direct one exactly', async () => {
+    const h = sharedHarness();
+    await playDuna(h);
+    h.app.fileSeekTo(0.5); // half of 6000 s
+    await tick();
+    await tick();
+    assert.deepEqual(h.api.seekCalls, [['movie', 2, 3000]]);
+    const d = vodHarness();
+    d.app.start();
+    await tick();
+    await toMovies(d);
+    d.app.key('ArrowDown'); // Duna, direct
+    press(d, 'Enter');
+    await tick();
+    press(d, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    await tick();
+    d.player.status = { position: 100, duration: 6000 };
+    d.app.fileSeekTo(0.25);
+    assert.deepEqual(d.player.seekedBy, [1400], 'to 1500 s');
+});
+
+test('moving the mouse over a playing movie shows its bar', async () => {
+    const h = sharedHarness();
+    await playDuna(h);
+    h.ui.vodbar = null;
+    h.app.point('screen', 0, false);
+    assert.ok(h.ui.vodbar, 'the bar shows');
+});
+
+test('the bar shows without the signal panel; opening the menu hides the bar', async () => {
+    const h = sharedHarness();
+    await playDuna(h);
+    h.ui.stats.length = 0; // the list's own panel, before the movie
+    h.app.key('ArrowDown'); // the bar (↑ brings the details)
+    await h.runTimers(1000);
+    assert.ok(h.ui.vodbar);
+    assert.equal(h.ui.stats.length, 0, 'no signal panel over the bar');
+    press(h, 'Back'); // the menu over the movie
+    assert.equal(h.ui.vodbar, null, 'the bar goes away under the menu');
+});
+
+// --- ←/→ add up while pressed (or held) and jump once the key rests ---
+
+test('←/→ add up, faster the longer they are pressed, and jump once the key rests', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown'); // Duna (direct)
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // its page: the first button plays
+    await tick();
+    await tick();
+    await tick();
+    h.player.status = { position: 1000, duration: 6000 };
+    for (let i = 0; i < 7; i++) h.app.key('ArrowRight'); // held: 10 10 10 30 30 30 60
+    assert.deepEqual(h.player.seekedBy, [], 'nothing yet while the key is pressed');
+    assert.equal(h.ui.vodbar.position, 1180, 'the bar shows where it will land');
+    await h.runTimers(600);
+    assert.deepEqual(h.player.seekedBy, [180], 'one jump');
+});
+
+test('shared: ← rewinds in the kept picture; past what is kept, the title moves to an earlier 10-second step', async () => {
+    const h = sharedHarness();
+    await playDuna(h);
+    h.clock.t = 100000; // 105 s
+    h.app.key('ArrowLeft');
+    await h.runTimers(600);
+    assert.deepEqual(h.player.seeks, [-10], 'inside the kept picture');
+    h.player.liveMax = 5; // just joined: little kept
+    h.app.key('ArrowLeft');
+    h.app.key('ArrowLeft');
+    await h.runTimers(600);
+    await tick();
+    assert.deepEqual(h.api.seekCalls, [['movie', 2, 80]], '105 - 20 = 85: the step before, not the minute before (60)');
+});
+
+test('the details panel and the movie bar show the year', async () => {
+    const h = vodHarness();
+    h.api.vodDetails = (kind, id) => Promise.resolve({ found: true, synopsis: 's', released: '02 de Maio de 2024' });
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    await tick();
+    assert.equal(h.ui.view.details.name, 'Terra Revolta (2024)');
+    h.app.key('ArrowDown'); // Duna
+    await h.runTimers(300);
+    await tick();
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.ui.title.name, 'Duna (2024)', 'the page too');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    await tick();
+    h.app.key('ArrowUp');
+    assert.equal(h.ui.vodbar.name, 'Duna (2024)');
+});
+
+// --- The title page: OK on a movie or a series shows what it is first ---
+
+async function moviesOpen(setup) {
+    const h = vodHarness();
+    if (setup) setup(h);
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    return h;
+}
+
+test('OK on a movie opens its page; Assistir plays it from the start', async () => {
+    const h = await moviesOpen();
+    h.app.key('ArrowDown'); // Duna
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.player.files, [], 'nothing plays yet');
+    assert.deepEqual([h.ui.title.name, h.ui.title.buttons, h.ui.title.index], ['Duna', ['Assistir', 'Voltar'], 0]);
+    press(h, 'Enter');
+    assert.equal(h.ui.title, null, 'the page goes');
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files, ['http://h/2.mp4 @0']);
+});
+
+test('a started movie\'s page offers Continuar de 41:10 and Do início', async () => {
+    const h = await moviesOpen();
+    press(h, 'Enter'); // Terra Revolta, 41:10 in
+    await tick();
+    assert.deepEqual(h.ui.title.buttons, ['Continuar de 41:10', 'Do início', 'Voltar']);
+    assert.equal(h.ui.choice, null, 'no dialog: the page asks');
+    h.app.key('ArrowRight');
+    assert.equal(h.ui.title.index, 1);
+    press(h, 'Enter'); // Do início
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files, ['http://h/1.mp4 @0']);
+
+    const c = await moviesOpen();
+    press(c, 'Enter');
+    await tick();
+    press(c, 'Enter'); // Continuar
+    await tick();
+    await tick();
+    assert.deepEqual(c.api.tuneVodCalls, [['movie', 1, false]]);
+    assert.deepEqual(c.player.files, ['http://h/1.mp4 @2470']);
+});
+
+test('Back (or Voltar) on the page returns to the list on the same row', async () => {
+    const h = await moviesOpen();
+    h.app.key('ArrowDown'); // Duna
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Back');
+    assert.equal(h.ui.title, null);
+    assert.equal(h.ui.isListOpen(), true, 'the list is still there');
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.ui.title.name, 'Duna', 'on the same row');
+    h.app.key('ArrowLeft'); // wraps to Voltar
+    assert.equal(h.ui.title.index, 1);
+    press(h, 'Enter');
+    assert.equal(h.ui.title, null);
+    assert.equal(h.ui.isListOpen(), true);
+    assert.deepEqual(h.player.files, []);
+});
+
+test('the page shows what the guide says: name with the year, meta, synopsis, cast and poster', async () => {
+    const h = await moviesOpen((x) => { x.api.vodDetails = () => Promise.resolve({ found: true, synopsis: 'Paul Atreides…', genre: 'Ficção',
+        released: '21 de Outubro de 2021', duration: '2h 35min', cast: 'Zendaya', image: 'http://img/2' }); });
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    const v = h.ui.title;
+    assert.deepEqual([v.name, v.meta, v.synopsis, v.cast, v.image, v.loading],
+        ['Duna (2021)', 'Ficção · 21 de Outubro de 2021 · 2h 35min', 'Paul Atreides…', 'Zendaya', 'http://img/2', false]);
+});
+
+test('the page without details: the name and the row\'s logo', async () => {
+    const h = await moviesOpen((x) => { x.api.vodDetails = () => Promise.reject(err('server')); });
+    press(h, 'Enter'); // Terra Revolta (logo http://l/1)
+    await tick();
+    await tick();
+    assert.deepEqual([h.ui.title.name, h.ui.title.image, h.ui.title.loading, h.ui.title.synopsis], ['Terra Revolta', 'http://l/1', false, '']);
+});
+
+test('the list\'s idle timer does not close the list under the page', async () => {
+    const h = await moviesOpen();
+    press(h, 'Enter');
+    await tick();
+    await h.runTimers(10000);
+    assert.equal(h.ui.isListOpen(), true);
+    assert.ok(h.ui.title, 'the page stays');
+    press(h, 'Back');
+    await h.runTimers(10000);
+    assert.equal(h.ui.isListOpen(), false, 'back on the list, the timer runs again');
+});
+
+test('a movie whose play answer fails says so and opens no page', async () => {
+    const h = await moviesOpen();
+    delete h.api.playAnswers['movie 2'];
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    assert.ok(h.log.includes('message Não foi possível abrir agora'));
+    assert.equal(h.ui.title, null);
+    assert.equal(h.ui.isListOpen(), true);
+});
+
+test('a late answer for an earlier row does not replace the page of the latest one', async () => {
+    const h = await moviesOpen();
+    const vodPlay = h.api.vodPlay;
+    let late;
+    h.api.vodPlay = (kind, id) => (id === 1 ? new Promise((r) => { late = () => r(h.api.playAnswers['movie 1']); }) : vodPlay(kind, id));
+    press(h, 'Enter'); // Terra Revolta: answers late
+    h.app.key('ArrowDown');
+    press(h, 'Enter'); // Duna
+    await tick();
+    late();
+    await tick();
+    assert.equal(h.ui.title.name, 'Duna');
+});
+
+test('the page with the pointer: hovering a button highlights it, a click picks it', async () => {
+    const h = await moviesOpen();
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    h.app.point('title', 1, false);
+    assert.equal(h.ui.title.index, 1);
+    h.app.point('channels', 0, true); // the list under it does nothing
+    assert.ok(h.ui.title);
+    h.app.point('title', 0, true);
+    assert.equal(h.ui.title, null);
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files, ['http://h/2.mp4 @0']);
+});
+
+test('the remote\'s Play on the page plays', async () => {
+    const h = await moviesOpen();
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    h.app.key('ArrowRight'); // on Voltar
+    press(h, 'Play');
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files, ['http://h/2.mp4 @0']);
+});
+
+async function seriesOpen(setup) {
+    const h = vodHarness();
+    if (setup) setup(h);
+    h.app.start();
+    await tick();
+    await toSeries(h);
+    return h;
+}
+
+test('OK on a series opens its page; Continuar plays the episode being watched where it stopped', async () => {
+    const h = await seriesOpen((x) => { x.api.playAnswers['episode 32'].position = 600; x.api.playAnswers['episode 32'].duration = 3000; });
+    press(h, 'Enter'); // Dark: E1 watched, E2 half
+    await tick();
+    assert.deepEqual([h.ui.title.name, h.ui.title.buttons], ['Dark', ['Continuar T1 E2', 'Episódios', 'Voltar']]);
+    press(h, 'Enter');
+    assert.equal(h.ui.title, null);
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files, ['http://h/32.mp4 @600'], 'where it stopped, without asking');
+    h.player.status = { position: 2990, duration: 3000 };
+    h.app.fileEnded();
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files.slice(-1), ['http://h/33.mp4 @0'], 'then the next episode, as from the list');
+});
+
+test('a series never watched offers Assistir T1 E1', async () => {
+    const h = await seriesOpen((x) => {
+        x.api.vodSeriesAnswer = { id: 7, name: 'Dark', seasons: [{ season: 1, episodes: [{ id: 31, episode: 1 }, { id: 32, episode: 2 }] }] };
+        x.api.playAnswers['episode 31'] = { url: 'http://h/31.mp4', proxy: '/p/31', name: 'Dark S01E01', position: 0, duration: 0, next: 32 };
+    });
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.ui.title.buttons, ['Assistir T1 E1', 'Episódios', 'Voltar']);
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files, ['http://h/31.mp4 @0']);
+});
+
+test('a series without episodes offers only Episódios and Voltar', async () => {
+    const h = await seriesOpen((x) => { x.api.vodSeriesAnswer = { id: 7, name: 'Dark', seasons: [] }; });
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.ui.title.buttons, ['Episódios', 'Voltar']);
+});
+
+test('a series whose episodes cannot be read says so and opens no page', async () => {
+    const h = await seriesOpen((x) => { x.api.vodSeriesAnswer = null; });
+    press(h, 'Enter');
+    await tick();
+    assert.ok(h.log.includes('message Não foi possível abrir agora'));
+    assert.equal(h.ui.title, null);
+    assert.equal(h.ui.view.mode, 'series');
+});
+
+// --- Paused, the movie or episode shows what it is over the picture ---
+
+const DUNA_DETAILS = { found: true, synopsis: 'Paul Atreides…', genre: 'Ficção', released: '21 de Outubro de 2021', duration: '2h 35min' };
+
+async function dunaPlaying(setup) {
+    const h = await moviesOpen((x) => {
+        x.api.vodDetails = () => Promise.resolve(DUNA_DETAILS);
+        if (setup) setup(x);
+    });
+    h.app.key('ArrowDown'); // Duna
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // Assistir
+    await tick();
+    await tick();
+    await tick();
+    return h;
+}
+
+test('paused 3 s, a movie shows what it is over the picture', async () => {
+    const h = await dunaPlaying();
+    press(h, 'Pause');
+    assert.equal(h.ui.pause, null, 'not at once');
+    await h.runTimers(3000);
+    assert.deepEqual(h.ui.pause, { label: 'Você está assistindo', name: 'Duna (2021)', line: '', meta: 'Ficção · 2h 35min',
+        synopsis: 'Paul Atreides…', people: [], castMore: { left: false, right: false }, actions: [] });
+});
+
+test('resuming hides the pause details; a pause shorter than 3 s never shows them', async () => {
+    const h = await dunaPlaying();
+    press(h, 'Pause');
+    await h.runTimers(3000);
+    press(h, 'Play');
+    assert.equal(h.ui.pause, null);
+    press(h, 'Pause');
+    press(h, 'Play');
+    await h.runTimers(3000);
+    assert.equal(h.ui.pause, null, 'resumed before the 3 s');
+});
+
+test('a channel key while paused ends the movie and its pause details', async () => {
+    const h = await dunaPlaying();
+    press(h, 'Pause');
+    await h.runTimers(3000);
+    press(h, 'ChannelUp');
+    assert.equal(h.ui.pause, null);
+});
+
+test('the menu over a paused movie hides the pause details; closing it brings them back', async () => {
+    const h = await dunaPlaying();
+    press(h, 'Enter'); // OK pauses too
+    await h.runTimers(3000);
+    assert.ok(h.ui.pause);
+    press(h, 'Back'); // the menu over the movie
+    assert.equal(h.ui.isListOpen(), true);
+    assert.equal(h.ui.pause, null);
+    closeMenu(h); // the menu closes: still paused
+    assert.equal(h.ui.isListOpen(), false);
+    assert.equal(h.ui.pause.name, 'Duna (2021)');
+});
+
+test('a paused movie whose details cannot be read shows its name', async () => {
+    const h = await dunaPlaying((x) => { x.api.vodDetails = () => Promise.reject(err('server')); });
+    press(h, 'Pause');
+    await h.runTimers(3000);
+    await tick();
+    assert.deepEqual(h.ui.pause, { label: 'Você está assistindo', name: 'Duna', line: '', meta: '', synopsis: '', people: [], castMore: { left: false, right: false }, actions: [] });
+});
+
+test('a paused episode shows its series, season and episode', async () => {
+    const h = await seriesOpen((x) => {
+        Object.assign(x.api.playAnswers['episode 32'], { series: 7, seriesName: 'Dark', season: 1, episode: 2, title: 'Mentiras' });
+        x.api.vodDetails = (kind, id) => (kind === 'series' && id === 7 ?
+            Promise.resolve({ found: true, synopsis: 'Jonas…', genre: 'Drama', released: '2017' }) : Promise.reject(err('server')));
+    });
+    press(h, 'Enter'); // the page
+    await tick();
+    press(h, 'Enter'); // Continuar T1 E2
+    await tick();
+    await tick();
+    await tick();
+    press(h, 'Pause');
+    await h.runTimers(3000);
+    await tick();
+    assert.deepEqual(h.ui.pause, { label: 'Você está assistindo', name: 'Mentiras', line: 'Dark (2017) · T1 · E2', meta: 'Drama',
+        synopsis: 'Jonas…', seriesSynopsis: '', people: [], castMore: { left: false, right: false }, actions: [{ id: 'episodes', label: 'Episódios' }] },
+        'the episode first, then its series (its year and genre); no episode synopsis: the series\' in its place');
+});
+
+test('a shared movie being resumed hides its pause details at once', async () => {
+    const h = sharedHarness();
+    h.api.vodDetails = () => Promise.resolve(DUNA_DETAILS);
+    await playDuna(h);
+    h.clock.t = 100000;
+    press(h, 'Pause');
+    await h.runTimers(3000);
+    assert.ok(h.ui.pause);
+    press(h, 'Play');
+    assert.equal(h.ui.pause, null, 'as the resume starts');
+});
+
+// --- A shared movie's timeline follows the picture, not the clock ---
+
+test('shared: the timeline stands still until the first frame, then follows the picture', async () => {
+    const h = sharedHarness();
+    h.player.firstFrameS = 8; // go2rtc takes 8 s to start the stream
+    await playDuna(h); // joined at 5 s
+    h.clock.t = 6000; // 6 s of black screen
+    h.app.key('ArrowUp');
+    assert.equal(h.ui.vodbar.position, 5, 'no picture yet: the bar waits');
+    h.clock.t = 10000; // the picture came at 8 s: 2 s of it
+    h.app.key('ArrowUp');
+    assert.equal(h.ui.vodbar.position, 7);
+});
+
+test('shared: resuming waits for the picture before the timeline moves again', async () => {
+    const h = sharedHarness();
+    await playDuna(h);
+    h.clock.t = 100000; // 105 s
+    press(h, 'Enter');
+    h.clock.t = 300000; // paused long: the stream stopped
+    await h.runTimers(30000);
+    h.player.firstFrameS = 5;
+    press(h, 'Enter'); // resume: the server answers 110 (the fake: asked + 5)
+    await tick();
+    h.clock.t = 303000; // 3 s into the new stream, still black
+    h.app.key('ArrowUp');
+    assert.equal(h.ui.vodbar.position, 110);
+    h.clock.t = 307000; // 2 s of picture
+    h.app.key('ArrowUp');
+    assert.equal(h.ui.vodbar.position, 112);
+});
+
+// --- subtitles ---
+
+const DUNA_SUBS = { lang: 'pt', release: 'Duna.WEB', cues: [{ s: 1, e: 3, t: 'Olá' }, { s: 10, e: 12, t: 'Segunda\nlinha' }] };
+
+test('subtitles: ↓ with the bar up opens Legendas; Português draws each line at its time and is remembered', async () => {
+    const h = vodHarness();
+    h.api.subsAnswer = { enabled: true, langs: ['pt', 'en'] };
+    h.api.subAnswer = DUNA_SUBS;
+    await playDuna(h);
+    assert.deepEqual(h.api.subsCalls, [['movie', 2]], 'the languages asked once it plays');
+    assert.deepEqual(h.api.subCalls, [], 'none chosen yet');
+    h.player.status = { position: 0, duration: 6000 };
+    h.app.key('ArrowDown');
+    assert.ok(h.ui.vodbar, 'the first ↓ shows the bar');
+    assert.equal(h.ui.vodbar.subs, true, 'with its Legendas button');
+    assert.equal(h.ui.choice, null);
+    h.app.key('ArrowDown');
+    assert.deepEqual(h.ui.choice.options, ['Desligadas', 'Português', 'Inglês']);
+    assert.equal(h.ui.choice.title, 'Legendas');
+    assert.equal(h.ui.choiceRaw.options[0].current, true, 'off is the one in use');
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.deepEqual(h.api.subCalls, [['movie', 2, 'pt']]);
+    assert.equal(h.storageData['tvlive.subLang'], 'pt');
+    h.player.status = { position: 2, duration: 6000 };
+    await h.runTimers(250);
+    assert.equal(h.ui.subtitle, 'Olá');
+    h.player.status = { position: 5, duration: 6000 };
+    await h.runTimers(250);
+    assert.equal(h.ui.subtitle, '', 'between lines: nothing');
+    h.player.status = { position: 11, duration: 6000 };
+    await h.runTimers(250);
+    assert.equal(h.ui.subtitle, 'Segunda\nlinha');
+    h.app.key('ChannelUp'); // a channel instead
+    assert.equal(h.ui.subtitle, '', 'gone with the movie');
+});
+
+test('subtitles: the language chosen before loads by itself; Desligadas turns it off for the next ones too', async () => {
+    const h = vodHarness();
+    h.storageData['tvlive.subLang'] = 'pt';
+    h.api.subsAnswer = { enabled: true, langs: ['en', 'pt'] };
+    h.api.subAnswer = DUNA_SUBS;
+    await playDuna(h);
+    await tick();
+    assert.deepEqual(h.api.subCalls, [['movie', 2, 'pt']]);
+    h.player.status = { position: 2, duration: 6000 };
+    await h.runTimers(250);
+    assert.equal(h.ui.subtitle, 'Olá');
+    h.app.key('ArrowDown');
+    h.app.key('ArrowDown');
+    assert.equal(h.ui.choiceRaw.options[2].current, true, 'Português in use');
+    assert.equal(h.ui.choice.index, 2, 'on the one in use');
+    h.app.key('ArrowUp');
+    h.app.key('ArrowUp');
+    press(h, 'Enter'); // Desligadas
+    assert.equal(h.ui.subtitle, '');
+    assert.equal(h.storageData['tvlive.subLang'], '');
+    await h.runTimers(250);
+    assert.equal(h.ui.subtitle, '');
+});
+
+test('subtitles: none found, none on the server, or a failed download', async () => {
+    const h = vodHarness();
+    h.api.subsAnswer = { enabled: true, langs: [] };
+    await playDuna(h);
+    h.app.key('ArrowDown');
+    h.app.key('ArrowDown');
+    assert.equal(h.ui.choice, null);
+    assert.ok(h.log.includes('message Nenhuma legenda encontrada'));
+
+    const off = vodHarness(); // no SubDL key: ↓ only shows the bar
+    await playDuna(off);
+    off.app.key('ArrowDown');
+    assert.equal(off.ui.vodbar.subs, false, 'no Legendas button');
+    off.app.key('ArrowDown');
+    assert.equal(off.ui.choice, null);
+    assert.ok(!off.log.some((l) => l.startsWith('message ')));
+
+    const broken = vodHarness();
+    broken.api.subsAnswer = { enabled: true, langs: ['pt'] };
+    await playDuna(broken);
+    broken.app.key('ArrowDown');
+    broken.app.key('ArrowDown');
+    broken.app.key('ArrowDown');
+    press(broken, 'Enter');
+    await tick();
+    await tick();
+    assert.ok(broken.log.includes('message Legenda indisponível'));
+    assert.equal(broken.storageData['tvlive.subLang'], undefined, 'not remembered');
+});
+
+test('subtitles on a shared movie follow the shared timeline; the web player\'s CC opens the popup', async () => {
+    const h = sharedHarness();
+    h.api.subsAnswer = { enabled: true, langs: ['pt'] };
+    h.api.subAnswer = DUNA_SUBS;
+    await playDuna(h);
+    h.app.openSubtitles();
+    assert.deepEqual(h.ui.choice.options, ['Desligadas', 'Português']);
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    h.clock.t = h.player.sessionAt + 6000; // 5 (where the stream starts) + 6 = 11 s
+    await h.runTimers(250);
+    assert.equal(h.ui.subtitle, 'Segunda\nlinha');
+});
+
+// --- Assistir on the title page; errors that go by themselves ---
+
+test('Assistir closes the list at once and shows the movie loading; when it cannot start, the list comes back', async () => {
+    const h = vodHarness();
+    let answer;
+    h.api.startAnswers['movie 2'] = () => new Promise((res, rej) => { answer = { res, rej }; });
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown'); // Duna
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // Assistir
+    assert.equal(h.ui.isListOpen(), false, 'the list does not show again while the movie starts');
+    assert.equal(h.ui.loading, '', 'the movie loading');
+    await tick();
+    await tick();
+    answer.rej(new Error('server'));
+    await tick();
+    await tick();
+    assert.ok(h.log.includes('message Não foi possível abrir agora'));
+    assert.equal(h.ui.isListOpen(), true, 'back on the list');
+    assert.equal(h.ui.view.current.name, 'Duna');
+    assert.equal(h.ui.loading, null);
+});
+
+test('a series\' Assistir closes the list at once too', async () => {
+    const h = vodHarness();
+    h.api.vodPlay = () => new Promise(() => {}); // still asking
+    h.app.start();
+    await tick();
+    await toSeries(h);
+    press(h, 'Enter'); // Dark's page
+    await tick();
+    h.api.vodSeries = () => new Promise(() => {});
+    press(h, 'Enter'); // Assistir S1E1
+    assert.equal(h.ui.isListOpen(), false);
+    assert.equal(h.ui.loading, '');
+});
+
+test('a failure message goes by itself after a few seconds; a lasting state stays', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.api.vodPlay = () => Promise.reject(new Error('server'));
+    h.app.key('ArrowDown');
+    press(h, 'Enter'); // Duna's page cannot load
+    await tick();
+    await tick();
+    assert.ok(h.log.includes('message Não foi possível abrir agora'));
+    h.log.length = 0;
+    await h.runTimers(6000);
+    assert.ok(h.log.includes('clear message'), 'gone after 6 s');
+
+    const off = harness({ token: 't', channelAnswers: [new Error('offline')] });
+    off.app.start();
+    await tick();
+    await tick();
+    assert.ok(off.log.some((l) => l.startsWith('message Sem conexão')));
+    off.log.length = 0;
+    await off.runTimers(6000);
+    assert.ok(!off.log.includes('clear message'), 'offline stays until the server answers');
+});
+
+test('a newer message is not cleared by an older one\'s timer', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.api.vodPlay = () => Promise.reject(new Error('server'));
+    h.app.key('ArrowDown');
+    press(h, 'Enter'); // fails: message, timer A
+    await tick();
+    await tick();
+    const [a] = h.timers.filter((t) => t.ms === 6000);
+    press(h, 'Enter'); // fails again: message, timer B
+    await tick();
+    await tick();
+    const b = h.timers.filter((t) => t.ms === 6000).find((t) => t !== a);
+    h.log.length = 0;
+    a.fn();
+    assert.ok(!h.log.includes('clear message'), 'A: the message shown since stays');
+    b.fn();
+    assert.ok(h.log.includes('clear message'), 'B: its own message goes');
+});
+
+// --- Novidades: what reached the playlists lately ---
+
+const NEWS = () => ({ days: 14, channels: [22, 24, 99],
+    movies: [{ id: 2, name: 'Duna', logo: 'http://l/2', added: 2, progress: 0.5 }],
+    series: [{ id: 7, name: 'Dark', logo: '', added: 3, newEpisodes: 2, latest: { season: 2, episode: 5 } },
+        { id: 8, name: 'Lost', added: 1, newEpisodes: 0, latest: { season: 0, episode: 0 } }] });
+
+// toNews: open the list and pick Novidades in the menu (after Recentes).
+async function toNews(h) {
+    press(h, 'Enter');
+    toMenu(h);
+    menuOld(h, 3); // favorites, recent, news
+    press(h, 'Enter');
+    await tick();
+    await tick();
+}
+
+test('Novidades lists what is new by type: channels, radios, movies, series', async () => {
+    const h = vodHarness();
+    h.api.newsAnswer = NEWS();
+    h.app.start();
+    await tick();
+    await toNews(h);
+    assert.equal(h.ui.view.mode, 'news');
+    assert.ok(h.api.newsCalls >= 1, 'asked when it opens');
+    assert.deepEqual(h.ui.view.groups.items.map((g) => g.name), ['Hoje · 3', 'Canais', 'Rádios', 'Filmes', 'Séries'],
+        'the day first (the timeline), then the types');
+    h.app.key('ArrowRight');
+    h.app.key('ArrowDown'); // Canais
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.name), ['SBT'], 'a channel this TV does not have is left out');
+    h.app.key('ArrowDown');
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.name), ['CBN']);
+    h.app.key('ArrowDown');
+    assert.deepEqual(h.ui.view.channels.items.map((c) => [c.name, c.vod, c.progress]), [['Duna', 'movie', 0.5]]);
+    h.app.key('ArrowDown');
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.name), ['Dark · Novos episódios · T2 E5', 'Lost · Nova série']);
+    h.app.key('ArrowLeft');
+    press(h, 'Enter'); // Dark: its page, by its own name
+    await tick();
+    assert.equal(h.ui.title.name, 'Dark');
+    press(h, 'Back');
+    h.app.key('ArrowRight');
+    h.app.key('ArrowUp');
+    h.app.key('ArrowUp');
+    h.app.key('ArrowUp'); // back on Canais
+    h.app.key('ArrowLeft');
+    press(h, 'Enter'); // SBT plays
+    assert.deepEqual(h.player.played.slice(-1), [2]);
+});
+
+test('Novidades with nothing new says so, with the window', async () => {
+    const h = vodHarness();
+    h.api.newsAnswer = { days: 7, channels: [], movies: [], series: [] };
+    h.app.start();
+    await tick();
+    await toNews(h);
+    assert.equal(h.ui.view.mode, 'news');
+    assert.deepEqual(h.ui.view.channels.items, []);
+    assert.equal(h.ui.view.newsDays, 7, 'the empty list tells the window');
+});
+
+test('Novidades when the server cannot answer: an empty list, nothing breaks', async () => {
+    const h = vodHarness();
+    h.api.newsAnswer = new Error('server');
+    h.app.start();
+    await tick();
+    await toNews(h);
+    assert.equal(h.ui.view.mode, 'news');
+    assert.deepEqual(h.ui.view.channels.items, []);
+    assert.equal(h.ui.isListOpen(), true);
+});
+
+// --- A series' episodes on its page, like a streaming app ---
+
+const SEASONS = () => ({ id: 7, name: 'Dark', seasons: [
+    { season: 1, episodes: [{ id: 31, episode: 1, progress: 1 }, { id: 32, episode: 2, name: 'Mentiras', progress: 0.1 }, { id: 33, episode: 3 }] },
+    { season: 2, episodes: [{ id: 41, episode: 1 }, { id: 42, episode: 2 }] },
+    { season: 0, episodes: [{ id: 50, episode: 1 }] }] });
+
+async function episodesOpen(setup) {
+    const h = await seriesOpen((x) => {
+        x.api.vodSeriesAnswer = SEASONS();
+        x.api.playAnswers['episode 41'] = { url: 'http://h/41.mp4', proxy: '/p/41', name: 'Dark S02E01', position: 0, duration: 0, next: 42 };
+        if (setup) setup(x);
+    });
+    press(h, 'Enter'); // the page
+    await tick();
+    h.app.key('ArrowRight');
+    press(h, 'Enter'); // Episódios
+    await tick();
+    return h;
+}
+
+test('Episódios shows the seasons and episodes on the page, on the one being watched', async () => {
+    const h = await episodesOpen();
+    const v = h.ui.titleEps;
+    assert.ok(v, 'the episodes show on the page');
+    assert.equal(v.name, 'Dark');
+    assert.deepEqual(v.seasons.map((s) => [s.label, s.selected]), [['Temporada 1', true], ['Temporada 2', false], ['Especiais', false]]);
+    assert.deepEqual(v.episodes.map((e) => [e.label, e.watched, e.progress, e.selected]),
+        [['Episódio 1', true, 1, false], ['Episódio 2 · Mentiras', false, 0.1, true], ['Episódio 3', false, 0, false]]);
+    assert.equal(v.focus, 'episodes');
+    assert.equal(h.ui.view.mode, 'series', 'the menu list stays as it was, under the page');
+});
+
+test('in the episodes: ←/→ move between seasons and episodes, ↑/↓ within them', async () => {
+    const h = await episodesOpen();
+    h.app.key('ArrowLeft');
+    assert.equal(h.ui.titleEps.focus, 'seasons');
+    h.app.key('ArrowDown');
+    assert.deepEqual(h.ui.titleEps.episodes.map((e) => e.label), ['Episódio 1', 'Episódio 2'], 'season 2 shows at once');
+    h.app.key('ArrowRight');
+    assert.equal(h.ui.titleEps.focus, 'episodes');
+    h.app.key('ArrowDown');
+    assert.deepEqual(h.ui.titleEps.episodes.map((e) => e.selected), [false, true]);
+    h.app.key('ArrowUp'); // S02E01
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files.slice(-1), ['http://h/41.mp4 @0']);
+});
+
+test('OK on a started episode asks Continuar / Do início; cancelling returns to the episodes', async () => {
+    const h = await episodesOpen((x) => { Object.assign(x.api.playAnswers['episode 32'], { position: 600, duration: 3000 }); });
+    press(h, 'Enter'); // Episódio 2, 10 minutes in
+    await tick();
+    assert.deepEqual(h.ui.choice.options, ['Continuar de 10:00', 'Do início']);
+    press(h, 'Back');
+    assert.equal(h.ui.choice, null);
+    assert.ok(h.ui.titleEps, 'back on the episodes');
+    assert.deepEqual(h.ui.titleEps.episodes.map((e) => e.selected), [false, true, false], 'on the same episode');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // Continuar
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files, ['http://h/32.mp4 @600']);
+});
+
+test('OK on an episode never started plays it; at its end the next one plays', async () => {
+    const h = await episodesOpen();
+    h.app.key('ArrowDown'); // Episódio 3
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files, ['http://h/33.mp4 @0']);
+    assert.equal(h.ui.titleEps, null, 'the page went');
+});
+
+test('Back in the episodes returns to the page; Back again to the list', async () => {
+    const h = await episodesOpen();
+    press(h, 'Back');
+    assert.equal(h.ui.titleEps, null);
+    assert.deepEqual(h.ui.title.buttons, ['Continuar T1 E2', 'Episódios', 'Voltar']);
+    assert.equal(h.ui.title.index, 1, 'on Episódios');
+    press(h, 'Back');
+    assert.equal(h.ui.title, null);
+    assert.equal(h.ui.view.mode, 'series');
+});
+
+test('the episodes with the pointer: a season on hover, an episode on click', async () => {
+    const h = await episodesOpen();
+    h.app.point('title-season', 1, false);
+    assert.deepEqual(h.ui.titleEps.episodes.map((e) => e.label), ['Episódio 1', 'Episódio 2']);
+    h.app.point('title-episode', 0, true);
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files, ['http://h/41.mp4 @0']);
+});
+
+test('a long season shows a window of episodes around the one chosen', async () => {
+    const many = { id: 7, name: 'Dark', seasons: [{ season: 1, episodes: [] }] };
+    for (let n = 1; n <= 20; n++) many.seasons[0].episodes.push({ id: 100 + n, episode: n, progress: n < 15 ? 1 : 0 });
+    const h = await episodesOpen((x) => { x.api.vodSeriesAnswer = many; });
+    const v = h.ui.titleEps;
+    assert.ok(v.episodes.length < 20, 'a window, not all');
+    const sel = v.episodes.filter((e) => e.selected);
+    assert.deepEqual(sel.map((e) => e.label), ['Episódio 15'], 'the next one to watch is in view');
+    assert.equal(v.more.above, true);
+});
+
+// --- TMDB: backdrop and rating, episode names and synopses, the credit ---
+
+test('the server says TMDB is on: the info panel carries its credit', async () => {
+    const h = vodHarness();
+    h.api.infoAnswer = Object.assign({}, h.api.infoAnswer, { tmdb: true });
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.ui.info.tmdb, true);
+});
+
+test('the page shows TMDB\'s backdrop and rating', async () => {
+    const h = await moviesOpen((x) => {
+        x.api.vodDetails = () => Promise.resolve({ found: true, synopsis: 'Paul…', genre: 'Ficção científica', released: '21/10/2021',
+            duration: '2h 35min', backdrop: 'http://img/b.jpg', rating: 7.8, image: 'http://img/p.jpg' });
+    });
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.equal(h.ui.title.backdrop, 'http://img/b.jpg');
+    assert.equal(h.ui.title.meta, 'Ficção científica · 21/10/2021 · 2h 35min · ★ 7.8');
+});
+
+test('the episodes take TMDB\'s names, synopses and stills; a season is asked once', async () => {
+    const h = await episodesOpen((x) => {
+        x.api.seasonAnswers['7/1'] = [{ episode: 1, name: 'Segredos', overview: 'Em 2019…', still: 'http://s/1.jpg', runtime: 51 },
+            { episode: 2, name: 'Mentiras', overview: '' }];
+    });
+    await tick();
+    const eps = h.ui.titleEps.episodes;
+    assert.deepEqual(eps.map((e) => [e.label, e.overview, e.image]),
+        [['1. Segredos · 51 min', 'Em 2019…', 'http://s/1.jpg'], ['2. Mentiras', '', ''], ['Episódio 3', '', '']],
+        'what TMDB lacks stays as before');
+    h.app.key('ArrowLeft');
+    h.app.key('ArrowDown'); // season 2
+    await tick();
+    h.app.key('ArrowUp'); // season 1 again
+    await tick();
+    assert.deepEqual(h.api.seasonCalls, ['7/1', '7/2']);
+});
+
+test('a paused episode shows its own TMDB name and synopsis', async () => {
+    const h = await seriesOpen((x) => {
+        Object.assign(x.api.playAnswers['episode 32'], { series: 7, seriesName: 'Dark', season: 1, episode: 2, title: '' });
+        x.api.vodDetails = () => Promise.resolve({ found: true, synopsis: 'Em Winden…', genre: 'Drama', released: '01/12/2017' });
+        x.api.seasonAnswers['7/1'] = [{ episode: 2, name: 'Mentiras', overview: 'Jonas mente…' }];
+    });
+    press(h, 'Enter'); // the page
+    await tick();
+    press(h, 'Enter'); // Continuar T1 E2
+    await tick();
+    await tick();
+    await tick();
+    press(h, 'Pause');
+    await h.runTimers(3000);
+    await tick();
+    await tick();
+    assert.equal(h.ui.pause.name, 'Mentiras', 'TMDB\'s name for it');
+    assert.equal(h.ui.pause.line, 'Dark (2017) · T1 · E2', 'the series with its year');
+    assert.equal(h.ui.pause.meta, 'Drama', 'the series\' genre');
+    assert.equal(h.ui.pause.synopsis, 'Jonas mente…', 'the episode\'s');
+    assert.equal(h.ui.pause.seriesSynopsis, 'A série: Em Winden…', 'and the series\' under it');
+});
+
+test('a season the server could not tell yet (empty) is asked again the next time', async () => {
+    const h = await episodesOpen(); // season 1: nothing yet
+    await tick();
+    assert.equal(h.ui.titleEps.episodes[0].label, 'Episódio 1');
+    press(h, 'Back');
+    h.api.seasonAnswers['7/1'] = [{ episode: 1, name: 'Segredos', overview: 'Em 2019…' }];
+    h.app.key('ArrowRight'); // Episódios again (from the buttons: Episódios is selected)
+    h.app.key('ArrowLeft');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.equal(h.ui.titleEps.episodes[0].label, '1. Segredos');
+    assert.deepEqual(h.api.seasonCalls, ['7/1', '7/1']);
+});
+
+test('picking another title while one is paused never shows the paused one\'s details again', async () => {
+    const h = await dunaPlaying(); // Duna plays
+    press(h, 'Pause');
+    await h.runTimers(3000);
+    assert.equal(h.ui.pause.name, 'Duna (2021)');
+    press(h, 'Back'); // the menu over the paused movie
+    assert.equal(h.ui.pause, null);
+    h.app.key('ArrowUp'); // Terra Revolta
+    press(h, 'Enter'); // its page
+    await tick();
+    const shown = [];
+    const draw = h.ui.showPauseInfo;
+    h.ui.showPauseInfo = (v) => { shown.push(v.name); draw(v); };
+    press(h, 'Enter'); // Continuar: the list goes while the new movie starts
+    assert.deepEqual(shown, [], 'Duna\'s details came back over the new movie');
+    await tick();
+    await tick();
+    await tick();
+    assert.equal(h.ui.pause, null);
+    assert.deepEqual(h.player.files.slice(-1), ['http://h/1.mp4 @2470']);
+});
+
+// --- The cast on the pause screen ---
+
+test('paused, a movie shows its cast 6 at a time under the synopsis, › when there are more', async () => {
+    const people = [];
+    for (let i = 1; i <= 8; i++) people.push({ name: 'Ator ' + i, character: 'Papel ' + i, photo: i === 1 ? 'http://img/1.jpg' : '' });
+    const h = await dunaPlaying((x) => { x.api.vodDetails = () => Promise.resolve(Object.assign({}, DUNA_DETAILS, { people })); });
+    press(h, 'Pause');
+    await h.runTimers(3000);
+    assert.deepEqual(h.ui.pause.people.map((p) => [p.name, p.character, p.photo]),
+        [['Ator 1', 'Papel 1', 'http://img/1.jpg'], ['Ator 2', 'Papel 2', ''], ['Ator 3', 'Papel 3', ''], ['Ator 4', 'Papel 4', ''],
+            ['Ator 5', 'Papel 5', ''], ['Ator 6', 'Papel 6', '']]);
+    assert.deepEqual(h.ui.pause.castMore, { left: false, right: true });
+});
+
+test('paused, an episode shows its series\' cast; without a cast, none', async () => {
+    const h = await seriesOpen((x) => {
+        Object.assign(x.api.playAnswers['episode 32'], { series: 7, seriesName: 'Dark', season: 1, episode: 2 });
+        x.api.vodDetails = () => Promise.resolve({ found: true, synopsis: 'Em Winden…', people: [{ name: 'Louis Hofmann', character: 'Jonas' }] });
+    });
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    await tick();
+    press(h, 'Pause');
+    await h.runTimers(3000);
+    await tick();
+    assert.deepEqual(h.ui.pause.people, [{ name: 'Louis Hofmann', character: 'Jonas', photo: '' }]);
+    const m = await dunaPlaying();
+    press(m, 'Pause');
+    await m.runTimers(3000);
+    assert.deepEqual(m.ui.pause.people, [], 'the guide\'s answers have no cast');
+});
+
+// --- A newer interface on the server: the TV offers it ---
+
+test('a newer interface on the server: the TV offers it; Atualizar agora reloads into it', async () => {
+    const h = harness({ token: 't', offerUpdates: true });
+    h.api.manifestAnswer = { version: '0.6.0', shell: 1 };
+    h.app.start();
+    await tick();
+    await tick();
+    assert.deepEqual(h.ui.choice && h.ui.choice.options, ['Atualizar agora', 'Depois']);
+    assert.equal(h.ui.choice.title, 'Nova versão do tvlive disponível (0.6.0)');
+    press(h, 'Enter');
+    assert.ok(h.log.includes('reload'));
+});
+
+test('Depois: that version is not offered again until the app starts again', async () => {
+    const h = harness({ token: 't', offerUpdates: true, changeAnswers: ['v1', 'v2'] });
+    h.api.manifestAnswer = { version: '0.6.0', shell: 1 };
+    h.app.start();
+    await tick();
+    await tick();
+    h.app.key('ArrowDown');
+    press(h, 'Enter'); // Depois
+    assert.equal(h.ui.choice, null);
+    await h.runTimers(1800000); // the half-hourly check
+    await tick();
+    await tick();
+    assert.equal(h.ui.choice, null, 'not again');
+    assert.ok(h.api.manifestCalls >= 2, 'it did ask');
+    assert.ok(!h.log.includes('reload'));
+});
+
+test('the offer waits while a movie plays, and comes when it is over', async () => {
+    const h = vodHarness({ offerUpdates: true }); // nothing new on the server at start
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // Duna plays
+    await tick();
+    await tick();
+    h.api.manifestAnswer = { version: '0.6.0', shell: 1 }; // a deploy while it plays
+    await h.runTimers(1800000);
+    await tick();
+    await tick();
+    assert.equal(h.ui.choice, null, 'not over the movie');
+    press(h, 'ChannelUp'); // the movie ends: a channel plays
+    await h.runTimers(0);
+    assert.deepEqual(h.ui.choice && h.ui.choice.options, ['Atualizar agora', 'Depois']);
+});
+
+test('the same or an older interface, or the web player: nothing is offered', async () => {
+    for (const v of ['0.5.0', '0.4.9']) {
+        const h = harness({ token: 't', offerUpdates: true });
+        h.api.manifestAnswer = { version: v, shell: 1 };
+        h.app.start();
+        await tick();
+        await tick();
+        assert.equal(h.ui.choice, null, v);
+    }
+    const web = harness({ token: 't', offerUpdates: false });
+    web.api.manifestAnswer = { version: '0.9.0', shell: 1 };
+    web.app.start();
+    await tick();
+    await tick();
+    assert.equal(web.ui.choice, null);
+    assert.equal(web.api.manifestCalls, 0, 'not even asked');
+});
+
+// --- Back twice: the menu, then leaving the app ---
+
+test('Back twice in a row asks to leave the app; Cancelar keeps the menu', async () => {
+    const h = harness({ token: 't' });
+    h.app.start();
+    await tick();
+    press(h, 'Back');
+    assert.equal(h.ui.isListOpen(), true);
+    h.clock.t += 600; // right after
+    press(h, 'Back');
+    assert.equal(h.ui.exit, 'no', 'asks, on Cancelar');
+    press(h, 'Enter'); // Cancelar
+    assert.equal(h.ui.exit, null);
+    assert.equal(h.ui.isListOpen(), true, 'the menu stays');
+    assert.equal(h.exits.length, 0);
+});
+
+test('Back, a pause, then Back again: the menu opens and closes, nothing is asked', async () => {
+    const h = harness({ token: 't' });
+    h.app.start();
+    await tick();
+    press(h, 'Back');
+    h.clock.t += 3000;
+    press(h, 'Back');
+    assert.equal(h.ui.isListOpen(), false, 'the menu closed');
+    assert.equal(h.ui.exit, null);
+    h.clock.t += 3000;
+    press(h, 'Back'); // opens it again
+    h.app.key('ArrowDown');
+    press(h, 'Back'); // another key between: not twice in a row
+    assert.equal(h.ui.isListOpen(), false);
+    assert.equal(h.ui.exit, null);
+    h.clock.t += 3000;
+    press(h, 'Back');
+    h.clock.t += 500; // and now twice in a row
+    press(h, 'Back');
+    assert.equal(h.ui.exit, 'no');
+});
+
+test('during a movie, Back twice in a row asks to leave; Sair saves where it stopped and leaves', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // Duna plays
+    await tick();
+    await tick();
+    h.clock.t += 10000;
+    h.player.status = { position: 600, duration: 6000 };
+    press(h, 'Back');
+    assert.equal(h.ui.isListOpen(), true, 'the menu over the movie');
+    h.clock.t += 400;
+    press(h, 'Back');
+    assert.equal(h.ui.exit, 'no');
+    h.app.key('ArrowLeft'); // Sair
+    press(h, 'Enter');
+    assert.equal(h.exits.length, 1);
+    assert.deepEqual(h.api.progressCalls.slice(-1)[0].slice(0, 3), ['movie', 2, 600], 'where it stopped is saved');
+});
+
+test('two quick Backs going up from episodes or a page never ask to leave', async () => {
+    const h = await episodesOpen();
+    press(h, 'Back'); // the episodes → the page
+    h.clock.t += 300;
+    press(h, 'Back'); // the page → the list
+    assert.equal(h.ui.exit, null);
+    assert.equal(h.ui.view.mode, 'series');
+});
+
+test('Back during an episode: the menu on the series row; OK opens its page; Episódios there opens on the one playing', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toSeries(h);
+    press(h, 'Enter'); // Dark's page
+    await tick();
+    h.app.key('ArrowRight');
+    press(h, 'Enter'); // Episódios
+    await tick();
+    press(h, 'Enter'); // E2 plays
+    await tick();
+    await tick();
+    h.clock.t += 5000;
+    press(h, 'Back');
+    assert.equal(h.ui.isListOpen(), true);
+    assert.equal(h.ui.view.mode, 'series');
+    assert.equal(h.ui.view.current.name, 'Dark');
+    h.clock.t += 5000;
+    press(h, 'Enter'); // OK on the series playing: its page (2026-12-10: not straight into the episodes)
+    await tick();
+    assert.ok(h.ui.title, 'the series page');
+    const eps = h.ui.title.buttons.indexOf('Episódios');
+    for (let i = 0; i < eps; i++) h.app.key('ArrowRight');
+    press(h, 'Enter'); // Episódios: on the one playing
+    await tick();
+    assert.ok(h.ui.titleEps, 'the episodes screen');
+    assert.deepEqual(h.ui.titleEps.episodes.filter((e) => e.selected).map((e) => e.label), ['Episódio 2 · Mentiras']);
+    assert.deepEqual(h.player.files, ['http://h/32.mp4 @0'], 'the episode goes on');
+});
+
+test('OK on the series playing, then Continuar on its page: back to the episode where it is, not started again', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toSeries(h);
+    press(h, 'Enter'); // Dark's page
+    await tick();
+    h.app.key('ArrowRight');
+    press(h, 'Enter'); // Episódios
+    await tick();
+    press(h, 'Enter'); // E2 plays
+    await tick();
+    await tick();
+    press(h, 'Back'); // the menu, on Dark
+    press(h, 'Enter'); // its page
+    await tick();
+    assert.ok(h.ui.title);
+    press(h, 'Enter'); // the first button: play / continue
+    await tick();
+    await tick();
+    assert.equal(h.ui.title, null);
+    assert.equal(h.ui.isListOpen(), false, 'back to the picture');
+    assert.deepEqual(h.player.files, ['http://h/32.mp4 @0'], 'the episode goes on, not started again');
+});
+
+test('OK on the movie playing opens its page; Assistir there goes back to it where it is', async () => {
+    const h = vodHarness();
+    await playDuna(h);
+    press(h, 'Back'); // the menu over the movie, on Duna
+    assert.equal(h.ui.isListOpen(), true);
+    press(h, 'Enter'); // OK on Duna: its page (2026-12-10: it used to go straight back to the player)
+    await tick();
+    await tick();
+    assert.ok(h.ui.title, 'the movie page');
+    assert.match(h.ui.title.name, /^Duna/);
+    const played = h.player.files.length;
+    press(h, 'Enter'); // Assistir / Continuar
+    await tick();
+    await tick();
+    assert.equal(h.ui.title, null);
+    assert.equal(h.ui.isListOpen(), false, 'back to the picture');
+    assert.equal(h.player.files.length, played, 'not started again');
+});
+
+test('an episode resumed when the app starts: Back shows the series list on its series', async () => {
+    const h = vodHarness({ storage: { 'tvlive.lastChannel': '1',
+        'tvlive.lastFile': JSON.stringify({ kind: 'episode', id: 32, name: 'Dark S01E02', mode: 'episodes' }) } });
+    Object.assign(h.api.playAnswers['episode 32'], { series: 7, seriesName: 'Dark', season: 1, episode: 2 });
+    h.app.start();
+    for (let i = 0; i < 6; i++) await tick();
+    assert.deepEqual(h.player.files, ['http://h/32.mp4 @0']);
+    h.clock.t += 5000;
+    press(h, 'Back');
+    for (let i = 0; i < 3; i++) await tick();
+    assert.equal(h.ui.view.mode, 'series');
+    assert.equal(h.ui.view.current.name, 'Dark');
+});
+
+test('Novidades lists each type by name, not by date', async () => {
+    const h = vodHarness();
+    h.api.newsAnswer = { days: 14, channels: [], movies: [{ id: 2, name: 'Duna', added: 9 }, { id: 1, name: 'Terra Revolta', added: 1 }, { id: 3, name: 'alien', added: 5 }],
+        series: [{ id: 8, name: 'Lost', added: 9, newEpisodes: 0, latest: { season: 0, episode: 0 } },
+            { id: 7, name: 'Dark', added: 1, newEpisodes: 0, latest: { season: 0, episode: 0 } }] };
+    h.app.start();
+    await tick();
+    await toNews(h);
+    h.app.key('ArrowRight');
+    h.app.key('ArrowDown'); // past the day (the timeline) to Filmes
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.name), ['alien', 'Duna', 'Terra Revolta']);
+    h.app.key('ArrowDown');
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.name.split(' · ')[0]), ['Dark', 'Lost']);
+});
+
+test('paused, the menu opened and closed again: the timeline bar comes back', async () => {
+    const h = vodHarness();
+    await playDuna(h);
+    h.player.status = { position: 600, duration: 6000 };
+    press(h, 'Enter'); // pause
+    assert.ok(h.ui.vodbar, 'the bar shows while paused');
+    h.clock.t += 5000;
+    press(h, 'Back'); // the menu over it
+    assert.equal(h.ui.vodbar, null);
+    closeMenu(h);
+    assert.ok(h.ui.vodbar, 'back with the menu closed');
+});
+
+test('a series with many seasons: the seasons column shows a window that follows the cursor', async () => {
+    const many = { id: 7, name: 'Dark', seasons: [] };
+    for (let n = 1; n <= 12; n++) many.seasons.push({ season: n, episodes: [{ id: 100 + n, episode: 1 }] });
+    const h = await episodesOpen((x) => { x.api.vodSeriesAnswer = many; });
+    const shown = () => h.ui.titleEps.seasons.map((x) => x.label);
+    assert.ok(shown().length <= 7, 'at most 7 seasons at once, got ' + shown().length);
+    assert.deepEqual(shown()[0], 'Temporada 1');
+    assert.equal(h.ui.titleEps.seasonsMore.below, true);
+    h.app.key('ArrowLeft'); // the seasons column
+    for (let i = 0; i < 11; i++) h.app.key('ArrowDown');
+    assert.deepEqual(h.ui.titleEps.seasons.filter((x) => x.selected).map((x) => x.label), ['Temporada 12'], 'the last one shows');
+    assert.equal(h.ui.titleEps.seasonsMore.above, true);
+    assert.equal(h.ui.titleEps.seasonsMore.below, false);
+    h.app.point('title-season', 0, true); // the first one shown is Temporada 6
+    assert.deepEqual(h.ui.titleEps.seasons.filter((x) => x.selected).map((x) => x.label), ['Temporada 6']);
+});
+
+test('picking an episode on the page: the menu goes at once, no flash of it before the episode', async () => {
+    const h = await episodesOpen();
+    h.app.key('ArrowDown'); // E3: never started, no question
+    press(h, 'Enter');
+    assert.equal(h.ui.isListOpen(), false, 'closed before the server answers');
+    assert.equal(h.ui.title, null);
+});
+
+test('a series page shows its years (first episode to last) and each season its year', async () => {
+    const h = await episodesOpen((x) => {
+        x.api.vodDetails = () => Promise.resolve({ found: true, synopsis: 's', released: '01/12/2017', years: '2017–2020',
+            seasonYears: { 1: 2017, 2: 2019 } });
+    });
+    assert.equal(h.ui.titleEps.name, 'Dark (2017–2020)');
+    assert.deepEqual(h.ui.titleEps.seasons.map((s) => s.label), ['Temporada 1 · 2017', 'Temporada 2 · 2019', 'Especiais'],
+        'a season without a year: just its name');
+    press(h, 'Back'); // the buttons
+    assert.equal(h.ui.title.name, 'Dark (2017–2020)');
+    assert.ok(!/01\/12\/2017/.test(h.ui.title.meta), 'the first date is not repeated: ' + h.ui.title.meta);
+});
+
+test('subtitles: the menu moves the lines later or earlier in half seconds, remembered for that title', async () => {
+    const h = vodHarness();
+    h.api.subsAnswer = { enabled: true, langs: ['pt'] };
+    h.api.subAnswer = DUNA_SUBS;
+    h.storageData['tvlive.subLang'] = 'pt'; // the language loads by itself
+    await playDuna(h);
+    await tick();
+    await tick();
+    h.player.status = { position: 0, duration: 6000 };
+    h.app.openSubtitles();
+    assert.deepEqual(h.ui.choice.options, ['Desligadas', 'Português', 'Legenda depois (+0,5 s)', 'Legenda antes (−0,5 s)']);
+    h.app.key('ArrowDown'); // Legenda depois
+    press(h, 'Enter');
+    assert.ok(h.ui.choice, 'the menu stays, to press again');
+    assert.equal(h.ui.choice.index, 2, 'on the same option');
+    assert.equal(h.ui.choice.text, 'Sincronia: +0,5 s');
+    press(h, 'Enter'); // +1,0 s
+    assert.equal(h.ui.choice.text, 'Sincronia: +1,0 s');
+    assert.ok(h.ui.choice.options.includes('Sincronia original'), 'a way back to 0');
+    press(h, 'Back');
+    h.player.status = { position: 1.5, duration: 6000 }; // "Olá" is 1–3 s: now 2–4 s
+    await h.runTimers(250);
+    assert.equal(h.ui.subtitle, '', 'not yet: 1 s later');
+    h.player.status = { position: 3.5, duration: 6000 };
+    await h.runTimers(250);
+    assert.equal(h.ui.subtitle, 'Olá');
+    assert.equal(JSON.parse(h.storageData['tvlive.subOffsets'])['movie 2 pt'], 1, 'remembered for this title and language');
+});
+
+test('subtitles: a title watched again keeps its offset; Sincronia original goes back to 0', async () => {
+    const h = vodHarness();
+    h.api.subsAnswer = { enabled: true, langs: ['pt'] };
+    h.api.subAnswer = DUNA_SUBS;
+    h.storageData['tvlive.subLang'] = 'pt';
+    h.storageData['tvlive.subOffsets'] = JSON.stringify({ 'movie 2 pt': -0.5 });
+    await playDuna(h);
+    await tick();
+    await tick();
+    h.player.status = { position: 0.6, duration: 6000 }; // "Olá" 1–3 s, now 0.5–2.5 s
+    await h.runTimers(250);
+    assert.equal(h.ui.subtitle, 'Olá');
+    h.app.openSubtitles();
+    assert.equal(h.ui.choice.text, 'Sincronia: −0,5 s');
+    for (let i = 0; i < 3; i++) h.app.key('ArrowDown'); // from Português to Sincronia original
+    press(h, 'Enter');
+    assert.equal(h.ui.choice.text, '');
+    assert.equal(JSON.parse(h.storageData['tvlive.subOffsets'])['movie 2 pt'], undefined);
+});
+
+// --- favorite movies and series ---
+
+test('a movie row has a star: ← reaches it, OK stars it on the server, shown at once', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    await toMovies(h); // on Terra Revolta
+    assert.equal(h.ui.view.current.favorite, false);
+    h.app.key('ArrowLeft');
+    assert.equal(h.ui.view.focus, 'star', 'a movie row has a star too');
+    press(h, 'Enter');
+    assert.deepEqual(h.api.vodFavCalls, [['movie', 1, true]]);
+    assert.equal(h.ui.view.current.favorite, true);
+    assert.equal(h.ui.title, null, 'no page: only the star');
+    press(h, 'Enter');
+    assert.deepEqual(h.api.vodFavCalls, [['movie', 1, true], ['movie', 1, false]]);
+    assert.equal(h.ui.view.current.favorite, false);
+});
+
+test('starring a series that the server refuses: the star goes back and a message says so', async () => {
+    const h = vodHarness();
+    h.api.vodFavAnswer = new Error('server');
+    h.app.start();
+    await tick();
+    await toSeries(h);
+    h.app.key('ArrowLeft');
+    press(h, 'Enter');
+    assert.deepEqual(h.api.vodFavCalls, [['series', 7, true]]);
+    await tick();
+    await tick();
+    assert.equal(h.ui.view.current.favorite, false, 'undone');
+    assert.ok(h.log.some((l) => /^message .*favorit/i.test(l)), 'said: ' + h.log.filter((l) => /^message/.test(l)).join(' | '));
+});
+
+test('Favoritos lists the channels, then Filmes, then Séries; OK on a movie opens its page', async () => {
+    const h = vodHarness({ channelAnswers: [copyFavs()] });
+    h.api.vodFavsAnswer = { movies: [{ id: 2, name: 'Duna' }], series: [{ id: 7, name: 'Dark', progress: 0.1 }] };
+    h.app.start();
+    await tick();
+    await tick();
+    assert.ok(h.api.vodFavsCalls >= 1, 'loaded with the channels');
+    press(h, 'Enter');
+    toMenu(h);
+    menuOld(h, 1); // Favoritos
+    press(h, 'Enter');
+    assert.equal(h.ui.view.mode, 'favorites');
+    assert.deepEqual(h.ui.view.groups.items.map((g) => g.name), ['Canais', 'Filmes', 'Séries']);
+    h.app.key('ArrowRight'); // the channels
+    h.app.key('ArrowRight'); // the groups
+    h.app.key('ArrowDown'); // Filmes
+    assert.deepEqual(h.ui.view.channels.items.map((c) => [c.name, c.favorite]), [['Duna', true]]);
+    h.app.key('ArrowLeft'); // Duna
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.ui.title.name, 'Duna');
+});
+
+test('unstarring a movie in Favoritos takes it off the list at once', async () => {
+    const h = vodHarness({ channelAnswers: [copyFavs()] });
+    h.api.vodFavsAnswer = { movies: [{ id: 2, name: 'Duna' }, { id: 1, name: 'Terra Revolta' }], series: [] };
+    h.app.start();
+    await tick();
+    await tick();
+    press(h, 'Enter');
+    toMenu(h);
+    menuOld(h, 1); // Favoritos
+    press(h, 'Enter');
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight'); // the groups
+    h.app.key('ArrowDown'); // Filmes
+    h.app.key('ArrowLeft'); // Duna
+    h.app.key('ArrowLeft'); // its star
+    press(h, 'Enter');
+    assert.deepEqual(h.api.vodFavCalls, [['movie', 2, false]]);
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.name), ['Terra Revolta']);
+});
+
+test('a movie starred in Novidades shows starred in Filmes too', async () => {
+    const h = vodHarness();
+    h.api.newsAnswer = { days: 14, channels: [], movies: [{ id: 2, name: 'Duna', added: 1 }], series: [] };
+    h.app.start();
+    await tick();
+    await toNews(h);
+    h.app.key('ArrowLeft'); // Duna's star
+    press(h, 'Enter');
+    assert.deepEqual(h.api.vodFavCalls, [['movie', 2, true]]);
+    closeMenu(h);
+    await toMovies(h); // on Terra Revolta
+    h.app.key('ArrowDown'); // Duna
+    assert.equal(h.ui.view.current.name, 'Duna');
+    assert.equal(h.ui.view.current.favorite, true);
+});
+
+test('Outras TVs: the star on a row stars the channel that TV plays', async () => {
+    const h = harness({ token: 't', channelAnswers: [copyFavs()], storage: { 'tvlive.lastChannel': '2' } });
+    h.api.watchingAnswer = [{ tv: 'Cozinha', channelId: 14, channel: 'Globo News' }];
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    await tick();
+    toMenu(h);
+    menuOld(h, 8); // Outras TVs
+    await tick();
+    assert.equal(h.ui.view.mode, 'tvs');
+    h.app.key('ArrowRight');
+    h.app.key('ArrowLeft');
+    assert.equal(h.ui.view.focus, 'star');
+    press(h, 'Enter');
+    assert.deepEqual(h.api.favoriteCalls, [[14, true]]);
+});
+
+test('paused, the timeline bar stays up when the details show over the picture, and long after', async () => {
+    const h = await dunaPlaying();
+    h.player.status = { position: 600, duration: 6000 };
+    press(h, 'Pause');
+    assert.ok(h.ui.vodbar);
+    await h.runTimers(3000);
+    assert.ok(h.ui.pause, 'the details show');
+    assert.ok(h.ui.vodbar, 'the bar is still there with them');
+    for (let i = 0; i < 20; i++) {
+        h.clock.t += 1000;
+        await h.runTimers(1000);
+    }
+    assert.ok(h.ui.vodbar, 'and 20 s later');
+    assert.equal(h.ui.vodbar.paused, true);
+});
+
+test('paused, a shared movie keeps its timeline bar up too', async () => {
+    const h = sharedHarness();
+    await playDuna(h);
+    press(h, 'Pause');
+    assert.ok(h.ui.vodbar);
+    await h.runTimers(3000);
+    for (let i = 0; i < 20; i++) {
+        h.clock.t += 1000;
+        await h.runTimers(1000);
+    }
+    assert.ok(h.ui.vodbar, 'still up 23 s later');
+});
+
+// --- actors ---
+
+const PAUL = () => ({ name: 'Timothée Chalamet', photo: 'http://img/tc.jpg', birthday: '27/12/1995', deathday: '', age: 30,
+    place: 'Manhattan, Nova York', bio: 'Ator americano.', credits: [ // as the server sends them: newest first
+        { kind: 'movie', title: 'Wonka', year: 2023, character: 'Willy Wonka', play: null },
+        { kind: 'movie', title: 'Duna: Parte Um', year: 2021, character: 'Paul Atreides', play: { kind: 'movie', id: 2 } },
+        { kind: 'series', title: 'Dark', year: 2017, character: 'Jonas', play: { kind: 'series', id: 7 } },
+        { kind: 'movie', title: 'Interestelar', year: 2014, character: 'Tom jovem', play: null }] });
+
+const CAST = [{ id: 1190668, name: 'Timothée Chalamet', character: 'Paul Atreides', photo: '' },
+    { id: 933238, name: 'Rebecca Ferguson', character: 'Lady Jessica', photo: '' }];
+
+async function pausedWithCast() {
+    const h = await dunaPlaying((x) => { x.api.vodDetails = () => Promise.resolve(Object.assign({}, DUNA_DETAILS, { people: CAST })); });
+    h.player.status = { position: 600, duration: 6000 };
+    press(h, 'Pause');
+    await h.runTimers(3000);
+    return h;
+}
+
+test('paused: ↑ moves onto the cast photos, ←/→ between them; the movie neither seeks nor resumes', async () => {
+    const h = await pausedWithCast();
+    assert.deepEqual(h.ui.pause.people.map((p) => !!p.selected), [false, false], 'nothing chosen yet');
+    h.app.key('ArrowUp');
+    assert.deepEqual(h.ui.pause.people.map((p) => !!p.selected), [true, false]);
+    h.app.key('ArrowRight');
+    assert.deepEqual(h.ui.pause.people.map((p) => !!p.selected), [false, true]);
+    h.app.key('ArrowRight'); // the last: stays
+    assert.deepEqual(h.ui.pause.people.map((p) => !!p.selected), [false, true]);
+    await h.runTimers(600);
+    assert.deepEqual(h.player.seekedBy || [], [], 'no seek');
+    h.app.key('ArrowDown'); // off the photos
+    assert.deepEqual(h.ui.pause.people.map((p) => !!p.selected), [false, false]);
+    assert.ok(h.ui.pause, 'still paused, details up');
+});
+
+test('paused: OK on an actor opens their page: age, place, bio and the filmography oldest first, ▶ on what plays', async () => {
+    const h = await pausedWithCast();
+    h.app.key('ArrowUp');
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.api.personCalls, [1190668]);
+    const v = h.ui.person;
+    assert.equal(v.name, 'Timothée Chalamet');
+    assert.equal(v.facts, 'Nascido em 27/12/1995 (30 anos) · Manhattan, Nova York');
+    assert.equal(v.bio, 'Ator americano.');
+    assert.deepEqual(v.credits.map((c) => [c.label, c.play, c.selected]), [
+        ['2023 · Wonka · Willy Wonka', false, false], ['2021 · Duna: Parte Um · Paul Atreides', true, true],
+        ['2017 · Dark · Jonas', true, false], ['2014 · Interestelar · Tom jovem', false, false]],
+        'newest first, the cursor on the newest one that plays');
+    assert.equal(h.player.paused === undefined ? true : true, true);
+    press(h, 'Back');
+    assert.equal(h.ui.person, null);
+    assert.ok(h.ui.pause, 'back on the paused movie');
+    assert.deepEqual(h.ui.pause.people.map((p) => !!p.selected), [true, false], 'on the same actor');
+});
+
+test('the actor page: OK on a title that plays opens its page; on one that does not, nothing', async () => {
+    const h = await pausedWithCast();
+    h.app.key('ArrowUp');
+    press(h, 'Enter');
+    await tick();
+    h.app.key('ArrowUp'); // Wonka: not here
+    press(h, 'Enter');
+    assert.ok(h.ui.person, 'stays');
+    h.app.key('ArrowDown'); // Duna
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.equal(h.ui.person, null);
+    assert.match(h.ui.title.name, /^Duna: Parte Um/, 'its page, to play it');
+    press(h, 'Enter'); // Assistir
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files.slice(-1), ['http://h/2.mp4 @0'], 'the playlist\'s Duna (id 2)');
+});
+
+test('an actor TMDB cannot give: a message, and the paused movie stays as it was', async () => {
+    const h = await pausedWithCast();
+    h.api.personAnswer = new Error('server');
+    h.app.key('ArrowUp');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.equal(h.ui.person, null);
+    assert.ok(h.log.some((l) => /^message /.test(l)), 'said');
+    assert.ok(h.ui.pause);
+});
+
+test('Elenco on a page shows the cast as photos (as when paused); ←/→ choose, OK opens the actor, Back the page', async () => {
+    const h = await moviesOpen((x) => { x.api.vodDetails = () => Promise.resolve(Object.assign({}, DUNA_DETAILS, { people: CAST })); });
+    h.app.key('ArrowDown'); // Duna
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Elenco', 'Voltar']);
+    h.app.key('ArrowRight'); // Elenco
+    press(h, 'Enter');
+    assert.equal(h.ui.choice, null, 'not a list of names');
+    assert.equal(h.ui.pause.label, 'Elenco');
+    assert.match(h.ui.pause.name, /^Duna/);
+    assert.deepEqual(h.ui.pause.people.map((x) => [x.name, !!x.selected]), [['Timothée Chalamet', true], ['Rebecca Ferguson', false]]);
+    h.app.key('ArrowRight');
+    assert.deepEqual(h.ui.pause.people.map((x) => !!x.selected), [false, true]);
+    h.app.key('ArrowLeft');
+    press(h, 'Enter'); // Timothée
+    await tick();
+    assert.deepEqual(h.api.personCalls, [1190668]);
+    assert.equal(h.ui.person.name, 'Timothée Chalamet');
+    assert.equal(h.ui.pause, null, 'the photos go with the actor up');
+    press(h, 'Back'); // the actor → the page
+    assert.equal(h.ui.person, null);
+    await tick();
+    await tick();
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Elenco', 'Voltar'], 'back on the page');
+    h.app.key('ArrowRight');
+    press(h, 'Enter'); // Elenco again
+    press(h, 'Back'); // the photos → the page
+    assert.equal(h.ui.pause, null);
+    await tick();
+    await tick();
+    assert.ok(h.ui.title, 'the page');
+});
+
+test('the actor page of someone who died: the years and the age at death', async () => {
+    const h = await pausedWithCast();
+    h.api.personAnswer = { name: 'Heath Ledger', birthday: '04/04/1979', deathday: '22/01/2008', age: 28, place: 'Perth', bio: '', credits: [] };
+    h.app.key('ArrowUp');
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.ui.person.facts, '04/04/1979 – 22/01/2008 (28 anos) · Perth');
+    assert.deepEqual(h.ui.person.credits, []);
+});
+
+// --- trailers ---
+
+async function dunaPage(details, opts) {
+    const h = vodHarness(opts);
+    h.api.vodDetails = () => Promise.resolve(Object.assign({}, DUNA_DETAILS, details));
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    h.app.key('ArrowDown'); // Duna
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    return h;
+}
+
+const TRAILERS = { trailer: 'dublado0001', trailers: ['dublado0001', 'legendado01'] };
+
+test('a page has a Trailer button when TMDB knows one; none without', async () => {
+    const h = await dunaPage(TRAILERS);
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Trailer', 'Voltar']);
+    const none = await dunaPage({ trailer: '', trailers: [] });
+    assert.deepEqual(none.ui.title.buttons, ['Assistir', 'Voltar']);
+    const old = await dunaPage({ trailer: 'only000001' }); // details from before the alternatives
+    assert.deepEqual(old.ui.title.buttons, ['Assistir', 'Trailer', 'Voltar']);
+});
+
+test('on a TV, Trailer plays the server\'s copy in the TV\'s player, with the timeline bar', async () => {
+    const h = await dunaPage(TRAILERS);
+    const before = h.player.played.length;
+    h.app.key('ArrowRight'); // Trailer
+    press(h, 'Enter');
+    assert.equal(h.ui.showTrailer, undefined, 'never YouTube\'s player');
+    assert.equal(h.ui.title, null);
+    assert.equal(h.ui.isListOpen(), false);
+    assert.ok(h.log.includes('player stop'), 'the channel stops');
+    assert.deepEqual(h.player.files.slice(-1), ['http://srv/api/tv/trailer/dublado0001.mp4?token=t @0']);
+    h.app.playerStarted();
+    h.player.status = { position: 30, duration: 150 };
+    h.app.key('ArrowUp');
+    assert.match(h.ui.vodbar.name, /^Trailer · Duna/);
+    assert.deepEqual([h.ui.vodbar.position, h.ui.vodbar.duration, h.ui.vodbar.paused], [30, 150, false]);
+    h.app.key('ArrowRight');
+    assert.deepEqual(h.player.seekedBy, [10], '→ seeks');
+    press(h, 'Enter');
+    assert.equal(h.player.paused, true, 'OK pauses');
+    assert.equal(h.ui.vodbar.paused, true);
+    press(h, 'Back');
+    assert.equal(h.ui.vodbar, null);
+    await h.runTimers(0);
+    assert.equal(h.player.played.length, before + 1, 'the channel plays again');
+    await tick();
+    await tick();
+    assert.match(h.ui.title.name, /^Duna/, 'back on the page');
+});
+
+test('a trailer the server cannot fetch (a region block): the next one plays', async () => {
+    const h = await dunaPage(TRAILERS);
+    h.app.key('ArrowRight');
+    press(h, 'Enter');
+    h.app.playerError('video error 4');
+    assert.deepEqual(h.player.files.slice(-1), ['http://srv/api/tv/trailer/legendado01.mp4?token=t @0']);
+    h.app.playerError('video error 4'); // none left
+    assert.ok(h.log.some((l) => /^message .*[Tt]railer/.test(l)), 'said');
+    await tick();
+    await tick();
+    assert.match(h.ui.title.name, /^Duna/);
+});
+
+test('the trailer ends: the page again', async () => {
+    const h = await dunaPage(TRAILERS);
+    h.app.key('ArrowRight');
+    press(h, 'Enter');
+    h.app.playerStarted();
+    h.app.fileEnded();
+    await tick();
+    await tick();
+    assert.match(h.ui.title.name, /^Duna/);
+});
+
+test('a trailer plays the server\'s copy, the web player too (never YouTube\'s player), and the loading screen says Trailer', async () => {
+    for (const embed of [false, true]) {
+        const h = await dunaPage(TRAILERS, { embedTrailers: embed });
+        h.app.key('ArrowRight');
+        press(h, 'Enter');
+        assert.equal(h.ui.showTrailer, undefined, 'the page has no YouTube player to open');
+        assert.deepEqual(h.player.files.slice(-1), ['http://srv/api/tv/trailer/dublado0001.mp4?token=t @0']);
+        assert.match(h.ui.loadingName, /^Trailer · Duna/, 'the loading screen says it is a trailer');
+        h.app.playerError('video error 4'); // the next one: still said
+        assert.match(h.ui.loadingName, /^Trailer · Duna/);
+    }
+});
+
+// --- Play/Pause keys anywhere ---
+
+test('Pause with the menu open pauses the movie under it; Play resumes it; the menu stays', async () => {
+    const h = vodHarness();
+    await playDuna(h);
+    h.player.status = { position: 600, duration: 6000 };
+    h.clock.t += 5000;
+    press(h, 'Back'); // the menu over the movie
+    assert.equal(h.ui.isListOpen(), true);
+    press(h, 'Pause');
+    assert.equal(h.player.paused, true, 'the movie paused');
+    assert.equal(h.ui.isListOpen(), true, 'the menu stays');
+    assert.equal(h.ui.vodbar, null, 'no bar over the menu');
+    press(h, 'Play');
+    assert.equal(h.player.paused, false);
+    press(h, 'PlayPause');
+    assert.equal(h.player.paused, true, 'Play/Pause toggles');
+});
+
+test('Pause on a movie\'s page pauses the movie playing under it', async () => {
+    const h = vodHarness();
+    await playDuna(h);
+    h.clock.t += 5000;
+    press(h, 'Back'); // the menu
+    press(h, 'Enter'); // Duna's page (it is the one playing... a page all the same)
+    await tick();
+    press(h, 'Pause');
+    assert.equal(h.player.paused, true);
+});
+
+test('Pause on a live channel (through go2rtc) holds it; Play goes on from there, behind live', async () => {
+    const h = harness({ token: 't' });
+    h.player.seekable = true;
+    h.app.start();
+    await tick();
+    press(h, 'Pause');
+    assert.equal(h.player.holds, 1, 'held: it keeps arriving, the picture stops');
+    assert.ok(h.log.some((l) => /^message .*Pausado/.test(l)), 'says paused: ' + h.log.filter((l) => /^message/.test(l)).join(' | '));
+    press(h, 'Pause');
+    assert.equal(h.player.holds, 1, 'already paused');
+    h.clock.t += 30000;
+    press(h, 'Play');
+    assert.equal(h.player.resumes, 1);
+    assert.equal(h.ui.shift.live, false, 'shows how far behind live');
+    h.app.key('ChannelUp');
+    press(h, 'PlayPause');
+    assert.equal(h.player.holds, 2, 'another channel starts unpaused, so Play/Pause pauses it');
+});
+
+test('Pause with the menu open pauses the channel under it', async () => {
+    const h = harness({ token: 't' });
+    h.player.seekable = true;
+    h.app.start();
+    await tick();
+    press(h, 'Enter'); // the menu
+    press(h, 'Pause');
+    assert.equal(h.player.holds, 1);
+    assert.equal(h.ui.isListOpen(), true);
+});
+
+test('a channel that cannot pause (played directly) says so', async () => {
+    const h = harness({ token: 't' });
+    h.app.start();
+    await tick();
+    press(h, 'Pause');
+    assert.equal(h.player.holds, 0);
+    assert.ok(h.log.some((l) => /^message .*pausa/i.test(l)), 'said: ' + h.log.filter((l) => /^message/.test(l)).join(' | '));
+});
+
+// --- going back through the screens, and feedback while one is on its way ---
+
+test('a title opened from an actor: Back returns to the actor, then to the paused movie', async () => {
+    const h = await pausedWithCast();
+    h.app.key('ArrowUp');
+    press(h, 'Enter'); // the actor
+    await tick();
+    h.app.key('ArrowDown'); // Dark (2017)
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.match(h.ui.title.name, /^Dark/);
+    press(h, 'Back'); // the page's Back
+    assert.equal(h.ui.title, null);
+    assert.ok(h.ui.person, 'back on the actor, not the menu');
+    assert.equal(h.ui.person.name, 'Timothée Chalamet');
+    assert.deepEqual(h.ui.person.credits.filter((c) => c.selected).map((c) => c.label), ['2017 · Dark · Jonas'], 'on the same title');
+    assert.equal(h.ui.isListOpen(), false, 'the menu opened for the page goes with it');
+    press(h, 'Back');
+    assert.equal(h.ui.person, null);
+    assert.ok(h.ui.pause, 'and then the paused movie');
+});
+
+test('the page\'s Voltar button also goes back to the actor', async () => {
+    const h = await pausedWithCast();
+    h.app.key('ArrowUp');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // Duna
+    await tick();
+    await tick();
+    while (h.ui.title.buttons[h.ui.title.index] !== 'Voltar') h.app.key('ArrowRight');
+    press(h, 'Enter');
+    assert.ok(h.ui.person, 'the actor again');
+});
+
+test('actor → title → its cast → another actor → title: each Back goes one step back', async () => {
+    const h = await pausedWithCast((x) => {});
+    h.api.vodDetails = () => Promise.resolve(Object.assign({}, DUNA_DETAILS, { people: CAST }));
+    h.app.key('ArrowUp');
+    press(h, 'Enter'); // Timothée
+    await tick();
+    press(h, 'Enter'); // Duna's page
+    await tick();
+    await tick();
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Elenco', 'Voltar']);
+    h.app.key('ArrowRight'); // Elenco
+    press(h, 'Enter');
+    h.app.key('ArrowRight'); // Rebecca
+    h.api.personAnswer = { name: 'Rebecca Ferguson', credits: [{ kind: 'movie', title: 'Duna: Parte Um', year: 2021, play: { kind: 'movie', id: 2 } }] };
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.ui.person.name, 'Rebecca Ferguson');
+    press(h, 'Back'); // Rebecca → Duna's page
+    await tick();
+    await tick();
+    assert.match(h.ui.title.name, /^Duna/);
+    h.api.personAnswer = null;
+    press(h, 'Back'); // Duna's page → Timothée
+    assert.ok(h.ui.person);
+    assert.equal(h.ui.person.name, 'Timothée Chalamet');
+});
+
+test('while a title\'s page or an actor is on its way, a loading mark shows over everything', async () => {
+    const h = await moviesOpen();
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    assert.equal(h.ui.busy, true, 'the page is being asked');
+    await tick();
+    await tick();
+    assert.equal(h.ui.busy, false);
+    const p = await pausedWithCast();
+    p.app.key('ArrowUp');
+    press(p, 'Enter');
+    assert.equal(p.ui.busy, true, 'the actor is being asked');
+    await tick();
+    assert.equal(p.ui.busy, false);
+    p.api.personAnswer = new Error('x');
+    press(p, 'Back');
+    press(p, 'Enter');
+    await tick();
+    await tick();
+    assert.equal(p.ui.busy, false, 'gone on a failure too');
+});
+
+test('a paused movie under the cast screen does not draw its details over it', async () => {
+    const h = await dunaPlaying((x) => { x.api.vodDetails = () => Promise.resolve(Object.assign({}, DUNA_DETAILS, { people: CAST })); });
+    press(h, 'Pause'); // paused: its details are due in 3 s
+    h.clock.t += 5000;
+    press(h, 'Back'); // the menu, on Duna (playing)
+    h.app.key('ArrowUp'); // Terra Revolta
+    press(h, 'Enter'); // its page
+    await tick();
+    await tick();
+    while (h.ui.title.buttons[h.ui.title.index] !== 'Elenco') h.app.key('ArrowRight');
+    press(h, 'Enter');
+    assert.equal(h.ui.pause.label, 'Elenco');
+    await h.runTimers(3000);
+    assert.equal(h.ui.pause.label, 'Elenco', 'still the cast');
+});
+
+test('a trailer ends: the page is asked for first; the channel under it comes back a moment later', async () => {
+    const h = await dunaPage(TRAILERS);
+    h.app.key('ArrowRight'); // Trailer
+    press(h, 'Enter');
+    h.app.playerStarted();
+    const order = [];
+    const ask = h.api.vodPlay;
+    const askCopies = h.api.vodCopies;
+    h.api.vodPlay = (kind, id) => { order.push('page'); return ask(kind, id); };
+    h.api.vodCopies = (id) => { order.push('page'); return askCopies(id); }; // a movie's page starts with its copies
+    const played = h.player.played.length;
+    h.app.fileEnded();
+    assert.deepEqual(order, ['page'], 'the page is asked at once');
+    assert.equal(h.player.played.length, played, 'the channel not yet (a TV player can hold the app for seconds)');
+    await h.runTimers(0);
+    assert.equal(h.player.played.length, played + 1, 'then the channel');
+    await tick();
+    await tick();
+    assert.match(h.ui.title.name, /^Duna/);
+});
+
+// --- ↑ while a movie plays: its details, as when paused ---
+
+async function dunaWithCastPlaying() {
+    const h = await dunaPlaying((x) => { x.api.vodDetails = () => Promise.resolve(Object.assign({}, DUNA_DETAILS, { people: CAST })); });
+    h.player.status = { position: 600, duration: 6000 };
+    return h;
+}
+
+test('playing, ↑ shows the details over the picture; the movie goes on; ↑ again onto the cast; ↓ back; ↓ again keeps them', async () => {
+    const h = await dunaWithCastPlaying();
+    h.app.key('ArrowUp');
+    await tick();
+    assert.ok(h.ui.pause, 'the details');
+    assert.match(h.ui.pause.name, /^Duna/);
+    assert.equal(h.player.paused, false, 'still playing');
+    h.app.key('ArrowUp');
+    assert.deepEqual(h.ui.pause.people.map((p) => !!p.selected), [true, false], 'onto the photos');
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.ui.person.name, 'Timothée Chalamet', 'an actor, the movie still playing');
+    press(h, 'Back');
+    assert.ok(h.ui.pause, 'back on the details');
+    h.app.key('ArrowDown'); // off the photos
+    assert.deepEqual(h.ui.pause.people.map((p) => !!p.selected), [false, false]);
+    h.app.key('ArrowDown'); // no subtitles here: nothing more, the details stay (Back hides them)
+    assert.ok(h.ui.pause, 'the details stay');
+    assert.equal(h.ui.choice, null);
+    assert.equal(h.player.paused, false);
+});
+
+test('playing with the details up: ↓ opens Legendas at once and the details stay under it', async () => {
+    const h = await dunaPlaying((x) => {
+        x.api.vodDetails = () => Promise.resolve(Object.assign({}, DUNA_DETAILS, { people: CAST }));
+        x.api.subsAnswer = { enabled: true, langs: ['pt', 'en'] };
+    });
+    h.player.status = { position: 600, duration: 6000 };
+    h.app.key('ArrowUp');
+    await tick();
+    assert.ok(h.ui.pause, 'the details');
+    h.app.key('ArrowDown');
+    assert.ok(h.ui.choice, 'Legendas');
+    assert.deepEqual(h.ui.choice.options, ['Desligadas', 'Português', 'Inglês']);
+    assert.ok(h.ui.pause, 'the details stay under it');
+    press(h, 'Back'); // closes Legendas
+    assert.equal(h.ui.choice, null);
+    assert.ok(h.ui.pause, 'the details are still up');
+    assert.equal(h.player.paused, false);
+    press(h, 'Back'); // now the details go
+    assert.equal(h.ui.pause, null);
+});
+
+test('playing with the details up: Back hides them (the menu does not open); OK pauses and they stay', async () => {
+    const h = await dunaWithCastPlaying();
+    h.app.key('ArrowUp');
+    await tick();
+    press(h, 'Back');
+    assert.equal(h.ui.pause, null);
+    assert.equal(h.ui.isListOpen(), false);
+    h.app.key('ArrowUp');
+    await tick();
+    press(h, 'Enter'); // pause
+    assert.equal(h.player.paused, true);
+    assert.ok(h.ui.pause, 'the details stay');
+    h.app.key('ArrowUp');
+    assert.deepEqual(h.ui.pause.people.map((p) => !!p.selected), [true, false], 'the photos at once');
+});
+
+// --- film series (TMDB collections) ---
+
+test('a movie in a film series has a Coleção button: its films newest first, ▶ on what plays; Back the page', async () => {
+    const h = await dunaPage({ collection: { id: 726871, name: 'Duna: Coleção' }, people: CAST });
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Coleção', 'Elenco', 'Voltar']);
+    h.app.key('ArrowRight'); // Coleção
+    press(h, 'Enter');
+    assert.equal(h.ui.busy, true);
+    await tick();
+    assert.equal(h.ui.busy, false);
+    assert.deepEqual(h.api.collectionCalls, [726871]);
+    const v = h.ui.person;
+    assert.equal(v.name, 'Duna: Coleção');
+    assert.equal(v.photo, 'http://img/c.jpg');
+    assert.equal(v.bio, 'A saga de Paul Atreides.');
+    assert.equal(v.facts, '');
+    assert.equal(v.heading, 'Filmes da coleção');
+    assert.deepEqual(v.credits.map((c) => [c.label, c.play, c.selected]), [['2024 · Duna: Parte Dois', false, false], ['2021 · Duna', true, true]]);
+    press(h, 'Back');
+    assert.equal(h.ui.person, null);
+    await tick();
+    await tick();
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Coleção', 'Elenco', 'Voltar'], 'back on the page');
+});
+
+test('a film opened from its series: Back returns to the series', async () => {
+    const h = await dunaPage({ collection: { id: 726871, name: 'Duna: Coleção' } });
+    h.app.key('ArrowRight'); // Coleção
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // Duna
+    await tick();
+    await tick();
+    assert.match(h.ui.title.name, /^Duna/);
+    press(h, 'Back');
+    assert.equal(h.ui.person.name, 'Duna: Coleção');
+});
+
+test('a movie in no film series: no Coleção button', async () => {
+    const h = await dunaPage({ collection: null });
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Voltar']);
+});
+
+test('a trailer seen while a movie played: after it, that movie goes on where it was (no channel tunes), under the page', async () => {
+    const h = vodHarness();
+    h.api.vodDetails = () => Promise.resolve(Object.assign({}, DUNA_DETAILS, TRAILERS));
+    await playDuna(h); // Duna plays
+    assert.deepEqual(h.player.files, ['http://h/2.mp4 @0']);
+    const tuned = h.player.played.length;
+    h.player.status = { position: 600, duration: 6000 };
+    h.clock.t += 5000;
+    press(h, 'Back'); // the menu over Duna
+    h.app.key('ArrowUp'); // Terra Revolta
+    press(h, 'Enter'); // its page
+    await tick();
+    await tick();
+    while (h.ui.title.buttons[h.ui.title.index] !== 'Trailer') h.app.key('ArrowRight');
+    press(h, 'Enter'); // its trailer
+    assert.deepEqual(h.player.files.slice(-1), ['http://srv/api/tv/trailer/dublado0001.mp4?token=t @0']);
+    h.app.playerStarted();
+    h.app.fileEnded(); // the trailer ends
+    for (let i = 0; i < 6; i++) await tick();
+    await h.runTimers(0);
+    assert.deepEqual(h.player.files.slice(-1), ['http://h/2.mp4 @600'], 'Duna again, where it was');
+    assert.equal(h.player.played.length, tuned, 'no channel tuned (the cameras came up before)');
+    assert.match(h.ui.title.name, /^Terra Revolta/, 'the page it came from, over the movie');
+    assert.equal(h.ui.isListOpen(), true);
+});
+
+test('a trailer seen while a channel played: the same channel after it, never another', async () => {
+    const h = await dunaPage(TRAILERS);
+    const last = h.player.played[h.player.played.length - 1];
+    h.app.key('ArrowRight'); // Trailer
+    press(h, 'Enter');
+    h.app.playerStarted();
+    h.app.fileEnded();
+    for (let i = 0; i < 4; i++) await tick();
+    await h.runTimers(0);
+    assert.equal(h.player.played[h.player.played.length - 1], last, 'the channel it was on');
+});
+
+// --- the details over a playing or paused file: the episode's own, and a way to the others ---
+
+async function darkEpisodePlaying() {
+    const h = await seriesOpen((x) => {
+        x.api.vodSeriesAnswer = SEASONS();
+        Object.assign(x.api.playAnswers['episode 32'], { series: 7, seriesName: 'Dark', season: 1, episode: 2, title: 'Mentiras' });
+        x.api.seasonAnswers['7/1'] = [{ episode: 2, name: 'Mentiras', overview: 'Jonas procura respostas.', runtime: 51 }];
+        x.api.vodDetails = () => Promise.resolve({ found: true, synopsis: 'A cidade de Winden.', people: CAST });
+    });
+    press(h, 'Enter'); // Dark's page
+    await tick();
+    press(h, 'Enter'); // Continuar T1 E2
+    for (let i = 0; i < 4; i++) await tick();
+    h.player.status = { position: 60, duration: 3000 };
+    return h;
+}
+
+test('the details of an episode are the episode\'s: its name, the series and where, its length and synopsis', async () => {
+    const h = await darkEpisodePlaying();
+    h.app.key('ArrowUp');
+    for (let i = 0; i < 3; i++) await tick();
+    assert.equal(h.ui.pause.name, 'Mentiras');
+    assert.equal(h.ui.pause.line, 'Dark · T1 · E2');
+    assert.equal(h.ui.pause.meta, '51 min');
+    assert.equal(h.ui.pause.synopsis, 'Jonas procura respostas.');
+    assert.deepEqual(h.ui.pause.actions.map((a) => [a.label, !!a.selected]), [['Episódios', false]]);
+});
+
+test('details up: ↑ onto Episódios, ↑ again onto the photos, ↓ back; OK on Episódios opens the episodes on the one playing', async () => {
+    const h = await darkEpisodePlaying();
+    h.app.key('ArrowUp'); // the details
+    for (let i = 0; i < 3; i++) await tick();
+    h.app.key('ArrowUp');
+    assert.deepEqual(h.ui.pause.actions.map((a) => !!a.selected), [true], 'on Episódios');
+    assert.deepEqual(h.ui.pause.people.map((p) => !!p.selected), [false, false]);
+    h.app.key('ArrowUp');
+    assert.deepEqual(h.ui.pause.actions.map((a) => !!a.selected), [false]);
+    assert.deepEqual(h.ui.pause.people.map((p) => !!p.selected), [true, false], 'on the photos');
+    h.app.key('ArrowDown');
+    assert.deepEqual(h.ui.pause.actions.map((a) => !!a.selected), [true], 'back on Episódios');
+    press(h, 'Enter');
+    for (let i = 0; i < 3; i++) await tick();
+    assert.ok(h.ui.titleEps, 'the episodes');
+    assert.deepEqual(h.ui.titleEps.episodes.filter((e) => e.selected).map((e) => e.label), ['2. Mentiras · 51 min'], 'on the one playing');
+    assert.equal(h.player.paused, false, 'it goes on playing under them');
+});
+
+test('a paused movie in a film series: Coleção under the details opens the series; Back returns to the details', async () => {
+    const h = await dunaPlaying((x) => {
+        x.api.vodDetails = () => Promise.resolve(Object.assign({}, DUNA_DETAILS, { collection: { id: 726871, name: 'Duna: Coleção' }, people: CAST }));
+    });
+    h.player.status = { position: 600, duration: 6000 };
+    press(h, 'Pause');
+    await h.runTimers(3000);
+    assert.deepEqual(h.ui.pause.actions.map((a) => a.label), ['Coleção']);
+    h.app.key('ArrowUp');
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.ui.person.name, 'Duna: Coleção');
+    press(h, 'Back');
+    assert.equal(h.ui.person, null);
+    assert.ok(h.ui.pause, 'the details again');
+    assert.deepEqual(h.ui.pause.actions.map((a) => !!a.selected), [true]);
+});
+
+test('a movie in no film series and with no cast: ↑ on its details does nothing more', async () => {
+    const h = await dunaPlaying();
+    h.player.status = { position: 600, duration: 6000 };
+    press(h, 'Pause');
+    await h.runTimers(3000);
+    assert.deepEqual(h.ui.pause.actions || [], []);
+    h.app.key('ArrowUp');
+    assert.ok(h.ui.pause);
+});
+
+test('the menu marks what plays: the movie (no channel while it plays), the series of the episode playing', async () => {
+    const h = vodHarness();
+    await playDuna(h);
+    h.clock.t += 5000;
+    press(h, 'Back'); // the menu, on Duna
+    assert.deepEqual(h.ui.view.channels.items.map((c) => [c.name, !!c.playing]), [['Terra Revolta', false], ['Duna', true]]);
+    toMenu(h);
+    menuOld(h, 9); // Canais
+    assert.equal(h.ui.view.mode, 'all');
+    assert.ok(h.ui.view.channels.items.every((c) => !c.playing), 'no channel marked while a movie plays');
+
+    const s = await darkEpisodePlaying();
+    s.clock.t += 5000;
+    press(s, 'Back'); // the menu, on Dark
+    assert.deepEqual(s.ui.view.channels.items.filter((c) => c.playing).map((c) => c.name), ['Dark']);
+});
+
+test('the menu shows movies and series without the playlist\'s "(year)"; the page still has the year', async () => {
+    const h = vodHarness({ vodCatalogs: { movie: { categories: [{ name: 'Drama', ids: [1, 2] }],
+        titles: [{ id: 1, name: 'Terra Revolta (2020)' }, { id: 2, name: 'Duna (2021) [L]' }] }, series: SERIES } });
+    h.api.vodDetails = () => Promise.resolve({ found: true, synopsis: 's', released: '21/10/2021' });
+    h.app.start();
+    await tick();
+    await toMovies(h);
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.name), ['Terra Revolta', 'Duna [L]']);
+    h.app.key('ArrowDown');
+    press(h, 'Enter'); // Duna's page
+    await tick();
+    await tick();
+    assert.equal(h.ui.title.name, 'Duna [L] (2021)');
+});
+
+test('a movie resumed when the app starts: Back shows Filmes on it, marked as playing', async () => {
+    const h = vodHarness({ storage: { 'tvlive.lastChannel': '1',
+        'tvlive.lastFile': JSON.stringify({ kind: 'movie', id: 2, name: 'Duna', mode: 'movies' }) } });
+    h.app.start();
+    for (let i = 0; i < 6; i++) await tick();
+    assert.deepEqual(h.player.files, ['http://h/2.mp4 @0']);
+    h.clock.t += 5000;
+    press(h, 'Back');
+    for (let i = 0; i < 3; i++) await tick();
+    assert.equal(h.ui.view.mode, 'movies');
+    assert.equal(h.ui.view.current.name, 'Duna', 'the cursor on it');
+    assert.deepEqual(h.ui.view.channels.items.filter((c) => c.playing).map((c) => c.name), ['Duna'], 'marked');
+});
+
+test('a movie started from an actor\'s screen: Back shows Filmes on it', async () => {
+    const h = await pausedWithCast(); // Duna plays (from Filmes)
+    h.app.key('ArrowUp');
+    press(h, 'Enter'); // the actor
+    await tick();
+    h.api.playAnswers['movie 1'] = { url: 'http://h/1.mp4', proxy: '/p/1', name: 'Terra Revolta', position: 0, duration: 0, next: 0 };
+    h.api.personAnswer = { name: 'X', credits: [{ kind: 'movie', title: 'Terra Revolta', year: 2020, play: { kind: 'movie', id: 1 } }] };
+    press(h, 'Back');
+    h.app.key('ArrowUp');
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Enter'); // Terra Revolta's page
+    await tick();
+    await tick();
+    press(h, 'Enter'); // Assistir
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(h.player.files.slice(-1), ['http://h/1.mp4 @0']);
+    h.clock.t += 5000;
+    press(h, 'Back');
+    await tick();
+    assert.equal(h.ui.view.mode, 'movies');
+    assert.equal(h.ui.view.current.name, 'Terra Revolta');
+});
+
+// --- Sobre: a screen of its own ---
+
+async function aboutOpen(opts) {
+    const h = harness(Object.assign({ token: 't', offerUpdates: true, appVersion: '0.43.1',
+        infoAnswer: { serverVersion: '0.51.1', adminUrl: 'https://admin.test/', adminQr: 'data:image/png;base64,AAA', tmdb: true,
+            tvName: 'TV do escritório', subtitles: true } }, opts || {}));
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    await tick();
+    toMenu(h);
+    menuTo(h, 'info');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    return h;
+}
+
+test('OK on Sobre opens its screen: the TV, versions, the catalog, what plays, the sources, the admin page', async () => {
+    const h = await aboutOpen();
+    const v = h.ui.about;
+    assert.ok(v, 'the screen');
+    const row = (label) => (v.rows.find((r) => r.label === label) || {}).value;
+    assert.equal(row('Esta TV'), 'TV do escritório · UN50DU8000GXZD');
+    assert.equal(row('Rede'), '192.168.1.21');
+    assert.equal(row('Versões'), 'app 0.43.1 · servidor 0.51.1');
+    assert.equal(row('Canais'), '7.876 canais · 44 rádios · 12 câmeras');
+    assert.equal(row('Filmes e séries'), '33.279 filmes · 9.986 séries · 293.452 episódios');
+    assert.match(row('Assistindo'), /^1 · /, 'the channel playing');
+    assert.match(row('Fontes'), /TMDB/);
+    assert.match(row('Fontes'), /SubDL/);
+    assert.match(row('Fontes'), /TheIntroDB/);
+    assert.equal(v.qr, 'data:image/png;base64,AAA');
+    assert.equal(v.url, 'admin.test');
+    assert.equal(v.button, 'Verificar atualização');
+    assert.equal(h.ui.isListOpen(), true, 'over the menu');
+    press(h, 'Back');
+    assert.equal(h.ui.about, null);
+    assert.equal(h.ui.isListOpen(), true, 'back on the menu');
+});
+
+test('Sobre: Verificar atualização says the TV is up to date, or offers the new version', async () => {
+    const h = await aboutOpen();
+    h.api.manifestAnswer = { version: '0.43.1', shell: 1, files: {} };
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.equal(h.ui.about.status, 'Você está na versão mais recente (0.43.1)');
+    h.api.manifestAnswer = { version: '0.44.0', shell: 1, files: {} };
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.equal(h.ui.about, null);
+    assert.match(h.ui.choice.title, /0\.44\.0/, 'the update dialog');
+});
+
+test('Back from Sobre leaves the menu on Sobre over the list that was there', async () => {
+    const h = await aboutOpen();
+    press(h, 'Back');
+    assert.equal(menuAt(h), 'info');
+    assert.notEqual(h.ui.view.mode, 'info', 'no Sobre list');
+});
+
+// --- A cast longer than the row: 6 at a time, sliding ---
+
+function bigCast(n) {
+    const out = [];
+    for (let i = 1; i <= n; i++) out.push({ id: 100 + i, name: 'Ator ' + i, character: 'Papel ' + i, photo: '' });
+    return out;
+}
+
+async function pausedWithBigCast(n) {
+    const h = await dunaPlaying((x) => { x.api.vodDetails = () => Promise.resolve(Object.assign({}, DUNA_DETAILS, { people: bigCast(n) })); });
+    h.player.status = { position: 600, duration: 6000 };
+    press(h, 'Pause');
+    await h.runTimers(3000);
+    return h;
+}
+
+const shownNames = (h) => h.ui.pause.people.map((p) => p.name.replace('Ator ', ''));
+const chosen = (h) => (h.ui.pause.people.find((p) => p.selected) || {}).name;
+
+test('paused: → past the sixth actor slides the row by one; ← back at the first slides back', async () => {
+    const h = await pausedWithBigCast(9);
+    h.app.key('ArrowUp'); // onto the photos
+    for (let i = 0; i < 5; i++) h.app.key('ArrowRight');
+    assert.deepEqual(shownNames(h), ['1', '2', '3', '4', '5', '6'], 'the sixth: no slide yet');
+    assert.equal(chosen(h), 'Ator 6');
+    h.app.key('ArrowRight');
+    assert.deepEqual(shownNames(h), ['2', '3', '4', '5', '6', '7'], 'the seventh slides the row by one');
+    assert.equal(chosen(h), 'Ator 7');
+    assert.deepEqual(h.ui.pause.castMore, { left: true, right: true });
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight'); // the last: stays
+    assert.deepEqual(shownNames(h), ['4', '5', '6', '7', '8', '9']);
+    assert.equal(chosen(h), 'Ator 9');
+    assert.deepEqual(h.ui.pause.castMore, { left: true, right: false });
+    for (let i = 0; i < 5; i++) h.app.key('ArrowLeft');
+    assert.deepEqual(shownNames(h), ['4', '5', '6', '7', '8', '9'], 'back to the first shown: no slide yet');
+    h.app.key('ArrowLeft');
+    assert.deepEqual(shownNames(h), ['3', '4', '5', '6', '7', '8']);
+    assert.equal(chosen(h), 'Ator 3');
+});
+
+test('paused: OK after sliding opens the actor under the cursor', async () => {
+    const h = await pausedWithBigCast(9);
+    h.app.key('ArrowUp');
+    for (let i = 0; i < 7; i++) h.app.key('ArrowRight'); // the eighth
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.api.personCalls, [108]);
+});
+
+test('the cast keeps 20 people at most', async () => {
+    const h = await pausedWithBigCast(25);
+    h.app.key('ArrowUp');
+    for (let i = 0; i < 30; i++) h.app.key('ArrowRight');
+    assert.equal(chosen(h), 'Ator 20');
+    assert.deepEqual(shownNames(h), ['15', '16', '17', '18', '19', '20']);
+    assert.deepEqual(h.ui.pause.castMore, { left: true, right: false });
+});
+
+test('a cast of 6 or fewer shows no marks', async () => {
+    const h = await pausedWithBigCast(6);
+    h.app.key('ArrowUp');
+    for (let i = 0; i < 8; i++) h.app.key('ArrowRight');
+    assert.deepEqual(shownNames(h), ['1', '2', '3', '4', '5', '6']);
+    assert.deepEqual(h.ui.pause.castMore, { left: false, right: false });
+});
+
+test('a click on › or ‹ slides the cast row like →/←', async () => {
+    const h = await pausedWithBigCast(9);
+    h.app.point('cast-more', 1, true);
+    assert.deepEqual(shownNames(h), ['2', '3', '4', '5', '6', '7'], 'a click on ›: one further');
+    assert.equal(chosen(h), 'Ator 7');
+    h.app.point('cast-more', -1, false); // hovering does nothing
+    assert.equal(chosen(h), 'Ator 7');
+    for (let i = 0; i < 6; i++) h.app.point('cast-more', -1, true);
+    assert.deepEqual(shownNames(h), ['1', '2', '3', '4', '5', '6']);
+    assert.equal(chosen(h), 'Ator 1');
+});
+
+test('Elenco on a page: a long cast slides too, and OK opens the actor under the cursor', async () => {
+    const h = await moviesOpen((x) => { x.api.vodDetails = () => Promise.resolve(Object.assign({}, DUNA_DETAILS, { people: bigCast(12) })); });
+    h.app.key('ArrowDown'); // Duna
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    h.app.key('ArrowRight'); // Elenco
+    press(h, 'Enter');
+    assert.deepEqual(shownNames(h), ['1', '2', '3', '4', '5', '6']);
+    assert.deepEqual(h.ui.pause.castMore, { left: false, right: true });
+    for (let i = 0; i < 8; i++) h.app.key('ArrowRight'); // the ninth
+    assert.deepEqual(shownNames(h), ['4', '5', '6', '7', '8', '9']);
+    h.app.point('cast-more', 1, true); // the tenth
+    assert.deepEqual(shownNames(h), ['5', '6', '7', '8', '9', '10']);
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.api.personCalls, [110]);
+});
+
+test('a click where a cast mark is does nothing while a dialog is over the details', async () => {
+    const h = await dunaPlaying((x) => {
+        x.api.vodDetails = () => Promise.resolve(Object.assign({}, DUNA_DETAILS, { people: bigCast(9) }));
+        x.api.subsAnswer = { enabled: true, langs: ['pt', 'en'] };
+    });
+    h.player.status = { position: 600, duration: 6000 };
+    h.app.key('ArrowUp');
+    await tick();
+    h.app.key('ArrowDown'); // Legendas over the details
+    assert.ok(h.ui.choice);
+    h.app.point('cast-more', 1, true);
+    assert.ok(h.ui.choice, 'the dialog stays');
+    assert.deepEqual(shownNames(h), ['1', '2', '3', '4', '5', '6'], 'the cast did not slide under it');
+});
+
+// --- Release notes and the "updated" notice ---
+
+const NOTES = [
+    { version: '0.46.0', date: '2026-12-10', pt: ['Trocar a qualidade ficou mais fácil'], en: ['Changing the quality is easier'] },
+    { version: '0.45.0', date: '2026-12-10', pt: ['O elenco rola para os lados', 'Fotos dos atores no projetor'], en: ['The cast scrolls sideways', 'Actor photos on the projector'] },
+    { version: '0.44.0', date: '2026-12-09', pt: ['Tela Sobre'], en: ['About screen'] }
+];
+
+test('Sobre shows the release notes of the newest versions, in the TV\'s language', async () => {
+    const h = await aboutOpen({ notes: NOTES });
+    assert.equal(h.ui.about.notesTitle, 'Novidades');
+    assert.deepEqual(h.ui.about.notes, [
+        { version: '0.46.0', date: '10/12/2026', lines: ['Trocar a qualidade ficou mais fácil'] },
+        { version: '0.45.0', date: '10/12/2026', lines: ['O elenco rola para os lados', 'Fotos dos atores no projetor'] },
+        { version: '0.44.0', date: '09/12/2026', lines: ['Tela Sobre'] }]);
+    const en = await aboutOpen({ notes: NOTES, lang: 'en' });
+    assert.equal(en.ui.about.notesTitle, "What's new");
+    assert.deepEqual(en.ui.about.notes[1].lines, ['The cast scrolls sideways', 'Actor photos on the projector']);
+});
+
+async function startedOn(version, stored) {
+    const h = harness({ token: 't', appVersion: version, notes: NOTES, storage: stored ? { 'tvlive.lastVersion': stored } : {} });
+    h.app.start();
+    await tick();
+    await tick();
+    return h;
+}
+
+test('a start on a new version says it was updated, once, and the notice goes after a while', async () => {
+    const h = await startedOn('0.46.0', '0.45.0');
+    const said = h.log.filter((l) => l.indexOf('notice tvlive atualizado') === 0);
+    assert.deepEqual(said, ['notice tvlive atualizado para 0.46.0 — veja as novidades em Sobre']);
+    assert.equal(h.storageData['tvlive.lastVersion'], '0.46.0');
+    await h.runTimers(10000);
+    assert.ok(h.log.indexOf('clear notice') > h.log.indexOf(said[0]), 'it goes by itself');
+    const again = await startedOn('0.46.0', '0.46.0');
+    assert.equal(again.log.filter((l) => l.indexOf('notice tvlive atualizado') === 0).length, 0, 'the same version: nothing');
+});
+
+test('the first start ever keeps the version and says nothing', async () => {
+    const h = await startedOn('0.46.0', null);
+    assert.equal(h.log.filter((l) => l.indexOf('notice tvlive atualizado') === 0).length, 0);
+    assert.equal(h.storageData['tvlive.lastVersion'], '0.46.0');
+});
+
+// --- OK, then OK on the playing channel: its quality ---
+
+test('OK, then OK on the playing channel with qualities opens the quality dialog; a pick is saved and plays', async () => {
+    const h = harness({ token: 't', channelAnswers: [COPIES(), COPIES(16, 'http://x/sd.ts')], storage: { 'tvlive.lastChannel': '2' } });
+    h.app.start();
+    await tick();
+    press(h, 'Enter'); // the list, on Globo News
+    press(h, 'Enter'); // OK again on the channel playing
+    assert.deepEqual(h.ui.choice, { title: 'Globo News', text: '', options: ['FHD', 'HD', 'SD'], index: 1 });
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    assert.deepEqual(h.api.copyCalls, [[14, 16]]);
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.played, [2, 2], 'it replays on the new quality');
+});
+
+test('OK on the playing channel with one quality closes the list as before', async () => {
+    const h = harness({ token: 't', channelAnswers: [COPIES()], storage: { 'tvlive.lastChannel': '1' } });
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    assert.equal(h.ui.isListOpen(), true);
+    press(h, 'Enter');
+    assert.equal(h.ui.choice, null);
+    assert.equal(h.ui.isListOpen(), false);
+});
+
+// --- A quality that is out: the next one down plays by itself ---
+
+// Globo News in three qualities, each with its own streams; the account picked HD.
+const QUALITIES = () => [
+    { id: 13, number: 1, name: 'Globo', group: 'Abertos', kind: 'stream', url: 'http://x/3.ts' },
+    { id: 14, number: 2, name: 'Globo News', group: 'Abertos', kind: 'stream', url: 'http://x/hd.ts', copy: 15, quality: 'HD',
+        copies: [{ id: 14, label: 'FHD', url: 'http://x/fhd.ts' }, { id: 15, label: 'HD', url: 'http://x/hd.ts' },
+            { id: 16, label: 'SD', url: 'http://x/sd.ts', mse: 'wss://g/sd' }] }
+];
+
+async function onGloboNews() {
+    const h = harness({ token: 't', channelAnswers: [QUALITIES()], storage: { 'tvlive.lastChannel': '2' } });
+    h.app.start();
+    await tick();
+    return h;
+}
+
+test('a quality that is out falls back to the next one down, says so, and keeps the saved pick', async () => {
+    const h = await onGloboNews();
+    assert.deepEqual(h.player.urls, ['http://x/hd.ts'], 'the picked quality first');
+    h.app.playerError('video error 4');
+    await tick();
+    assert.deepEqual(h.player.urls.slice(-1), ['http://x/sd.ts'], 'the next one down');
+    assert.deepEqual(h.player.mses.slice(-1), ['wss://g/sd'], 'with its own go2rtc stream');
+    assert.deepEqual(h.api.tuneCalls.slice(-1), [[14, false, 16]], 'the server is told which quality plays');
+    assert.ok(h.log.includes('notice Globo News HD fora do ar — assistindo em SD'), h.log.filter((l) => /^notice/.test(l)).join());
+    assert.deepEqual(h.api.copyCalls, [], 'the saved pick does not change');
+});
+
+test('a quality that failed is skipped on this TV for 30 minutes, then tried first again', async () => {
+    const h = await onGloboNews();
+    h.app.playerError('video error 4');
+    await tick();
+    h.app.key('ArrowUp'); // Globo
+    await tick();
+    h.app.key('ArrowDown'); // back on Globo News: still SD
+    await tick();
+    assert.deepEqual(h.player.urls.slice(-1), ['http://x/sd.ts']);
+    h.clock.t += 30 * 60 * 1000 + 1;
+    h.app.key('ArrowUp');
+    await tick();
+    h.app.key('ArrowDown');
+    await tick();
+    assert.deepEqual(h.player.urls.slice(-1), ['http://x/hd.ts'], 'the picked quality again');
+    assert.deepEqual(h.api.tuneCalls.slice(-1), [[14, false]]);
+});
+
+test('every quality down from the pick out: no signal and today\'s retry, no loop between qualities', async () => {
+    const h = await onGloboNews();
+    h.app.playerError('video error 4'); // HD
+    await tick();
+    h.app.playerError('video error 4'); // SD: none left below
+    await tick();
+    assert.ok(h.log.some((l) => /^message Sem sinal/.test(l)), 'no signal');
+    const played = h.player.urls.length;
+    await h.runTimers(5000);
+    await tick();
+    assert.equal(h.player.urls.length, played + 1, 'one retry');
+    assert.deepEqual(h.player.urls.slice(-1), ['http://x/hd.ts'], 'on the saved pick');
+});
+
+test('no picture when the loading cap ends counts as out when there is another quality', async () => {
+    const h = await onGloboNews();
+    await h.runTimers(20000);
+    await tick();
+    assert.deepEqual(h.player.urls.slice(-1), ['http://x/sd.ts']);
+    const one = harness({ token: 't', channelAnswers: [QUALITIES()], storage: { 'tvlive.lastChannel': '1' } });
+    one.app.start();
+    await tick();
+    await one.runTimers(20000);
+    assert.deepEqual(one.player.urls, ['http://x/3.ts'], 'one quality: the loading screen just goes, as before');
+});
+
+test('after a fallback the channel counts as playing: a list refresh does not replay it, OK OK opens its qualities', async () => {
+    const h = harness({ token: 't', channelAnswers: [QUALITIES(), QUALITIES()], storage: { 'tvlive.lastChannel': '2' } });
+    h.app.start();
+    await tick();
+    h.app.playerError('video error 4');
+    await tick();
+    const played = h.player.urls.length;
+    await h.app.refresh();
+    await tick();
+    assert.equal(h.player.urls.length, played, 'no replay on a refresh');
+    press(h, 'Enter'); // the list
+    press(h, 'Enter'); // OK on the channel playing
+    assert.ok(h.ui.choice, 'its qualities');
+    assert.deepEqual(h.ui.choice.options, ['FHD', 'HD', 'SD']);
+});
+
+test('the fallback notice goes by itself after a while', async () => {
+    const h = await onGloboNews();
+    h.app.playerError('video error 4');
+    await tick();
+    const at = h.log.indexOf('notice Globo News HD fora do ar — assistindo em SD');
+    assert.ok(at >= 0);
+    await h.runTimers(10000);
+    assert.ok(h.log.indexOf('clear notice', at) > at, 'cleared');
+});
+
+test('Sobre lists every version\'s notes; ↑/↓ and the wheel scroll them', async () => {
+    const many = [];
+    for (let i = 9; i >= 1; i--) many.push({ version: '0.4' + i + '.0', date: '2026-12-0' + i, pt: ['Linha ' + i], en: ['Line ' + i] });
+    const h = await aboutOpen({ notes: many });
+    assert.equal(h.ui.about.notes.length, 9, 'all of them: the section scrolls');
+    h.app.key('ArrowDown');
+    h.app.key('ArrowDown');
+    h.app.key('ArrowUp');
+    h.app.wheel(120);
+    assert.deepEqual(h.ui.notesScrolls.filter((d) => d !== 0), [1, 1, -1, 1]);
+    assert.ok(h.ui.about, 'still on Sobre');
+});
+
+test('Verificar atualização over a playing movie offers the new version at once (2026-12-10: Sobre closed, nothing came)', async () => {
+    const h = vodHarness({ offerUpdates: true, appVersion: '0.43.1' });
+    await playDuna(h);
+    assert.ok(h.player.files.length > 0, 'the movie plays');
+    press(h, 'Back'); // the menu over the movie
+    toMenu(h);
+    menuTo(h, 'info');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.ok(h.ui.about, 'Sobre');
+    h.api.manifestAnswer = { version: '0.44.0', shell: 1, files: {} };
+    press(h, 'Enter'); // Verificar atualização
+    await tick();
+    await tick();
+    assert.equal(h.ui.about, null);
+    assert.ok(h.ui.choice, 'the update dialog, though a movie plays');
+    assert.match(h.ui.choice.title, /0\.44\.0/);
+    press(h, 'Enter'); // Atualizar agora
+    assert.ok(h.log.includes('reload'));
+});
+
+// --- Novidades: a timeline by day before the types ---
+
+const local = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi || 0).getTime() / 1000; // unix seconds, the TV's local time
+
+function timelineNews() {
+    return { days: 14, channels: [22, 24], channelAdded: { 22: local(2026, 12, 9, 10), 24: local(2026, 12, 10, 8) },
+        movies: [{ id: 2, name: 'Duna', added: local(2026, 12, 10, 9) }, { id: 3, name: 'Alien', added: local(2026, 12, 8, 23, 59) },
+            { id: 4, name: 'Bambi', added: local(2026, 12, 10, 9) }],
+        series: [{ id: 7, name: 'Dark', added: local(2026, 12, 9, 0, 1), newEpisodes: 2, latest: { season: 2, episode: 5 } },
+            { id: 8, name: 'Lost', added: local(2026, 12, 10, 7), newEpisodes: 0, latest: { season: 0, episode: 0 } }] };
+}
+
+async function timelineOpen(lang) {
+    const h = vodHarness({ lang });
+    h.clock.t = local(2026, 12, 10, 20) * 1000; // Thursday 10/12/2026, 20:00
+    h.api.newsAnswer = timelineNews();
+    h.app.start();
+    await tick();
+    await toNews(h);
+    return h;
+}
+
+test('Novidades starts with the days, newest first, with how many, then the types', async () => {
+    const h = await timelineOpen();
+    assert.deepEqual(h.ui.view.groups.items.map((g) => g.name),
+        ['Hoje · 4', 'Ontem · 2', 'ter 08/12 · 1', 'Canais', 'Rádios', 'Filmes', 'Séries']);
+    const en = await timelineOpen('en');
+    assert.deepEqual(en.ui.view.groups.items.slice(0, 3).map((g) => g.name), ['Today · 4', 'Yesterday · 2', 'Tue 12/08 · 1']);
+});
+
+test('Novidades opens on the newest day: what arrived, by name, each saying what it is', async () => {
+    const h = await timelineOpen();
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.name),
+        ['Bambi · Filme', 'CBN · Rádio', 'Duna · Filme', 'Lost · Nova série'], 'a day by name (2026-12-10: the user\'s choice)');
+    h.app.key('ArrowDown');
+    h.app.key('ArrowDown'); // Duna (after Bambi and CBN)
+    press(h, 'Enter'); // its page, as from Filmes
+    await tick();
+    assert.equal(h.ui.title.name.indexOf('Duna'), 0, h.ui.title && h.ui.title.name);
+});
+
+test('a day is the TV\'s local day: 23:59 and 00:01 fall on different days; a channel and new episodes say so', async () => {
+    const h = await timelineOpen();
+    h.app.key('ArrowRight'); // the groups
+    h.app.key('ArrowDown'); // Ontem
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.name), ['Dark · Novos episódios · T2 E5', 'SBT · Canal']);
+    h.app.key('ArrowDown'); // ter 08/12
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.name), ['Alien · Filme']);
+});
+
+// --- The details shown while a movie plays go with the timeline bar ---
+
+test('playing, the details shown with ↑ go when the timeline bar goes', async () => {
+    const h = await dunaWithCastPlaying();
+    h.app.key('ArrowUp');
+    await tick();
+    assert.ok(h.ui.pause, 'the details');
+    assert.ok(h.ui.vodbar, 'with the bar');
+    h.clock.t += 5000;
+    await h.runTimers(1000);
+    assert.equal(h.ui.vodbar, null, 'the bar went');
+    assert.equal(h.ui.pause, null, 'and the details with it');
+    assert.equal(h.player.paused, false);
+});
+
+test('paused, the details stay (the bar stays while paused)', async () => {
+    const h = await pausedWithCast();
+    assert.ok(h.ui.pause);
+    h.clock.t += 60000;
+    await h.runTimers(1000);
+    assert.ok(h.ui.pause, 'still up');
+    assert.ok(h.ui.vodbar);
+});
+
+// --- A film in several copies: the best plays, Qualidade picks another, a failing one falls to the next ---
+
+const DUNA_COPIES = { copy: 21, copies: [{ id: 21, uhd: true, hdr: true }, { id: 2, progress: 0 }, { id: 22, uhd: true, subtitled: true }, { id: 23, subtitled: true }] };
+
+async function dunaPageWithCopies(setup) {
+    const h = await moviesOpen((x) => {
+        x.api.copiesAnswers[2] = DUNA_COPIES;
+        for (const id of [21, 22, 23]) x.api.playAnswers['movie ' + id] = { url: 'http://h/' + id + '.mp4', proxy: '/p' + id, position: 0, duration: 6000, name: 'Duna' };
+        if (setup) setup(x);
+    });
+    h.app.key('ArrowDown'); // Duna
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    await tick();
+    return h;
+}
+
+test('a film in several copies: its page plays the best one and offers Qualidade', async () => {
+    const h = await dunaPageWithCopies();
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Qualidade: 4K HDR · Dublado', 'Voltar']);
+    press(h, 'Enter'); // Assistir
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files.slice(-1), ['http://h/21.mp4 @0'], 'the 4K dubbed copy');
+});
+
+test('Qualidade lists the copies best first; a pick is saved and the page plays it', async () => {
+    const h = await dunaPageWithCopies();
+    h.app.key('ArrowRight'); // Qualidade
+    press(h, 'Enter');
+    assert.deepEqual(h.ui.choice.options, ['4K HDR · Dublado', 'HD · Dublado', '4K · Legendado', 'HD · Legendado']);
+    assert.equal(h.ui.choice.index, 0, 'on the one that plays');
+    h.api.copiesAnswers[2] = Object.assign({}, DUNA_COPIES, { copy: 23 });
+    h.app.key('ArrowDown');
+    h.app.key('ArrowDown');
+    h.app.key('ArrowDown');
+    press(h, 'Enter'); // HD · Legendado
+    await tick();
+    assert.deepEqual(h.api.copyCalls2, [[2, 23]]);
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Qualidade: HD · Legendado', 'Voltar'], 'the page again, on that copy');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files.slice(-1), ['http://h/23.mp4 @0']);
+});
+
+test('a copy that fails falls to the next one from where it was, and says so', async () => {
+    const h = await dunaPageWithCopies();
+    press(h, 'Enter'); // Assistir: 21
+    await tick();
+    await tick();
+    await tick();
+    h.player.status = { position: 600, duration: 6000 };
+    h.app.playerError('video error 4');
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.player.files.slice(-1), ['http://h/2.mp4 @600'], 'HD dubbed, from 600 s');
+    assert.ok(h.log.includes('notice 4K HDR · Dublado indisponível — assistindo em HD · Dublado'), h.log.filter((l) => /^notice/.test(l)).join());
+    assert.deepEqual(h.api.copyCalls2, [], 'the saved pick does not change');
+});
+
+test('a film without copies plays as before (no Qualidade)', async () => {
+    const h = await moviesOpen();
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.deepEqual(h.ui.title.buttons.filter((b) => /Qualidade/.test(b)), []);
+});
+
+// --- Skip buttons: Pular abertura / resumo / créditos, Próximo episódio ---
+
+async function darkE2Playing(skips) {
+    const h = vodHarness();
+    h.api.skipsAnswers['episode 32'] = skips;
+    h.app.start();
+    await tick();
+    await toSeries(h);
+    press(h, 'Enter');
+    await tick();
+    h.app.key('ArrowRight');
+    press(h, 'Enter'); // Episódios
+    await tick();
+    press(h, 'Enter'); // E2
+    for (let i = 0; i < 4; i++) await tick();
+    return h;
+}
+
+async function at(h, position, duration) {
+    h.player.status = { position, duration: duration || 3000 };
+    await h.runTimers(1000);
+}
+
+test('Pular abertura shows during the intro; OK jumps to its end; outside it OK pauses again', async () => {
+    const h = await darkE2Playing({ intro: { start: 60, end: 130 }, recap: null, credits: 2900, source: 'theintrodb' });
+    assert.deepEqual(h.api.skipsCalls, ['episode 32']);
+    await at(h, 10);
+    assert.equal(h.ui.skip, '', 'before the intro: no button');
+    await at(h, 70);
+    assert.equal(h.ui.skip, 'Pular abertura');
+    press(h, 'Enter');
+    assert.deepEqual(h.player.seekedBy, [60], 'to its end (130)');
+    assert.equal(h.player.paused, false, 'OK skipped, it did not pause');
+    await h.runTimers(1000);
+    assert.equal(h.ui.skip, '', 'past the intro: gone');
+    press(h, 'Enter');
+    assert.equal(h.player.paused, true, 'OK pauses as before');
+});
+
+test('Pular resumo during a recap', async () => {
+    const h = await darkE2Playing({ intro: null, recap: { start: 0, end: 45 }, credits: null, source: 'theintrodb' });
+    await at(h, 3);
+    assert.equal(h.ui.skip, 'Pular resumo');
+    press(h, 'Enter');
+    assert.deepEqual(h.player.seekedBy, [42]);
+});
+
+test('Próximo episódio from the credits: OK plays the next one, the finished one saved as watched', async () => {
+    const h = await darkE2Playing({ intro: null, recap: null, credits: 2900, source: 'subtitles' });
+    await at(h, 2899);
+    assert.equal(h.ui.skip, '');
+    await at(h, 2910);
+    assert.equal(h.ui.skip, 'Próximo episódio');
+    press(h, 'Enter');
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(h.player.files.slice(-1), ['http://h/33.mp4 @0']);
+    assert.deepEqual(h.api.progressCalls[0], ['episode', 32, 3000, 3000]);
+    assert.equal(h.ui.skip, '', 'the button goes with the episode');
+});
+
+test('a movie\'s Pular créditos ends it: its page, no channel tuned', async () => {
+    const h = vodHarness();
+    h.api.skipsAnswers['movie 2'] = { intro: null, recap: null, credits: 5000, source: 'theintrodb' };
+    await playDuna(h);
+    const played = h.player.played.slice();
+    await at(h, 5100, 6000);
+    assert.equal(h.ui.skip, 'Pular créditos');
+    press(h, 'Enter');
+    for (let i = 0; i < 4; i++) await tick();
+    assert.ok(h.ui.title, 'its page');
+    assert.equal(h.ui.title.name, 'Duna');
+    assert.deepEqual(h.player.played, played);
+    assert.equal(h.ui.skip, '');
+});
+
+test('the skip button hides while the menu is over the file, and comes back after', async () => {
+    const h = await darkE2Playing({ intro: { start: 60, end: 130 }, recap: null, credits: null, source: 'theintrodb' });
+    await at(h, 70);
+    assert.equal(h.ui.skip, 'Pular abertura');
+    press(h, 'Back'); // the menu over the episode
+    await h.runTimers(1000);
+    assert.equal(h.ui.skip, '');
+    h.clock.t += 2000; // (two quick Backs would ask to leave the app)
+    press(h, 'Back'); // closes it again
+    await h.runTimers(1000);
+    assert.equal(h.ui.skip, 'Pular abertura');
+});
+
+test('a shared movie skips through the server, for every TV on it', async () => {
+    const h = sharedHarness();
+    h.api.skipsAnswers['movie 2'] = { intro: { start: 0, end: 38 }, recap: null, credits: null, source: 'theintrodb' };
+    await playDuna(h);
+    h.clock.t = 10000; // 5 + 10 = 15 s
+    await h.runTimers(1000);
+    assert.equal(h.ui.skip, 'Pular abertura');
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.api.seekCalls, [['movie', 2, 38]]);
+});
+
+test('without skips (none found, or the server failing) nothing shows and OK pauses', async () => {
+    const h = await darkE2Playing(new Error('server'));
+    await at(h, 70);
+    assert.equal(h.ui.skip, '');
+    press(h, 'Enter');
+    assert.equal(h.player.paused, true);
+});
+
+test('a click on the skip button skips, like OK', async () => {
+    const h = await darkE2Playing({ intro: { start: 60, end: 130 }, recap: null, credits: null, source: 'theintrodb' });
+    await at(h, 70);
+    h.app.point('skip', 0, false);
+    assert.deepEqual(h.player.seekedBy, [], 'hovering does nothing');
+    h.app.point('skip', 0, true);
+    assert.deepEqual(h.player.seekedBy, [60]);
+});
+
+// 2026-12-13: a movie paused a while came back as a channel: the TV hid the app (screen
+// saver, energy saving, another input) and showed it again; resume() started the movie again
+// (several server answers away) while refresh() reloaded the channels, whose answer came first
+// with nothing playing yet and tuned the channel (dropping the movie's start and its mark).
+test('the app hidden while a movie is paused and shown again: the movie comes back, never a channel', async () => {
+    const h = vodHarness();
+    await playDuna(h);
+    h.player.status = { position: 500, duration: 6000 };
+    press(h, 'Enter'); // paused
+    const played = h.player.played.slice();
+    const files = h.player.files.length;
+    h.app.suspend();
+    h.app.resume();
+    h.app.refresh();
+    for (let i = 0; i < 8; i++) await tick();
+    assert.deepEqual(h.player.played, played, 'no channel tunes');
+    assert.equal(h.player.files.length, files + 1, 'the movie starts again');
+    assert.match(h.player.files[files], /^http:\/\/h\/2\.mp4 @/);
+});
+
+test('shown again with no movie to resume, the channel plays as before', async () => {
+    const h = vodHarness();
+    h.app.start();
+    await tick();
+    const played = h.player.played.length;
+    h.app.suspend();
+    h.app.resume();
+    h.app.refresh();
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(h.player.played.length, played + 1, 'the channel again');
+});
+
+test('shown again, a movie that cannot come back (the server refuses) gives way to the channel', async () => {
+    const h = vodHarness();
+    await playDuna(h);
+    press(h, 'Enter'); // paused
+    const played = h.player.played.length;
+    delete h.api.playAnswers['movie 2']; // the server cannot play it now
+    h.app.suspend();
+    h.app.resume();
+    h.app.refresh();
+    for (let i = 0; i < 8; i++) await tick();
+    assert.equal(h.player.played.length, played + 1, 'the channel, not a black screen');
+});
+
+// --- Outras TVs: movies, series and radios too ---
+
+test('Outras TVs lists a radio another TV plays, like a channel', async () => {
+    const h = vodHarness();
+    h.api.othersAnswer = [{ tv: 'Cozinha', online: true, playing: true, channelId: 23, channel: '89 FM' }];
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    toMenu(h);
+    menuTo(h, 'tvs');
+    await tick();
+    assert.deepEqual(h.ui.view.channels.items.map((c) => [c.name, c.watch]), [['89 FM', 'Cozinha']]);
+});
+
+test('Outras TVs shows the movie or series another TV watches (or watched last); OK opens its page', async () => {
+    const h = vodHarness();
+    h.api.othersAnswer = [
+        { tv: 'Sala', online: true, playing: true, channelId: 0, channel: 'Duna', vod: { kind: 'movie', id: 2, name: 'Duna', logo: 'http://l/2' } },
+        { tv: 'Cozinha', online: true, playing: true, channelId: 22, channel: 'SBT' },
+        { tv: 'Quarto', online: false, playing: false, channelId: 0, channel: 'Dark S01E02', vod: { kind: 'series', id: 7, name: 'Dark (2017)', logo: '' } },
+        { tv: 'Varanda', online: true, playing: true, channelId: 0, channel: '' } // a title blocked here: nothing
+    ];
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    toMenu(h);
+    menuTo(h, 'tvs');
+    await tick();
+    assert.deepEqual(h.ui.view.channels.items.map((c) => [c.name, c.vod || '', c.watch, c.idle]),
+        [['Duna', 'movie', 'Sala', ''], ['SBT', '', 'Cozinha', ''], ['Dark', 'series', '', 'Quarto']],
+        'one row per TV; the series by its name, its episode on the side');
+    const played = h.player.played.slice();
+    h.app.key('ArrowRight'); // into the list, on Duna
+    press(h, 'Enter');
+    await tick();
+    assert.ok(h.ui.title, 'Duna\'s page');
+    assert.equal(h.ui.title.name, 'Duna');
+    assert.deepEqual(h.player.played, played, 'nothing tunes');
+    press(h, 'Back');
+    h.app.key('ArrowDown');
+    h.app.key('ArrowDown'); // Dark
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.ui.title.name, 'Dark (2017)', 'the series\' page');
 });

@@ -29,6 +29,7 @@ mkdir -p "$STAGE"
 cp -R icon.png src "$STAGE/"
 # Samsung's webapis.js does not exist on webOS.
 grep -v '\$WEBAPIS' index.html > "$STAGE/index.html"
+grep -v '\$WEBAPIS' app.html > "$STAGE/app.html"
 sed -i.bak "s#server: ''#server: '$SERVER', version: '$VERSION'#" "$STAGE/src/config.js" && rm -f "$STAGE/src/config.js.bak"
 grep -q "server: '$SERVER'" "$STAGE/src/config.js" || { echo "could not write the server address" >&2; exit 1; }
 # disableBackHistoryAPI: the remote's Back key reaches the app (keyCode 461).

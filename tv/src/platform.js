@@ -13,6 +13,13 @@
         return undefined;
     }
 
+    // remoteVersion(w): the interface's version when it came from the server (the loader
+    // says so in TvLive.Running), else null: the package's version is the one running.
+    function remoteVersion(w) {
+        var r = w.TvLive && w.TvLive.Running;
+        return r && r.remote && r.version || null;
+    }
+
     function keyNamer(keys) {
         return function (code) {
             return keys[code] || digit(code);
@@ -22,8 +29,9 @@
     // --- Samsung Tizen -----------------------------------------------------------
 
     var TIZEN_KEYS = { 458: 'Guide', 10073: 'ChannelList', 427: 'ChannelUp', 428: 'ChannelDown', 37: 'ArrowLeft', 38: 'ArrowUp',
-        39: 'ArrowRight', 40: 'ArrowDown', 13: 'Enter', 10009: 'Back' };
-    var TIZEN_REGISTER = ['Guide', 'ChannelList', 'ChannelUp', 'ChannelDown', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+        39: 'ArrowRight', 40: 'ArrowDown', 13: 'Enter', 10009: 'Back', 415: 'Play', 19: 'Pause', 10252: 'PlayPause' };
+    var TIZEN_REGISTER = ['Guide', 'ChannelList', 'ChannelUp', 'ChannelDown', 'MediaPlay', 'MediaPause', 'MediaPlayPause',
+        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
     function tizen(w) {
         var info = function () { return w.webapis && w.webapis.productinfo; };
@@ -78,6 +86,10 @@
             start: function () { return Promise.resolve(); },
             exit: function () { w.tizen.application.getCurrentApplication().exit(); },
             appVersion: function () {
+                var running = remoteVersion(w);
+                if (running) {
+                    return running;
+                }
                 try {
                     return w.tizen.application.getCurrentApplication().appInfo.version;
                 } catch (e) {
@@ -92,9 +104,9 @@
     // --- LG webOS ------------------------------------------------------------------
 
     // LG's remote: Back is 461 (with disableBackHistoryAPI in appinfo.json), CH+/CH−
-    // arrive as Page Up/Down.
+    // arrive as Page Up/Down, Play is 415 and Pause 19.
     var WEBOS_KEYS = { 461: 'Back', 33: 'ChannelUp', 34: 'ChannelDown', 37: 'ArrowLeft', 38: 'ArrowUp', 39: 'ArrowRight',
-        40: 'ArrowDown', 13: 'Enter', 458: 'Guide' };
+        40: 'ArrowDown', 13: 'Enter', 458: 'Guide', 415: 'Play', 19: 'Pause' };
 
     function webos(w) {
         var details = {};
@@ -177,7 +189,7 @@
             // Written into src/config.js by the webOS package script (appinfo.json has it too).
             appVersion: function () {
                 var c = w.TvLive && w.TvLive.Config;
-                return c && c.version || null;
+                return remoteVersion(w) || c && c.version || null;
             },
             label: function () { return label; },
             device: function () {

@@ -21,10 +21,17 @@ import (
 	"fernandoglatz/tvlive/internal/alert"
 	"fernandoglatz/tvlive/internal/auth"
 	"fernandoglatz/tvlive/internal/config"
+	"fernandoglatz/tvlive/internal/details"
 	"fernandoglatz/tvlive/internal/epg"
+	"fernandoglatz/tvlive/internal/images"
+	"fernandoglatz/tvlive/internal/introdb"
 	"fernandoglatz/tvlive/internal/logs"
 	"fernandoglatz/tvlive/internal/sources"
 	"fernandoglatz/tvlive/internal/store"
+	"fernandoglatz/tvlive/internal/subtitles"
+	"fernandoglatz/tvlive/internal/tmdb"
+	"fernandoglatz/tvlive/internal/trailers"
+	"fernandoglatz/tvlive/internal/vodinfo"
 	"fernandoglatz/tvlive/internal/web"
 )
 
@@ -73,8 +80,18 @@ func main() {
 	authz := &auth.StreamAuthorizer{Store: st, Extra: cfg.ProbeTiles, Input: cfg.Go2rtcInput}
 	if cfg.Go2rtcURL != "" {
 		// Channels also play through go2rtc, so TVs can rewind them.
-		authz.Channels = &sources.Go2rtc{HTTP: &http.Client{Timeout: 10 * time.Second},
+		g2 := &sources.Go2rtc{HTTP: &http.Client{Timeout: 10 * time.Second},
 			BaseURL: cfg.Go2rtcURL, User: cfg.Go2rtcUser, Pass: cfg.Go2rtcPass}
+		authz.Channels = g2
+		if cfg.Go2rtcReencodeInput != "" && cfg.Go2rtcReencodeVideo != "" {
+			// Channels with B-frames: re-encoded by go2rtc (its MSE plays them out of order).
+			authz.Reencode = &auth.Reencoder{Store: st, Inspect: g2,
+				Input: cfg.Go2rtcReencodeInput, Video: cfg.Go2rtcReencodeVideo}
+		}
+		if cfg.Go2rtcVODInput != "" && cfg.Go2rtcReencodeVideo != "" {
+			// H.264 movies and episodes: one go2rtc stream per title and minute, shared.
+			authz.VODInput, authz.VODVideo = cfg.Go2rtcVODInput, cfg.Go2rtcReencodeVideo
+		}
 	}
 	srv := &http.Server{
 		Addr: cfg.Listen,
@@ -88,6 +105,11 @@ func main() {
 			EPG:       guide,
 			Logs:      book,
 			Alerts:    alerts,
+			VODInfo:   vodInfo(cfg),
+			Subtitles: subtitleFinder(cfg),
+			Intros:    &introdb.Client{HTTP: &http.Client{Timeout: 10 * time.Second}},
+			Trailers:  trailerCache(cfg),
+			Images:    &images.Cache{Dir: cfg.ImageDir, HTTP: &http.Client{Timeout: 15 * time.Second}},
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -166,4 +188,44 @@ func command(accounts *auth.Accounts, args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: tvlive [reset-password <e-mail>]")
 		return 2
 	}
+}
+
+// subtitleFinder searches SubDL for subtitles (nil: no key, no subtitles).
+func subtitleFinder(cfg config.Config) web.SubtitleFinder {
+	if cfg.SubDLKey == "" {
+		return nil
+	}
+	return &subtitles.Client{HTTP: &http.Client{Timeout: 20 * time.Second}, Key: cfg.SubDLKey}
+}
+
+// vodInfo finds movie and series details: TMDB (with a key) by the IPTV panel's TMDB id or
+// by name, the content guide as the fallback (nil: neither).
+func vodInfo(cfg config.Config) web.VODInfoLookup {
+	f := &details.Finder{}
+	if cfg.VODInfoURL != "" {
+		f.Guide = &vodinfo.Client{HTTP: &http.Client{Timeout: 15 * time.Second}, Base: cfg.VODInfoURL}
+	}
+	if cfg.TMDBKey != "" {
+		f.TMDB = &tmdb.Client{HTTP: &http.Client{Timeout: 15 * time.Second}, Key: cfg.TMDBKey}
+		panel := &http.Client{Timeout: 10 * time.Second}
+		f.MovieID = func(ctx context.Context, movieURL string) int64 {
+			a, ok := sources.XtreamAccountOf(movieURL)
+			if !ok {
+				return 0
+			}
+			return sources.MovieTMDBID(ctx, panel, a, store.StreamID(movieURL))
+		}
+	}
+	if f.Guide == nil && f.TMDB == nil {
+		return nil
+	}
+	return f
+}
+
+// trailerCache keeps the trailers fetched with yt-dlp (nil when TVLIVE_YTDLP=off).
+func trailerCache(cfg config.Config) *trailers.Cache {
+	if cfg.YTDLP == "" {
+		return nil
+	}
+	return &trailers.Cache{Dir: cfg.TrailerDir, MaxBytes: int64(cfg.TrailerMaxMB) << 20, Fetcher: trailers.YTDLP{Path: cfg.YTDLP}}
 }

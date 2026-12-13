@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"fernandoglatz/tvlive/internal/channels"
 	"fernandoglatz/tvlive/internal/store"
 )
 
@@ -236,5 +237,100 @@ func TestCheckRegistersAVisibleChannelInGo2rtc(t *testing.T) {
 	reg.err = errors.New("go2rtc down")
 	if got := f.a.Check(uri(name)); got != http.StatusBadGateway {
 		t.Errorf("go2rtc refused = %d", got)
+	}
+}
+
+func TestCheckRegistersAHiddenCopyOfAVisibleChannel(t *testing.T) {
+	f := setup(t)
+	src, _ := f.s.CreateSource(store.Source{Kind: "m3u", Name: "dedupe", URL: "http://y"})
+	f.s.UpsertChannels(src.ID, []store.ChannelEntry{
+		{Key: "fhd", Name: "News FHD", Kind: "stream", StreamRef: "http://iptv/fhd"},
+		{Key: "hd", Name: "News HD", Kind: "stream", StreamRef: "http://iptv/hd", Duplicate: true, CopyOf: "fhd"},
+		{Key: "loose", Name: "Other", Kind: "stream", StreamRef: "http://iptv/loose"},
+	})
+	byKey := map[string]store.Channel{}
+	all, _ := f.s.ListChannels(false)
+	for _, c := range all {
+		if c.SourceID == src.ID {
+			byKey[c.Key] = c
+		}
+	}
+	f.s.UpdateChannel(byKey["fhd"].ID, "", false)
+	reg := &fakeRegistrar{}
+	f.a.Channels = reg
+	uri := func(id int64) string {
+		return "/api/ws?src=tvlive_ch_" + strconv.FormatInt(id, 10) + "&token=" + f.token
+	}
+
+	if got := f.a.Check(uri(byKey["hd"].ID)); got != http.StatusOK {
+		t.Fatalf("hidden copy of a visible channel = %d", got)
+	}
+	if len(reg.sources) != 1 || reg.sources[0] != "ffmpeg:http://iptv/hd#video=copy#audio=aac" {
+		t.Errorf("registered %q", reg.sources)
+	}
+	if got := f.a.Check(uri(byKey["loose"].ID)); got != http.StatusForbidden {
+		t.Errorf("hidden stream that is no copy = %d", got)
+	}
+	f.s.UpdateChannel(byKey["fhd"].ID, "", true)
+	if got := f.a.Check(uri(byKey["hd"].ID)); got != http.StatusForbidden {
+		t.Errorf("copy of a hidden channel = %d", got)
+	}
+}
+
+func TestCheckRegistersARadioAudioOnly(t *testing.T) {
+	f := setup(t)
+	src, _ := f.s.CreateSource(store.Source{Kind: "m3u", Name: "radios", URL: "http://z"})
+	f.s.UpsertChannels(src.ID, []store.ChannelEntry{{Key: "fm", Name: "89 FM", Group: "RADIOS", Kind: "stream", StreamRef: "http://iptv/fm"}})
+	var fm store.Channel
+	all, _ := f.s.ListChannels(false)
+	for _, c := range all {
+		if c.Key == "fm" {
+			fm = c
+		}
+	}
+	f.s.UpdateChannel(fm.ID, "", false)
+	reg := &fakeRegistrar{}
+	f.a.Channels = reg
+	if got := f.a.Check("/api/ws?src=tvlive_ch_" + strconv.FormatInt(fm.ID, 10) + "&token=" + f.token); got != http.StatusOK {
+		t.Fatalf("radio = %d", got)
+	}
+	if len(reg.sources) != 1 || reg.sources[0] != "ffmpeg:http://iptv/fm#audio=aac" {
+		t.Errorf("registered %q", reg.sources)
+	}
+}
+
+func TestCheckRegistersAnH264FileAtItsMinute(t *testing.T) {
+	f := setup(t)
+	src, _ := f.s.CreateSource(store.Source{Kind: "m3u", Name: "vod", URL: "http://v"})
+	f.s.UpsertVOD(src.ID, []store.VODEntry{
+		{Kind: "movie", Key: "1", Name: "Duna", Group: "G", URL: "http://iptv/movie/1.mp4"},
+		{Kind: "movie", Key: "2", Name: "Maya", Group: "G", URL: "http://iptv/movie/2.mp4"},
+	})
+	movies, _, _ := f.s.VODCatalog("movie")
+	duna, maya := movies[0].ID, movies[1].ID
+	f.s.SetVODMedia("movie", duna, "h264", 6000)
+	f.s.SetVODMedia("movie", maya, "hevc", 6000)
+	reg := &fakeRegistrar{}
+	f.a.Channels = reg
+	uri := func(name string) string { return "/api/ws?src=" + name + "&token=" + f.token }
+	if got := f.a.Check(uri(channels.VODStreamName("movie", duna, 41))); got != http.StatusForbidden {
+		t.Errorf("without the VOD templates = %d", got)
+	}
+	f.a.VODInput, f.a.VODVideo = "tvlive_vod10", "tvlive_h264"
+	if got := f.a.Check(uri(channels.VODStreamName("movie", duna, 41))); got != http.StatusOK {
+		t.Fatalf("h264 movie = %d", got)
+	}
+	if len(reg.sources) != 1 || reg.names[0] != "tvlive_vod10_m"+strconv.FormatInt(duna, 10)+"_41" ||
+		reg.sources[0] != "ffmpeg:http://iptv/movie/1.mp4#input=tvlive_vod10_41#video=tvlive_h264#audio=aac" {
+		t.Errorf("registered %q %q", reg.names, reg.sources)
+	}
+	if got := f.a.Check(uri(channels.VODStreamName("movie", maya, 0))); got != http.StatusForbidden {
+		t.Errorf("hevc movie (plays directly) = %d", got)
+	}
+	if got := f.a.Check(uri(channels.VODStreamName("movie", 9999, 0))); got != http.StatusForbidden {
+		t.Errorf("unknown movie = %d", got)
+	}
+	if got := f.a.Check("/api/ws?src=" + channels.VODStreamName("movie", duna, 0) + "&token=wrong"); got != http.StatusUnauthorized {
+		t.Errorf("bad token = %d", got)
 	}
 }

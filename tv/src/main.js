@@ -44,20 +44,32 @@
         platform.name === 'tizen' ?
         root.TvLive.AvPlayer.create(root.webapis.avplay, { width: 1920, height: 1080 }, { bufferSeconds: 2 }) :
         root.TvLive.HtmlPlayer.create(doc.getElementById('direct'));
-    var engines = root.TvLive.Player.create(mse, av);
+    // Movies and episodes: the direct player on the TVs; in the browser, the direct
+    // <video> with the file through the server (an https page cannot load http files).
+    var file = web ? root.TvLive.HtmlPlayer.create(doc.getElementById('direct')) : av;
+    var engines = root.TvLive.Player.create(mse, av, file, { proxy: !!web });
     // The <video> sits above AVPlay's layer: show it only while MSE plays (cameras and
     // channels through go2rtc), hide it while AVPlay does; the direct <video> shows only
     // while it plays.
     function showEngine() {
         var e = engines.engine();
-        doc.body.className = e === 'mse' ? 'kind-camera' : e === 'av' ? (platform.name === 'tizen' ? 'kind-stream' : 'kind-direct') : '';
+        var direct = platform.name === 'tizen' && !web ? 'kind-stream' : 'kind-direct';
+        doc.body.className = e === 'mse' ? 'kind-camera' : e === 'av' || e === 'file' ? direct : '';
     }
     var player = {
         play: function (ch) { engines.play(ch); showEngine(); },
         stop: function () { engines.stop(); showEngine(); },
         stats: function () { return engines.stats(); },
         canSeek: function () { return engines.canSeek(); },
-        seekBy: function (seconds) { return engines.seekBy(seconds); }
+        seekBy: function (seconds) { return engines.seekBy(seconds); },
+        playFile: function (info, startAt) { engines.playFile(info, startAt); showEngine(); },
+        fileStatus: function () { return engines.fileStatus(); },
+        fileSeekBy: function (seconds) { return engines.fileSeekBy(seconds); },
+        fileTogglePause: function () { return engines.fileTogglePause(); },
+        liveStatus: function () { return engines.status(); },
+        pauseStream: function () { return engines.pauseStream(); },
+        holdStream: function () { return engines.holdStream(); },
+        resumeStream: function () { return engines.resumeStream(); }
     };
 
     var timeout = function (fn, ms) { return root.setTimeout(fn, ms); };
@@ -110,7 +122,17 @@
             app.playerError(what);
         }
     };
+    if (file !== av) {
+        file.onError = av.onError;
+        file.onStarted = function () { if (app) { app.playerStarted(); } };
+    }
+    file.onEnded = function () { if (app) { app.fileEnded(); } };
     mse.onStarted = function () { engines.started(); if (app) { app.playerStarted(); } };
+    // Live, once a minute: what the player and the TV did on their own (jumps, speed changes,
+    // waits, seeks), for the server's Logs page.
+    mse.onTrace = function (line) {
+        api.log(label + ' ' + line).then(null, function () { /* best effort */ });
+    };
     av.onStarted = function () { engines.started(); if (app) { app.playerStarted(); } };
 
     // While the search box has the on-screen keyboard, keys belong to it.
@@ -182,9 +204,16 @@
     // it (reported once per row), a click acts like OK, the wheel scrolls the open list.
     var lastPointed = '';
     var lastWheel = 0;
+    var lastScreenMove = 0;
     doc.addEventListener('mousemove', function (ev) {
         var p = root.TvLive.Ui.pointerTarget(ev.target);
         var at = p.target + ':' + p.index;
+        // Over the picture, moves count every half second (they show a movie's bar).
+        if (app && p.target === 'screen' && at === lastPointed && ev.timeStamp - lastScreenMove > 500) {
+            lastScreenMove = ev.timeStamp;
+            app.point('screen', 0, false);
+            return;
+        }
         if (!app || at === lastPointed) {
             return;
         }
@@ -193,6 +222,20 @@
     });
     doc.addEventListener('click', function (ev) {
         if (!app) {
+            return;
+        }
+        // The bar's Legendas button opens the subtitles; a click on its timeline jumps there.
+        var cc = doc.getElementById('vodbar-cc');
+        if (cc && (ev.target === cc || cc.contains(ev.target))) {
+            app.openSubtitles();
+            return;
+        }
+        var track = doc.getElementById('vodbar-track');
+        if (track && (ev.target === track || track.contains(ev.target))) {
+            var box = track.getBoundingClientRect();
+            if (box.width > 0) {
+                app.fileSeekTo((ev.clientX - box.left) / box.width);
+            }
             return;
         }
         var p = root.TvLive.Ui.pointerTarget(ev.target);
@@ -238,6 +281,10 @@
             channels: root.TvLive.Channels,
             listNav: root.TvLive.ListNav,
             appVersion: platform.appVersion(),
+            // TVs only: a newer interface on the server is offered (the web player updates on reload).
+            offerUpdates: platform.name !== 'browser',
+            notes: root.TvLive.Notes || [], // src/notes.js: what changed in each version
+            reload: function () { root.location.reload(); },
             device: platform.device,
             numberEntry: root.TvLive.NumberEntry,
             storage: root.localStorage,
@@ -253,6 +300,9 @@
             app.pinList(portrait); // portrait: the list stays open under the video
         }
         app.start();
+        if (typeof root.TvLiveStarted === 'function') {
+            root.TvLiveStarted(); // the loader: the server's interface runs (no fallback)
+        }
         probe();
     }
     if (web) {

@@ -34,8 +34,9 @@
     function create(avplay, screen, opts) {
         var current = 0; // id of the active stream; callbacks from older ones are ignored
         var active = false;
+        var file = false; // a movie or episode (it ends; it can pause and seek) rather than live
         var bufferSeconds = opts && opts.bufferSeconds != null ? opts.bufferSeconds : 2;
-        var self = { onError: null, onStarted: null };
+        var self = { onError: null, onStarted: null, onEnded: null };
 
         function setSmallBuffer() {
             if (typeof avplay.setBufferingParam !== 'function' || bufferSeconds <= 0) {
@@ -63,29 +64,69 @@
             }
         }
 
-        function play(url) {
+        // open(url, startAt, isFile): plays a live stream, or a file from startAt seconds.
+        function open(url, startAt, isFile) {
             stop();
             var id = current;
             active = true;
+            file = isFile;
+            function go() {
+                if (id !== current) {
+                    return;
+                }
+                avplay.play();
+                if (typeof self.onStarted === 'function') {
+                    self.onStarted();
+                }
+            }
             try {
                 avplay.open(url);
                 avplay.setDisplayRect(0, 0, screen.width, screen.height);
-                setSmallBuffer();
+                // Keep the picture's shape: a film wider than 16:9 (2.4:1 4K) gets black bars
+                // instead of being stretched to the screen.
+                if (typeof avplay.setDisplayMethod === 'function') {
+                    try {
+                        avplay.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX');
+                    } catch (e) { /* this TV only stretches */ }
+                }
+                if (!isFile) {
+                    setSmallBuffer();
+                }
                 avplay.setListener({
                     onerror: function (e) { fail(id, 'avplay error ' + e); },
-                    onstreamcompleted: function () { fail(id, 'stream ended'); }
-                });
-                avplay.prepareAsync(function () {
-                    if (id === current) {
-                        avplay.play();
-                        if (typeof self.onStarted === 'function') {
-                            self.onStarted();
+                    onstreamcompleted: function () {
+                        if (!isFile) {
+                            fail(id, 'stream ended');
+                        } else if (id === current && typeof self.onEnded === 'function') {
+                            self.onEnded();
                         }
                     }
+                });
+                avplay.prepareAsync(function () {
+                    if (id !== current) {
+                        return;
+                    }
+                    if (startAt > 0) {
+                        try {
+                            avplay.seekTo(Math.floor(startAt * 1000), go, go);
+                            return;
+                        } catch (e) { /* plays from the start */ }
+                    }
+                    go();
                 }, function (e) { fail(id, 'prepare failed ' + (e && e.name)); });
             } catch (e) {
                 fail(id, 'open failed ' + e.message);
             }
+        }
+
+        function play(url) { open(url, 0, false); }
+
+        // Files: where it is and how long it is (seconds; 0 when unknown).
+        function position() {
+            try { return active ? avplay.getCurrentTime() / 1000 : 0; } catch (e) { return 0; }
+        }
+        function duration() {
+            try { return active ? avplay.getDuration() / 1000 : 0; } catch (e) { return 0; }
         }
 
         // stats(): codecs, size, fps and Mbps of the playing stream as AVPlay reports
@@ -124,6 +165,38 @@
         self.play = play;
         self.stop = stop;
         self.stats = stats;
+        // playFile(url, startAt): a movie or episode from startAt seconds (0: the start).
+        self.playFile = function (url, startAt) { open(url, startAt || 0, true); };
+        self.position = position;
+        self.duration = duration;
+        // seekBy(seconds): moves inside the file; {position, duration} where it lands.
+        self.seekBy = function (seconds) {
+            var d = duration();
+            var to = Math.max(0, position() + seconds);
+            if (d > 0) {
+                to = Math.min(to, d - 1);
+            }
+            try { avplay.seekTo(Math.floor(to * 1000)); } catch (e) { /* not seekable now */ }
+            return { position: to, duration: d };
+        };
+        // togglePause(): pauses or resumes; true when it is paused now.
+        // The player's own state after the call decides: some TVs pause and still throw.
+        self.togglePause = function () {
+            var wasPaused = false;
+            try {
+                wasPaused = avplay.getState() === 'PAUSED';
+                if (wasPaused) {
+                    avplay.play();
+                } else {
+                    avplay.pause();
+                }
+            } catch (e) { /* the state below says what happened */ }
+            try {
+                return avplay.getState() === 'PAUSED';
+            } catch (e2) {
+                return !wasPaused;
+            }
+        };
         return self;
     }
 

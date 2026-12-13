@@ -15,9 +15,9 @@ fi
 command -v zip >/dev/null || { echo "zip is not installed" >&2; exit 1; }
 BUILD="$(mktemp -d)"
 trap 'rm -rf "$BUILD"' EXIT
-cp -R config.xml icon.png index.html src "$BUILD/"
+cp -R config.xml icon.png index.html app.html src "$BUILD/"
 sed -i.bak "s#server: ''#server: '$SERVER'#" "$BUILD/src/config.js" && rm -f "$BUILD/src/config.js.bak"
 grep -q "server: '$SERVER'" "$BUILD/src/config.js" || { echo "could not write the server address" >&2; exit 1; }
 rm -f "$OUT"
-(cd "$BUILD" && zip -qr -X "$OUT" config.xml icon.png index.html src)
+(cd "$BUILD" && zip -qr -X "$OUT" config.xml icon.png index.html app.html src)
 echo "wrote $OUT for $SERVER ($(du -h "$OUT" | cut -f1), unsigned)"

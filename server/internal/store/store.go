@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go driver, keeps the binary static
@@ -37,6 +40,24 @@ type ChannelEntry struct {
 	// Duplicate marks a lower-quality copy of another entry (source dedupe); a new
 	// duplicate arrives hidden.
 	Duplicate bool
+	// CopyOf is the key of the best copy of this channel (source dedupe; "" when this
+	// entry is the best copy or the source does not dedupe).
+	CopyOf string
+}
+
+// VODEntry is one movie or series episode as a playlist lists it.
+type VODEntry struct {
+	Kind  string // "movie" | "series"
+	Key   string // the file's id in its URL (stable across refreshes)
+	Name  string // as listed ("Percy Jackson e os Olimpianos [L] S03E06")
+	Group string
+	Logo  string
+	URL   string
+	// Series episodes: the series' name, season and episode (0 when the name has none),
+	// and the episode's own title when the name has one after SxxEyy.
+	Series          string
+	Season, Episode int
+	Title           string
 }
 
 // Channel is an entry of the shared list.
@@ -54,8 +75,10 @@ type Channel struct {
 	StreamRef     string // go2rtc stream name, or the stream URL
 	Position      int
 	Hidden        bool
-	Missing       bool // no longer reported by its source
-	Duplicate     bool // a lower-quality copy of another channel of its source
+	Missing       bool   // no longer reported by its source
+	Duplicate     bool   // a lower-quality copy of another channel of its source
+	CopyOf        string // key of the channel (same source) this is a copy of; "" when none
+	NoLink        bool   // never a quality of a same-named channel (the admin's call)
 }
 
 // TV is a paired television.
@@ -110,6 +133,10 @@ type Store struct {
 	mu      sync.Mutex
 	version uint64
 	changed chan struct{} // closed and replaced on every bump
+
+	vodVersion atomic.Uint64 // bumps when a catalog of movies and series is stored
+
+	now func() time.Time // when rows are first stored (Novidades); tests set it
 }
 
 // Open opens (creating if needed) the database and applies pending migrations.
@@ -120,7 +147,7 @@ func Open(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1) // SQLite: one writer; avoids SQLITE_BUSY between pooled connections
 	// Start from the clock so a restarted server never reuses a version a TV already saw.
-	s := &Store{db: db, version: uint64(time.Now().UnixNano()), changed: make(chan struct{})}
+	s := &Store{db: db, version: uint64(time.Now().UnixNano()), changed: make(chan struct{}), now: time.Now}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, err
@@ -281,9 +308,83 @@ func (s *Store) querySources(where string, args ...any) ([]Source, error) {
 
 // --- channels --------------------------------------------------------------
 
+// StreamKey identifies a stream without a tvg-id: its URL without scheme and host
+// (providers move streams between hosts; the path keeps the stream's id).
+func StreamKey(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return rawURL
+	}
+	k := u.EscapedPath()
+	if u.RawQuery != "" {
+		k += "?" + u.RawQuery
+	}
+	if k == "" {
+		return rawURL
+	}
+	return k
+}
+
+// legacyRow is a channel keyed by its full stream URL (before StreamKey).
+type legacyRow struct {
+	id                   int64
+	hidden, missing      bool
+	customName, customGr string
+}
+
+// better tells which of two rows of the same stream keeps the admin's choices: shown,
+// then renamed or regrouped, then present, then the oldest.
+func (a legacyRow) better(b legacyRow) bool {
+	if a.hidden != b.hidden {
+		return !a.hidden
+	}
+	ac, bc := a.customName+a.customGr != "", b.customName+b.customGr != ""
+	if ac != bc {
+		return ac
+	}
+	if a.missing != b.missing {
+		return !a.missing
+	}
+	return a.id < b.id
+}
+
+// adoptLegacy gives key to the best row of the stream that older refreshes keyed by
+// its full URL (one row per host the provider used), and merges the others into it
+// (favorites, picks, the TVs' last channel), so a shown channel stays shown.
+func adoptLegacy(tx *sql.Tx, key string, rows []legacyRow) error {
+	best := rows[0]
+	for _, r := range rows[1:] {
+		if r.better(best) {
+			best = r
+		}
+	}
+	if _, err := tx.Exec(`UPDATE channels SET key=? WHERE id=?`, key, best.id); err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if r.id == best.id {
+			continue
+		}
+		for _, q := range []string{
+			`INSERT OR IGNORE INTO favorites (owner, channel_id) SELECT owner, ? FROM favorites WHERE channel_id=?`,
+			`UPDATE OR IGNORE channel_copies SET channel_id=? WHERE channel_id=?`,
+			`UPDATE tvs SET last_channel=? WHERE last_channel=?`,
+		} {
+			if _, err := tx.Exec(q, best.id, r.id); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM channels WHERE id=?`, r.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // UpsertChannels merges what a source reports into the list: known keys keep
 // their position, custom name and hidden flag; new keys are appended (hidden
-// for m3u sources); keys no longer reported are marked missing.
+// for m3u sources); keys no longer reported are marked missing. Rows an older
+// version keyed by the full stream URL are taken over by their StreamKey.
 func (s *Store) UpsertChannels(sourceID int64, entries []ChannelEntry) error {
 	src, err := s.GetSource(sourceID)
 	if err != nil {
@@ -304,14 +405,48 @@ func (s *Store) UpsertChannels(sourceID int64, entries []ChannelEntry) error {
 	if _, err := tx.Exec(`UPDATE channels SET missing=1 WHERE source_id=?`, sourceID); err != nil {
 		return err
 	}
-	update, err := tx.Prepare(`UPDATE channels SET name=?, logo=?, grp=?, kind=?, stream_ref=?, duplicate=?, missing=0
+	keys := map[string]bool{}
+	legacy := map[string][]legacyRow{}
+	rows, err := tx.Query(`SELECT id, key, hidden, missing, name_custom, grp_custom FROM channels WHERE source_id=?`, sourceID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var r legacyRow
+		var key string
+		if err := rows.Scan(&r.id, &key, &r.hidden, &r.missing, &r.customName, &r.customGr); err != nil {
+			rows.Close()
+			return err
+		}
+		keys[key] = true
+		if strings.HasPrefix(key, "http://") || strings.HasPrefix(key, "https://") {
+			if k := StreamKey(key); k != key {
+				legacy[k] = append(legacy[k], r)
+			}
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if keys[e.Key] || len(legacy[e.Key]) == 0 {
+			continue
+		}
+		if err := adoptLegacy(tx, e.Key, legacy[e.Key]); err != nil {
+			return err
+		}
+		keys[e.Key] = true
+		delete(legacy, e.Key)
+	}
+	update, err := tx.Prepare(`UPDATE channels SET name=?, logo=?, grp=?, kind=?, stream_ref=?, duplicate=?, copy_of=?, missing=0
 		WHERE source_id=? AND key=?`)
 	if err != nil {
 		return err
 	}
 	defer update.Close()
-	insert, err := tx.Prepare(`INSERT INTO channels (source_id, key, name, logo, grp, kind, stream_ref, position, hidden, duplicate)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	insert, err := tx.Prepare(`INSERT INTO channels (source_id, key, name, logo, grp, kind, stream_ref, position, hidden, duplicate, copy_of,
+		first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -323,7 +458,7 @@ func (s *Store) UpsertChannels(sourceID int64, entries []ChannelEntry) error {
 			continue
 		}
 		seen[e.Key] = true
-		res, err := update.Exec(e.Name, e.Logo, e.Group, e.Kind, e.StreamRef, e.Duplicate, sourceID, e.Key)
+		res, err := update.Exec(e.Name, e.Logo, e.Group, e.Kind, e.StreamRef, e.Duplicate, e.CopyOf, sourceID, e.Key)
 		if err != nil {
 			return err
 		}
@@ -332,7 +467,7 @@ func (s *Store) UpsertChannels(sourceID int64, entries []ChannelEntry) error {
 		}
 		maxPos++
 		if _, err := insert.Exec(sourceID, e.Key, e.Name, e.Logo, e.Group, e.Kind, e.StreamRef, maxPos,
-			newHidden || e.Duplicate, e.Duplicate); err != nil {
+			newHidden || e.Duplicate, e.Duplicate, e.CopyOf, s.now().Unix()); err != nil {
 			return err
 		}
 	}
@@ -349,8 +484,19 @@ func (s *Store) ListChannels(visibleOnly bool) ([]Channel, error) {
 	if visibleOnly {
 		where = `WHERE hidden=0 AND missing=0`
 	}
+	return s.listChannels(where)
+}
+
+// ListPlayable returns what TVs may play, ordered by position: the visible channels and
+// the present copies of channels (hidden, offered in their channel's place), without
+// the many other hidden rows of a playlist.
+func (s *Store) ListPlayable() ([]Channel, error) {
+	return s.listChannels(`WHERE missing=0 AND (hidden=0 OR copy_of != '')`)
+}
+
+func (s *Store) listChannels(where string) ([]Channel, error) {
 	rows, err := s.db.Query(`SELECT id, source_id, key, name, name_custom, logo, grp, grp_custom, kind, stream_ref,
-		position, hidden, missing, duplicate FROM channels ` + where + ` ORDER BY position, id`)
+		position, hidden, missing, duplicate, copy_of, no_link FROM channels ` + where + ` ORDER BY position, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +505,7 @@ func (s *Store) ListChannels(visibleOnly bool) ([]Channel, error) {
 	for rows.Next() {
 		var c Channel
 		if err := rows.Scan(&c.ID, &c.SourceID, &c.Key, &c.OriginalName, &c.CustomName, &c.Logo, &c.OriginalGroup,
-			&c.CustomGroup, &c.Kind, &c.StreamRef, &c.Position, &c.Hidden, &c.Missing, &c.Duplicate); err != nil {
+			&c.CustomGroup, &c.Kind, &c.StreamRef, &c.Position, &c.Hidden, &c.Missing, &c.Duplicate, &c.CopyOf, &c.NoLink); err != nil {
 			return nil, err
 		}
 		c.Name = c.OriginalName
@@ -614,6 +760,12 @@ func (s *Store) SetChannelsHidden(ids []int64, hidden bool) (int, error) {
 	return s.updateEach(`UPDATE channels SET hidden=? WHERE id=?`, hidden, ids)
 }
 
+// SetChannelsNoLink keeps the channels apart from same-named ones (on) or lets them link
+// again (off), kept across source refreshes; returns how many rows changed.
+func (s *Store) SetChannelsNoLink(ids []int64, on bool) (int, error) {
+	return s.updateEach(`UPDATE channels SET no_link=? WHERE id=?`, on, ids)
+}
+
 // SetChannelsGroup gives the channels a group that source refreshes keep ("" goes
 // back to the source's group) and returns how many rows changed.
 func (s *Store) SetChannelsGroup(ids []int64, group string) (int, error) {
@@ -707,6 +859,49 @@ func (s *Store) Favorites(owner string) (map[int64]bool, error) {
 			return nil, err
 		}
 		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+// SetCopy saves which copy of a channel an account's TVs play; copyID == channelID
+// (the channel itself) clears the choice. Whether copyID is a copy of the channel is
+// the caller's check. TVs reload either way.
+func (s *Store) SetCopy(owner string, channelID, copyID int64) error {
+	var exists int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM channels WHERE id IN (?, ?)`, channelID, copyID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 || (exists == 1 && channelID != copyID) {
+		return ErrNotFound
+	}
+	var err error
+	if copyID == channelID {
+		_, err = s.db.Exec(`DELETE FROM channel_copies WHERE owner=? AND channel_id=?`, owner, channelID)
+	} else {
+		_, err = s.db.Exec(`INSERT INTO channel_copies (owner, channel_id, copy_id) VALUES (?, ?, ?)
+			ON CONFLICT(owner, channel_id) DO UPDATE SET copy_id=excluded.copy_id`, owner, channelID, copyID)
+	}
+	if err != nil {
+		return err
+	}
+	s.bump()
+	return nil
+}
+
+// Copies returns the copy an account picked per channel (channel id → copy id).
+func (s *Store) Copies(owner string) (map[int64]int64, error) {
+	rows, err := s.db.Query(`SELECT channel_id, copy_id FROM channel_copies WHERE owner=?`, owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]int64{}
+	for rows.Next() {
+		var ch, cp int64
+		if err := rows.Scan(&ch, &cp); err != nil {
+			return nil, err
+		}
+		out[ch] = cp
 	}
 	return out, rows.Err()
 }

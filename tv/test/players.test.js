@@ -31,10 +31,11 @@ function fakes() {
     FakeMS.prototype.open = function () { this.readyState = 'open'; this.listeners.sourceopen(); };
 
     const video = {
-        currentTime: 0, plays: 0, src: '', listeners: {},
+        currentTime: 0, plays: 0, src: '', listeners: {}, paused: false,
+        pause() { this.paused = true; },
         addEventListener(n, fn) { this.listeners[n] = fn; },
         buffered: { length: 0, start: () => 0, end: () => 0 },
-        play() { this.plays++; return { catch() {} }; },
+        play() { this.plays++; this.paused = false; return { catch() {} }; },
         removeAttribute(n) { if (n === 'src') this.src = ''; },
         load() {},
         playbackRate: 1
@@ -48,6 +49,8 @@ function fakes() {
 }
 
 const msg = (o) => ({ data: JSON.stringify(o) });
+// shift(st): a status's rewind fields (live, behind, max), without how much played.
+const shift = (st) => { const o = plain(st); delete o.played; return o; };
 
 test('mse handshake announces the supported codecs', () => {
     const f = fakes();
@@ -120,34 +123,87 @@ test('live with media in bursts: stays one burst behind instead of chasing the e
     let t = f.video.currentTime;
     Object.defineProperty(f.video, 'currentTime', { get: () => t, set: (v) => { seeks++; t = v; } });
     for (let i = 0; i < 4; i++) {
-        t += 5.9; // it played in real time meanwhile
+        if (!f.video.paused) t += 5.9; // it played in real time meanwhile (held: it waited)
         burst(f, 100, 0.3); // a small append, then the rest of the burst
         burst(f, 5800, 5.7); // ~6 s apart: the edge moves 6 s at once
     }
     assert.equal(seeks, 0, 'no jump at every burst (each jump stalls the decoder)');
     assert.equal(f.video.playbackRate, 1);
-    assert.deepEqual(plain(f.player.status()), { live: true, behind: 0, max: 28 });
+    assert.deepEqual(shift(f.player.status()), { live: true, behind: 0, max: 28 });
 });
 
-test('live a little more than a burst behind: catches up by playing faster, not by jumping', () => {
+test('live with HBO 2\'s blocks: never pauses or changes speed on its own; a late block makes it wait once', () => {
+    // Measured 2026-12-09 on go2rtc's restream of HBO 2: blocks of video 4.4-6.7 s apart.
+    const f = started(0, 6.7, 0);
+    frame(f);
+    f.sb.finish();
+    let t = f.video.currentTime;
+    let rates = 0;
+    let rate = 1;
+    Object.defineProperty(f.video, 'currentTime', { get: () => t, set: (v) => { t = v; } });
+    Object.defineProperty(f.video, 'playbackRate', { get: () => rate, set: (v) => { rates++; rate = v; } });
+    const stalls = [];
+    const gaps = [6.7, 4.4, 6.7, 4.8, 5.7, 9.7, 6.7, 4.4, 9.7, 6.7, 5.7]; // 9.7: 3 s late, twice
+    gaps.forEach((gap) => {
+        const ahead = f.video.buffered.end() - t;
+        stalls.push(Math.max(0, gap - ahead)); // ran out before the block: waited this long
+        t += Math.min(gap, ahead); // it played in real time until the block came (or ran dry)
+        burst(f, 100, 0.2); // the block's small first piece...
+        burst(f, gap * 1000 - 100, gap - 0.2); // ...and the rest
+    });
+    assert.equal(f.video.paused, false, 'never paused on its own');
+    assert.equal(rates, 0, 'never changed speed');
+    const late = stalls.map((w, i) => (gaps[i] === 9.7 ? w : 0));
+    assert.ok(late[5] > 0, 'the first late block makes it wait');
+    assert.equal(late[8], 0, 'the same lateness again finds video left: the wait was the reserve');
+});
+
+test('a camera (media arriving all the time) stays half a second behind live', () => {
+    const f = started(0, 1, 0.5);
+    frame(f);
+    f.sb.finish();
+    for (let i = 0; i < 40; i++) {
+        f.video.currentTime += 0.2;
+        burst(f, 200, 0.2); // every 200 ms: no gap counts as a burst
+    }
+    const behind = f.video.buffered.end() - f.video.currentTime;
+    assert.ok(behind <= 1, 'behind ' + behind.toFixed(2) + ' s: a camera stays close to live');
+});
+
+test('media arriving all the time, a little behind: catches up by playing faster, not by jumping', () => {
     const f = started(0, 4, 3.5);
     frame(f);
     f.sb.finish();
-    burst(f, 4000, 4); // bursts ~4 s apart: stays ~4.5 s behind
-    f.video.currentTime = 1; // 7 s behind (a stall)
+    for (let i = 0; i < 21; i++) {
+        f.video.currentTime += 1;
+        burst(f, 1000, 1); // ~1 s apart for 21 s: a camera-like reserve of 1.6 s
+    }
+    f.video.currentTime = 21.5; // 3.5 s behind (a stall)
     frame(f);
     f.sb.finish();
-    assert.equal(f.video.currentTime, 1, 'no jump');
+    assert.equal(f.video.currentTime, 21.5, 'no jump');
     assert.equal(f.video.playbackRate, 1.1);
-    f.video.currentTime = 4; // caught up to ~4 s behind
+    f.video.currentTime = 23.5; // caught up
     frame(f);
     f.sb.finish();
     assert.equal(f.video.playbackRate, 1);
-    f.video.currentTime = -10; // far behind: a jump to one burst before the edge
+});
+
+test('a channel in blocks far behind (a long stall) jumps to the reserve before the edge', () => {
+    const f = started(0, 4, 3.5);
+    frame(f);
+    f.sb.finish();
+    burst(f, 4000, 4); // blocks ~4 s apart: the reserve is 4 + 60% = 6.4 s
+    f.video.currentTime = 0; // 8 s behind: waits, no speed change
+    frame(f);
+    f.sb.finish();
+    assert.equal(f.video.playbackRate, 1);
+    assert.equal(f.video.currentTime, 0);
+    f.video.currentTime = -10; // far behind: a jump to the reserve before the edge
     f.video.buffered = { length: 1, start: () => -20, end: () => 8 };
     frame(f);
     f.sb.finish();
-    assert.equal(f.video.currentTime, 3.5);
+    assert.ok(Math.abs(f.video.currentTime - 1.6) < 1e-9, 'at ' + f.video.currentTime);
 });
 
 test('back to live from a rewind lands one burst before the edge, at normal speed', () => {
@@ -160,7 +216,7 @@ test('back to live from a rewind lands one burst before the edge, at normal spee
     assert.equal(f.player.status().live, false);
     const st = plain(f.player.seekBy(28)); // within a burst of the edge counts as live
     assert.equal(st.live, true);
-    assert.equal(f.video.currentTime, 14 - 5.5);
+    assert.equal(f.video.currentTime, 14 - 8, 'the reserve of 5 s blocks: 5 + 3 s');
     assert.equal(f.video.playbackRate, 1);
 });
 
@@ -188,8 +244,8 @@ test('keeps the last 5 minutes to rewind into, trimming what is older', () => {
 
 test('seekBy rewinds inside the window and goes back to live near the edge', () => {
     const f = started(0, 100, 99.5);
-    assert.deepEqual(plain(f.player.status()), { live: true, behind: 0, max: 100 });
-    let st = plain(f.player.seekBy(-30));
+    assert.deepEqual(shift(f.player.status()), { live: true, behind: 0, max: 100 });
+    let st = shift(f.player.seekBy(-30));
     assert.equal(f.video.currentTime, 69.5);
     assert.deepEqual(st, { live: false, behind: 31, max: 100 });
     frame(f);
@@ -199,7 +255,7 @@ test('seekBy rewinds inside the window and goes back to live near the edge', () 
     assert.equal(st.behind, 100);
     st = plain(f.player.seekBy(90));
     assert.equal(st.live, false);
-    st = plain(f.player.seekBy(10));
+    st = shift(f.player.seekBy(10));
     assert.deepEqual(st, { live: true, behind: 0, max: 100 });
     assert.equal(f.video.currentTime, 99.5);
 });
@@ -340,7 +396,7 @@ test('avplay without setBufferingParam still plays', () => {
 });
 
 test('camera video element is not muted in the page', () => {
-    const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
+    const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'app.html'), 'utf8');
     const tag = html.match(/<video[^>]*id="cam"[^>]*>/);
     assert.ok(tag, 'video#cam present');
     assert.ok(!/\bmuted\b/.test(tag[0]), 'video#cam must not be muted: ' + tag[0]);
@@ -523,7 +579,7 @@ test('a channel offered through go2rtc plays with MSE and can rewind', () => {
     assert.deepEqual(log, ['av stop', 'mse wss://lan/api/ws?src=tvlive_ch_1']);
     assert.equal(p.engine(), 'mse');
     assert.equal(p.canSeek(), true);
-    assert.deepEqual(plain(p.seekBy(-10)), { live: false, behind: 10, max: 300 });
+    assert.deepEqual(shift(p.seekBy(-10)), { live: false, behind: 10, max: 300 });
     assert.equal(p.stats().video, 'HEVC');
     p.play({ kind: 'stream', url: 'http://iptv/2' });
     assert.equal(p.engine(), 'av', 'no go2rtc address: AVPlay');
@@ -588,7 +644,7 @@ test('rewound to the oldest media with the memory full: stops taking new media i
         assert.deepEqual(f.sb.removed, [], 'what was kept stays');
         f.video.currentTime = 120;
         frame(f);
-        assert.deepEqual(plain(f.player.status()), { live: false, behind: 80, max: 200 }, 'the kept media plays on');
+        assert.deepEqual(shift(f.player.status()), { live: false, behind: 80, max: 200 }, 'the kept media plays on');
     }
 });
 
@@ -778,7 +834,7 @@ test('a hole in the bursts keeps the live cushion wide long after it, not only f
     f.video.currentTime += 2;
     burst(f, 2000, 2); // a 2 s hole
     steadyBursts(f, 30); // 30 ordinary bursts later
-    assert.equal(cushion(f), 2.5, 'still one hole (2 s) plus the margin behind');
+    assert.ok(Math.abs(cushion(f) - 3.2) < 1e-9, 'still one hole (2 s) plus 60% of it behind: ' + cushion(f));
 });
 
 test('the live cushion narrows again after two minutes without a hole', () => {
@@ -789,5 +845,350 @@ test('the live cushion narrows again after two minutes without a hole', () => {
     f.video.currentTime += 2;
     burst(f, 2000, 2);
     steadyBursts(f, 125);
-    assert.equal(cushion(f), 1.5, 'back to one ordinary burst (1 s) plus the margin');
+    assert.ok(Math.abs(cushion(f) - 1.6) < 1e-9, 'back to one ordinary burst (1 s) plus 60% of it: ' + cushion(f));
+});
+
+// --- Files (movies and episodes): from a point, pause, seek, the end ---
+
+function fakeFileAvplay() {
+    const av = fakeAvplay();
+    av.state = 'IDLE';
+    av.time = 0;
+    av.dur = 6000000;
+    av.seekTo = (ms, ok) => { av.calls.push('seekTo ' + ms); av.time = ms; if (ok) ok(); };
+    av.pause = () => { av.calls.push('pause'); av.state = 'PAUSED'; };
+    const play = av.play;
+    av.play = () => { play(); av.state = 'PLAYING'; };
+    av.getState = () => av.state;
+    av.getCurrentTime = () => av.time;
+    av.getDuration = () => av.dur;
+    return av;
+}
+
+test('avplay plays a file from a point, then pauses, seeks and tells its position', () => {
+    const av = fakeFileAvplay();
+    const p = AvPlayer.create(av, { width: 1920, height: 1080 });
+    let started = 0;
+    p.onStarted = () => started++;
+    p.playFile('http://h/movie/1.mp4', 2470);
+    av.ok();
+    assert.deepEqual(av.calls.slice(-2), ['seekTo 2470000', 'play'], 'seeks before playing');
+    assert.equal(started, 1);
+    assert.deepEqual(plain([p.position(), p.duration()]), [2470, 6000]);
+    assert.equal(p.togglePause(), true, 'paused');
+    assert.equal(p.togglePause(), false, 'playing again');
+    assert.deepEqual(plain(p.seekBy(-3000)), { position: 0, duration: 6000 }, 'never before the start');
+    assert.deepEqual(plain(p.seekBy(9000)), { position: 5999, duration: 6000 }, 'never past the end');
+});
+
+test('avplay: a file that ends says ended, a live stream that ends is an error', () => {
+    const av = fakeFileAvplay();
+    const p = AvPlayer.create(av, { width: 1920, height: 1080 });
+    const seen = [];
+    p.onEnded = () => seen.push('ended');
+    p.onError = (w) => seen.push('error ' + w);
+    p.playFile('http://h/movie/1.mp4', 0);
+    av.ok();
+    assert.ok(!av.calls.includes('seekTo 0'), 'from the start: no seek');
+    av.listener.onstreamcompleted();
+    p.play('http://iptv/1.ts');
+    av.ok();
+    av.listener.onstreamcompleted();
+    assert.deepEqual(seen, ['ended', 'error stream ended']);
+});
+
+function fakeFileVideo() {
+    const v = fakeVideo();
+    v.currentTime = 0;
+    v.duration = NaN;
+    v.paused = true;
+    v.play = function () { this.plays++; this.paused = false; return { catch() {} }; };
+    v.pause = function () { this.paused = true; };
+    return v;
+}
+
+test('video element plays a file from a point once it knows its length, and seeks', () => {
+    const v = fakeFileVideo();
+    const p = HtmlPlayer.create(v, () => 0);
+    p.playFile('/api/tv/vod/stream/movie/1?token=t', 600);
+    assert.equal(v.src, '/api/tv/vod/stream/movie/1?token=t');
+    assert.equal(p.duration(), 0, 'unknown until the metadata arrive');
+    v.duration = 3000;
+    v.fire('loadedmetadata');
+    assert.equal(v.currentTime, 600);
+    assert.deepEqual(plain(p.seekBy(60)), { position: 660, duration: 3000 });
+    assert.equal(p.togglePause(), true);
+    assert.equal(p.togglePause(), false);
+    let ended = 0;
+    p.onEnded = () => ended++;
+    v.fire('ended');
+    assert.equal(ended, 1);
+    p.stop();
+    v.fire('ended');
+    assert.equal(ended, 1, 'a stopped file says nothing');
+});
+
+test('player plays files on the file engine (through the server in the web player) and stops the others', () => {
+    const log = [];
+    const mse = { play: (u) => log.push('mse.play ' + u), stop: () => log.push('mse.stop') };
+    const av = { play: (u) => log.push('av.play ' + u), stop: () => log.push('av.stop') };
+    const file = {
+        playFile: (u, at) => log.push('file.play ' + u + ' @' + at), stop: () => log.push('file.stop'),
+        position: () => 12, duration: () => 100, seekBy: (s) => ({ position: 12 + s, duration: 100 }), togglePause: () => true
+    };
+    const p = Player.create(mse, av, file);
+    p.playFile({ url: 'http://h/1.mp4', proxy: '/api/x' }, 30);
+    assert.deepEqual(log, ['mse.stop', 'av.stop', 'file.play http://h/1.mp4 @30']);
+    assert.equal(p.engine(), 'file');
+    assert.deepEqual(plain(p.fileSeekBy(10)), { position: 22, duration: 100 });
+    assert.deepEqual(plain(p.fileStatus()), { position: 12, duration: 100 });
+    assert.equal(p.fileTogglePause(), true);
+    log.length = 0;
+    p.play({ kind: 'stream', url: 'http://s' });
+    assert.deepEqual(log, ['file.stop', 'mse.stop', 'av.play http://s'], 'a channel stops the file');
+    const web = Player.create(mse, av, file, { proxy: true });
+    log.length = 0;
+    web.playFile({ url: 'http://h/1.mp4', proxy: '/api/x' }, 0);
+    assert.equal(log[log.length - 1], 'file.play /api/x @0');
+});
+
+test('mse pause: the picture stops on its frame and the stream closes (nothing more downloads)', () => {
+    const f = started(0, 30, 29.5);
+    f.video.paused = false;
+    f.video.pause = function () { this.paused = true; };
+    const errors = [];
+    f.player.onError = (e) => errors.push(e);
+    const appended = f.sb.appended.length;
+    assert.equal(f.player.pause(), true);
+    assert.equal(f.video.paused, true, 'the video pauses');
+    assert.equal(f.sockets[0].closed, true, 'the socket closes: go2rtc stops sending');
+    assert.equal(f.video.src, 'blob:1', 'the frame stays on screen');
+    f.sockets[0].onmessage({ data: new ArrayBuffer(1) });
+    f.sb.finish();
+    assert.equal(f.sb.appended.length, appended, 'late media is not appended');
+    f.sockets[0].onclose({ code: 1000 });
+    assert.deepEqual(errors, [], 'closing it is not an error');
+    assert.equal(f.player.pause(), false, 'already paused');
+    f.player.stop();
+    assert.equal(f.video.src, '', 'stop clears the picture');
+});
+
+test('mse hold: the picture stops on its frame while the stream goes on arriving; resume plays on from it', () => {
+    const f = started(0, 30, 29.5);
+    f.video.paused = false;
+    f.video.pause = function () { this.paused = true; };
+    const plays = f.video.plays;
+    assert.equal(f.player.hold(), true);
+    assert.equal(f.video.paused, true, 'the video pauses');
+    assert.equal(f.sockets[0].closed, false, 'the socket stays open');
+    const appended = f.sb.appended.length;
+    f.sockets[0].onmessage({ data: new ArrayBuffer(1) });
+    f.sb.finish();
+    assert.ok(f.sb.appended.length > appended, 'media still kept');
+    assert.equal(f.video.plays, plays, 'its first media does not start a held picture');
+    f.video.currentTime = 29.5;
+    assert.equal(f.player.status().live, false, 'behind live from now on');
+    assert.equal(f.player.resume(), true);
+    assert.equal(f.video.plays, plays + 1, 'plays again');
+    assert.equal(f.video.currentTime, 29.5, 'from the frame it held');
+    f.player.hold();
+    f.player.unmute(); // a key after a muted start
+    assert.equal(f.video.plays, plays + 1, 'unmuting does not play a held picture');
+    f.player.stop();
+    assert.equal(f.player.hold(), false, 'nothing playing: nothing to hold');
+    assert.equal(f.player.resume(), false);
+});
+
+test('mse pause with nothing playing does nothing', () => {
+    const f = fakes();
+    assert.equal(f.player.pause(), false);
+});
+
+test('player pauseStream pauses the MSE stream only while MSE plays', () => {
+    const log = [];
+    const mse = { play: () => log.push('mse.play'), stop: () => {}, pause: () => { log.push('mse.pause'); return true; } };
+    const av = { play: () => {}, stop: () => {} };
+    const p = Player.create(mse, av, av);
+    assert.equal(p.pauseStream(), false, 'nothing playing');
+    p.play({ kind: 'stream', url: '', mse: 'wss://g/vod_2_0' });
+    assert.equal(p.pauseStream(), true);
+    assert.deepEqual(log, ['mse.play', 'mse.pause']);
+    p.play({ kind: 'stream', url: 'http://s' });
+    assert.equal(p.pauseStream(), false, 'not on AVPlay');
+});
+
+test('player holdStream / resumeStream hold and resume the MSE picture only while MSE plays', () => {
+    const log = [];
+    const mse = { play: () => log.push('mse.play'), stop: () => {}, hold: () => { log.push('mse.hold'); return true; },
+        resume: () => { log.push('mse.resume'); return true; } };
+    const av = { play: () => {}, stop: () => {} };
+    const p = Player.create(mse, av, av);
+    assert.equal(p.holdStream(), false, 'nothing playing');
+    assert.equal(p.resumeStream(), false);
+    p.play({ kind: 'stream', url: '', mse: 'wss://g/vod_2_0' });
+    assert.equal(p.holdStream(), true);
+    assert.equal(p.resumeStream(), true);
+    assert.deepEqual(log, ['mse.play', 'mse.hold', 'mse.resume']);
+    p.play({ kind: 'stream', url: 'http://s' });
+    assert.equal(p.holdStream(), false, 'not on AVPlay');
+});
+
+test('mse status: how much media played since the session\'s first frame', () => {
+    const f = started(10, 13, 12);
+    frame(f);
+    f.sb.finish();
+    assert.equal(f.player.status().played, 2, 'from the first media kept (10 s), the picture is at 12 s');
+    f.video.buffered = { length: 1, start: () => 25, end: () => 60 }; // old media trimmed
+    f.video.currentTime = 55;
+    assert.equal(f.player.status().played, 45, 'counted from the first media, not from what is kept now');
+    f.player.play('wss://y'); // a new session starts over
+    f.video.buffered = { length: 0, start: () => 0, end: () => 0 }; // load() emptied the video
+    assert.equal(f.player.status(), null, 'no media yet: nothing to tell');
+    f.sources[1].open();
+    f.sockets[1].onmessage(msg({ type: 'mse', value: 'video/mp4' }));
+    f.video.buffered = { length: 1, start: () => 100, end: () => 104 };
+    f.video.currentTime = 100;
+    f.sockets[1].onmessage({ data: new ArrayBuffer(1) });
+    f.video.currentTime = 101;
+    assert.equal(f.player.status().played, 1, 'from its own first media');
+});
+
+test('live, once a minute, the player reports what it and the TV did on their own', () => {
+    const f = started(0, 1, 0.5);
+    const lines = [];
+    f.player.onTrace = (line) => lines.push(line);
+    frame(f);
+    f.sb.finish();
+    f.video.listeners.waiting(); // the TV waits for media
+    f.video.currentTime = -20; // a long stall: a jump
+    f.video.buffered = { length: 1, start: () => -30, end: () => 1 };
+    burst(f, 30000, 0.2);
+    assert.deepEqual(lines, [], 'not before a minute');
+    burst(f, 30000, 0.2);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /^live: jumps=1 rate changes=0 waits=1 seeks=0 behind=[0-9.]+ s reserve=[0-9.]+ s$/);
+    burst(f, 61000, 0.2); // a quiet minute: nothing to say
+    assert.equal(lines.length, 1);
+});
+
+test('live on a channel in blocks: Left rewinds 10 s and Right never goes back in time', () => {
+    const f = started(-30, 6.7, 6.2); // half a minute kept to rewind into
+    frame(f);
+    f.sb.finish();
+    burst(f, 6700, 6.7); // 6.7 s blocks: the reserve is ~10.7 s
+    f.video.currentTime = 10.4; // live, 3 s behind the edge (13.4)
+    let st = plain(f.player.seekBy(10));
+    assert.equal(f.video.currentTime, 10.4, 'Right at live: stays, never back');
+    assert.equal(st.live, true);
+    st = plain(f.player.seekBy(-10));
+    assert.ok(Math.abs(f.video.currentTime - 0.4) < 1e-9, 'Left: 10 s back, at ' + f.video.currentTime);
+    assert.equal(st.live, false);
+    st = plain(f.player.seekBy(10)); // forward again: back to live, at the reserve
+    assert.ok(f.video.currentTime > 0.4, 'forward, at ' + f.video.currentTime);
+    assert.ok(Math.abs(f.video.buffered.end() - f.video.currentTime - 10.72) < 0.01, 'the reserve behind the edge');
+    assert.equal(st.live, true);
+});
+
+test('the first seconds of a channel, before its rhythm is known: no speed change', () => {
+    const f = started(0, 6.7, 0); // the first block: 6.7 s ahead, no gap seen yet
+    frame(f);
+    f.sb.finish();
+    assert.equal(f.video.playbackRate, 1, 'the first block alone does not look like a camera');
+    f.video.currentTime = 1;
+    burst(f, 300, 0.1);
+    assert.equal(f.video.playbackRate, 1);
+});
+
+test('a camera, after its first 20 s, still catches up by playing faster', () => {
+    const f = started(0, 1, 0.5);
+    frame(f);
+    f.sb.finish();
+    for (let i = 0; i < 100; i++) {
+        f.video.currentTime += 0.2;
+        burst(f, 200, 0.2); // 20 s of media arriving all the time
+    }
+    f.video.currentTime -= 3; // a stall: 3.5 s behind
+    burst(f, 200, 0.2);
+    assert.equal(f.video.playbackRate, 1.1);
+});
+
+test('avplay keeps the picture\'s shape (letterbox): a 2.4:1 4K film is not stretched to 16:9', () => {
+    const av = fakeAvplay();
+    av.setDisplayMethod = (m) => av.calls.push('method ' + m);
+    const p = AvPlayer.create(av, { width: 1920, height: 1080 });
+    p.playFile('http://h/007.mkv', 0);
+    assert.ok(av.calls.includes('method PLAYER_DISPLAY_MODE_LETTER_BOX'), av.calls.join(', '));
+    assert.ok(av.calls.indexOf('method PLAYER_DISPLAY_MODE_LETTER_BOX') > av.calls.indexOf('rect 0 0 1920 1080'), 'after the rect');
+});
+
+test('avplay without setDisplayMethod (older TVs) still plays', () => {
+    const av = fakeAvplay();
+    const p = AvPlayer.create(av, { width: 1920, height: 1080 });
+    p.play('http://iptv/1.ts');
+    assert.ok(av.calls.includes('prepareAsync'));
+});
+
+test('avplay pause: the state the player reports decides, even when pause() complains', () => {
+    const av = fakeAvplay();
+    let state = 'PLAYING';
+    av.getState = () => state;
+    av.pause = () => { state = 'PAUSED'; throw new Error('InvalidStateError'); }; // paused, but it threw
+    av.play = () => { state = 'PLAYING'; };
+    const p = AvPlayer.create(av, { width: 1920, height: 1080 });
+    assert.equal(p.togglePause(), true, 'it is paused: say so');
+    assert.equal(p.togglePause(), false);
+    av.pause = () => { throw new Error('refused'); }; // did not pause
+    assert.equal(p.togglePause(), false);
+});
+
+// A picture that does not move while media arrives (CNN Brasil 4K, 2026-12-10: 168 jumps a
+// minute, the seeks never taking): the channel is out, said once.
+test('a picture that never moves (jump after jump) is reported as stalled, once', () => {
+    const f = started(0, 20, 2);
+    f.clock.t += 10000; // past the start (its first seeks)
+    const errors = [];
+    f.player.onError = (e) => errors.push(e);
+    Object.defineProperty(f.video, 'currentTime', { get: () => 2, set: () => {} }); // seeks do not take
+    for (let i = 0; i < 12; i++) {
+        f.clock.t += 400;
+        frame(f);
+        f.sb.finish();
+    }
+    assert.deepEqual(errors, ['stalled: the picture does not move']);
+});
+
+test('a few jumps after hiccups are not a stall', () => {
+    const f = started(0, 20, 2);
+    const errors = [];
+    f.player.onError = (e) => errors.push(e);
+    let t = 2;
+    Object.defineProperty(f.video, 'currentTime', { get: () => t, set: (v) => { t = v; } });
+    for (let i = 0; i < 9; i++) { // 9 jumps in 20 s: under the line
+        f.clock.t += 2000;
+        t -= 7; // fell far behind again (a long stall each time)
+        frame(f);
+        f.sb.finish();
+    }
+    assert.deepEqual(errors, []);
+});
+
+// 2026-12-10: CNN INTERNACIONAL (HD) "stalled" 5 s after tuning: while a stream starts, every
+// append jumps again until the first seek is done. That is not a frozen picture.
+test('jumps while a stream starts (its first 10 s) are not a stall', () => {
+    const f = started(0, 20, 2);
+    const errors = [];
+    f.player.onError = (e) => errors.push(e);
+    Object.defineProperty(f.video, 'currentTime', { get: () => 2, set: () => {} });
+    for (let i = 0; i < 20; i++) { // 20 jumps in its first 8 s
+        f.clock.t += 400;
+        frame(f);
+        f.sb.finish();
+    }
+    assert.deepEqual(errors, []);
+    for (let i = 0; i < 12; i++) { // still not moving after that: a stall
+        f.clock.t += 400;
+        frame(f);
+        f.sb.finish();
+    }
+    assert.deepEqual(errors, ['stalled: the picture does not move']);
 });

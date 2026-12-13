@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -26,6 +28,11 @@ type Config struct {
 	// go2rtc's config (its `ffmpeg:` section) for channels played through go2rtc, e.g. one
 	// with shorter probing so channels start faster.
 	Go2rtcInput string
+	// Go2rtcReencodeInput and Go2rtcReencodeVideo (TVLIVE_GO2RTC_REENCODE_INPUT/_VIDEO,
+	// optional, both or none): ffmpeg input and video templates of go2rtc's config for the
+	// channels found with B-frames, which go2rtc's MSE output plays out of order: they are
+	// decoded and encoded again (e.g. on the GPU with VAAPI). Unset: all channels copy.
+	Go2rtcReencodeInput, Go2rtcReencodeVideo string
 	// LanBaseURL (TVLIVE_LAN_BASE_URL, optional): the address TVs open camera streams on
 	// (/api/ws); default: the address the TV reached this server on.
 	LanBaseURL string
@@ -51,24 +58,59 @@ type Config struct {
 	// in the X-Tvlive-Token header.
 	AlertURL   string
 	AlertToken string
+	// VODInfoURL (TVLIVE_VOD_INFO_URL): the content guide asked for movie and series
+	// details, default https://guiadeconteudo.blog; "off": no details.
+	VODInfoURL string
+	// SortByName (TVLIVE_SORT_BY_NAME, default off): the TVs list channels by name inside
+	// their groups (radios last, groups by name), numbered in that order. Needs TV apps
+	// that keep their channel by id (numbers shift when channels are added).
+	SortByName bool
+	// Go2rtcVODInput (TVLIVE_GO2RTC_VOD_INPUT, optional): the prefix of go2rtc's
+	// input templates, one every channels.VODStepSeconds (<prefix>_0 … <prefix>_2160:
+	// -re -ss <n×10>, GPU decoding). Set (with TVLIVE_GO2RTC_REENCODE_VIDEO), H.264 movies and episodes play
+	// through go2rtc, one stream shared by the TVs; unset, every file plays directly.
+	Go2rtcVODInput string
+	// SubDLKey (TVLIVE_SUBDL_KEY, optional): the SubDL API key (a free subdl.com
+	// account) movie and episode subtitles are searched with; unset: no subtitles.
+	SubDLKey string
+	// TMDBKey (TVLIVE_TMDB_KEY, optional): a TMDB API key (v3) or read token (v4): movie
+	// and series details from TMDB, the content guide as the fallback. Empty: the guide only.
+	TMDBKey string
+	// Trailers the TVs cannot play from YouTube's embedded player are fetched with yt-dlp
+	// (TVLIVE_YTDLP: the program, default "yt-dlp"; "off": none) into TrailerDir
+	// (TVLIVE_TRAILER_DIR, default "trailers" beside the database), at most TrailerMaxMB
+	// (TVLIVE_TRAILER_MAX_MB, default 2048) kept.
+	YTDLP        string
+	TrailerDir   string
+	TrailerMaxMB int
+	// ImageDir (TVLIVE_IMAGE_DIR, default "images" beside the database) keeps TMDB's
+	// pictures for the TVs (fetched once, a few tens of MB at most).
+	ImageDir string
 }
 
 // Load reads the configuration and validates the required values.
 func Load() (Config, error) {
 	c := Config{
-		Listen:      os.Getenv("TVLIVE_LISTEN"),
-		DBPath:      os.Getenv("TVLIVE_DB"),
-		Go2rtcURL:   os.Getenv("GO2RTC_URL"),
-		Go2rtcUser:  os.Getenv("GO2RTC_USER"),
-		Go2rtcPass:  os.Getenv("GO2RTC_PASS"),
-		Go2rtcInput: strings.TrimSpace(os.Getenv("TVLIVE_GO2RTC_INPUT")),
-		LanBaseURL:  os.Getenv("TVLIVE_LAN_BASE_URL"),
-		AdminURL:    os.Getenv("TVLIVE_ADMIN_URL"),
-		Auth:        strings.ToLower(strings.TrimSpace(os.Getenv("TVLIVE_AUTH"))),
-		AuthHeader:  strings.TrimSpace(os.Getenv("TVLIVE_AUTH_HEADER")),
-		WatchDir:    strings.TrimSpace(os.Getenv("TVLIVE_WATCH_DIR")),
-		AlertURL:    strings.TrimSpace(os.Getenv("TVLIVE_ALERT_URL")),
-		AlertToken:  strings.TrimSpace(os.Getenv("TVLIVE_ALERT_TOKEN")),
+		Listen:              os.Getenv("TVLIVE_LISTEN"),
+		DBPath:              os.Getenv("TVLIVE_DB"),
+		Go2rtcURL:           os.Getenv("GO2RTC_URL"),
+		Go2rtcUser:          os.Getenv("GO2RTC_USER"),
+		Go2rtcPass:          os.Getenv("GO2RTC_PASS"),
+		Go2rtcInput:         strings.TrimSpace(os.Getenv("TVLIVE_GO2RTC_INPUT")),
+		Go2rtcReencodeInput: strings.TrimSpace(os.Getenv("TVLIVE_GO2RTC_REENCODE_INPUT")),
+		Go2rtcReencodeVideo: strings.TrimSpace(os.Getenv("TVLIVE_GO2RTC_REENCODE_VIDEO")),
+		LanBaseURL:          os.Getenv("TVLIVE_LAN_BASE_URL"),
+		AdminURL:            os.Getenv("TVLIVE_ADMIN_URL"),
+		Auth:                strings.ToLower(strings.TrimSpace(os.Getenv("TVLIVE_AUTH"))),
+		AuthHeader:          strings.TrimSpace(os.Getenv("TVLIVE_AUTH_HEADER")),
+		WatchDir:            strings.TrimSpace(os.Getenv("TVLIVE_WATCH_DIR")),
+		AlertURL:            strings.TrimSpace(os.Getenv("TVLIVE_ALERT_URL")),
+		AlertToken:          strings.TrimSpace(os.Getenv("TVLIVE_ALERT_TOKEN")),
+		VODInfoURL:          vodInfoURL(os.Getenv("TVLIVE_VOD_INFO_URL")),
+		SortByName:          truthy(os.Getenv("TVLIVE_SORT_BY_NAME")),
+		Go2rtcVODInput:      strings.TrimSpace(os.Getenv("TVLIVE_GO2RTC_VOD_INPUT")),
+		SubDLKey:            strings.TrimSpace(os.Getenv("TVLIVE_SUBDL_KEY")),
+		TMDBKey:             strings.TrimSpace(os.Getenv("TVLIVE_TMDB_KEY")),
 	}
 	for _, s := range strings.Split(os.Getenv("TVLIVE_PROBE_TILES"), ",") {
 		if s = strings.TrimSpace(s); s != "" {
@@ -80,6 +122,29 @@ func Load() (Config, error) {
 	}
 	if c.DBPath == "" {
 		return c, errors.New("TVLIVE_DB is required")
+	}
+	c.YTDLP = strings.TrimSpace(os.Getenv("TVLIVE_YTDLP"))
+	switch strings.ToLower(c.YTDLP) {
+	case "":
+		c.YTDLP = "yt-dlp"
+	case "off":
+		c.YTDLP = ""
+	}
+	c.TrailerDir = strings.TrimSpace(os.Getenv("TVLIVE_TRAILER_DIR"))
+	if c.TrailerDir == "" {
+		c.TrailerDir = filepath.Join(filepath.Dir(c.DBPath), "trailers")
+	}
+	c.ImageDir = strings.TrimSpace(os.Getenv("TVLIVE_IMAGE_DIR"))
+	if c.ImageDir == "" {
+		c.ImageDir = filepath.Join(filepath.Dir(c.DBPath), "images")
+	}
+	c.TrailerMaxMB = 2048
+	if v := strings.TrimSpace(os.Getenv("TVLIVE_TRAILER_MAX_MB")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return c, fmt.Errorf("TVLIVE_TRAILER_MAX_MB: want a number of megabytes, got %q", v)
+		}
+		c.TrailerMaxMB = n
 	}
 	if c.Auth == "" {
 		c.Auth = AuthLocal
@@ -126,6 +191,28 @@ func (c Config) Trusted(addr netip.Addr) bool {
 		if p.Contains(addr) {
 			return true
 		}
+	}
+	return false
+}
+
+// vodInfoURL reads TVLIVE_VOD_INFO_URL: the guide's address, the default when unset,
+// "" when "off".
+func vodInfoURL(v string) string {
+	v = strings.TrimRight(strings.TrimSpace(v), "/")
+	switch strings.ToLower(v) {
+	case "":
+		return "https://guiadeconteudo.blog"
+	case "off":
+		return ""
+	}
+	return v
+}
+
+// truthy reads an on/off setting: 1, true, yes, on.
+func truthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
 	}
 	return false
 }

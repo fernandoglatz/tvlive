@@ -180,3 +180,21 @@ test('group jumps with a filter skip the groups it leaves out', () => {
     assert.equal(c.nextGroup(() => false), null);
     assert.equal(c.current().number, 3);
 });
+
+test('a reload keeps the same channel when the numbers shift (by id)', () => {
+    const storage = memoryStorage();
+    const chs = Channels.create([{ id: 10, number: 1, name: 'Band' }, { id: 20, number: 2, name: 'Globo' }], storage);
+    chs.byNumber(2); // Globo
+    // A new channel sorts before Globo: Globo is number 3 now.
+    chs.load([{ id: 10, number: 1, name: 'Band' }, { id: 30, number: 2, name: 'CNN' }, { id: 20, number: 3, name: 'Globo' }]);
+    assert.equal(chs.current().name, 'Globo');
+});
+
+test('the TV starts on the channel it played last, by id when the numbers moved', () => {
+    const storage = memoryStorage();
+    Channels.create([{ id: 10, number: 1, name: 'Band' }, { id: 20, number: 2, name: 'Globo' }], storage).byNumber(2);
+    const again = Channels.create([{ id: 10, number: 1, name: 'Band' }, { id: 30, number: 2, name: 'CNN' }, { id: 20, number: 3, name: 'Globo' }], storage);
+    assert.equal(again.current().name, 'Globo');
+    const old = Channels.create([{ id: 10, number: 1, name: 'A' }, { id: 20, number: 2, name: 'B' }], memoryStorage({ 'tvlive.lastChannel': '2' }));
+    assert.equal(old.current().name, 'B', 'a TV that saved only a number still starts on it');
+});
