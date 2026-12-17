@@ -147,6 +147,16 @@ body:not(.kind-stream) #av { visibility: hidden; }
 #choice li { font-size: 36px; padding: 18px 32px; margin-top: 12px; border-radius: 40px; background: #1d2733; }
 #choice li.selected { background: #2b6cb0; }
 /* The quality popup: a compact list of the copies, ✓ on the one that plays. */
+#pin { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; display: flex; align-items: center;
+    justify-content: center; background: rgba(0, 0, 0, 0.7); }
+#pin .box { background: #10161e; border-radius: 20px; padding: 48px 64px; width: 1100px; box-sizing: border-box; text-align: center; }
+#pin .title { font-size: 48px; font-weight: 700; margin-bottom: 12px; }
+#pin .text { font-size: 32px; color: #9fb3c8; margin-bottom: 32px; }
+#pin .dots { font-size: 64px; letter-spacing: 16px; margin-bottom: 32px; }
+#pin ul { list-style: none; margin: 0; padding: 0; display: flex; justify-content: center; }
+#pin li { font-size: 36px; width: 72px; padding: 16px 0; margin: 0 6px; border-radius: 14px; background: #1d2733; }
+#pin li.selected { background: #2b6cb0; }
+#pin .error { font-size: 30px; color: #f6ad55; margin-top: 28px; min-height: 40px; }
 #choice.quality .box { width: 640px; padding: 40px 48px; }
 #choice.quality .title { margin-bottom: 24px; }
 #choice.quality li { display: flex; align-items: center; border-radius: 14px; }
@@ -214,8 +224,9 @@ html.paused-info #subtitle { display: none !important; } /* not over the details
 #title-eps { flex: 1; min-width: 0; align-self: stretch; display: flex; flex-direction: column; }
 #title-eps-name { font-size: 56px; font-weight: 800; line-height: 68px; margin-bottom: 32px; }
 #title-eps .cols { display: flex; flex: 1; min-height: 0; }
-#title-seasons { list-style: none; margin: 0 40px 0 0; padding: 0; width: 340px; flex: none; }
-#title-seasons li { font-size: 34px; padding: 18px 28px; margin-bottom: 8px; border-radius: 12px; color: #9fb3c8; cursor: pointer; }
+#title-seasons { list-style: none; margin: 0 40px 0 0; padding: 0; width: 420px; flex: none; }
+#title-seasons li { font-size: 34px; padding: 18px 28px; margin-bottom: 8px; border-radius: 12px; color: #9fb3c8; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #title-seasons li.selected { color: #fff; background: rgba(255,255,255,.10); font-weight: 700; }
 #title-eps.focus-seasons #title-seasons li.selected { background: #fff; color: #000; }
 #title-seasons.more-above { border-top: 3px dashed rgba(255,255,255,.35); padding-top: 8px; }
@@ -284,6 +295,24 @@ html.portrait #digits, html.portrait #sound { right: 24px; top: 24px; }
 html.portrait #shift { left: 24px; top: 24px; }
 html.portrait #message { left: 24px; right: 24px; top: 24px; width: auto; margin: 0; }
 html.portrait #choice .box { width: 1000px; }
+/* The home on a phone held upright (1080 wide): the bar scrolls sideways, the title above, the
+   rows below; the channel strip as wide as the screen. */
+html.portrait #shelf { width: 100%; height: 100%; }
+html.portrait #shelf-backdrop { width: 100%; height: 760px; }
+html.portrait #shelf .shade { width: 100%; height: 100%;
+    background: linear-gradient(to bottom, rgba(11,15,20,.25) 0%, rgba(11,15,20,.6) 420px, #0b0f14 760px); }
+html.portrait #home-bar { left: 24px; right: 24px; top: 24px; height: auto; }
+html.portrait #home-tabs { display: flex; overflow-x: auto; scrollbar-width: none; max-width: 100%; box-sizing: border-box; }
+html.portrait #home-tabs::-webkit-scrollbar { display: none; }
+html.portrait #home-tabs li { flex: none; font-size: 30px; }
+html.portrait #home-clock { display: none; }
+html.portrait #shelf .head { left: 40px; right: 40px; width: auto; top: 380px; }
+html.portrait #shelf-title { display: none; }
+html.portrait #shelf-name { font-size: 60px; line-height: 70px; max-height: 140px; }
+html.portrait #shelf-message { left: 40px; top: 820px; }
+html.portrait #shelf-view { top: 820px; width: 100%; height: calc(100% - 820px); }
+html.portrait #shelf-rows { padding-left: 40px; }
+html.portrait #strip { width: 100%; padding-left: 40px; }
 html.portrait #title { flex-direction: column; align-items: stretch; justify-content: flex-start; padding: 48px 40px;
   overflow-y: auto; }
 html.portrait #title-poster { width: 360px; max-height: 540px; margin: 0 auto 36px; }
@@ -384,6 +413,92 @@ html.browser #person { width: 100%; height: 100%; }
 /* The menu's side panel: no QR code or versions any more (they are on Sobre). */
 #info .setup { display: none; }
 /* Sobre: what this TV and the server are, over the menu. */
+/* Em alta, like Google TV's home: the highlighted title's picture fills the screen, its name
+   large at the left; rows of wide cards below, the cursor's row at the top of them, the
+   next one peeking (sizes match SHELF_ROW_PX and SHELF_POSTER_PX in ui.js). */
+#shelf { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #0b0f14; overflow: hidden; }
+#shelf-backdrop { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; object-fit: cover; }
+#shelf .shade { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px;
+    background: linear-gradient(to top, #0b0f14 0%, rgba(11,15,20,.85) 30%, rgba(11,15,20,0) 62%),
+        linear-gradient(to right, rgba(11,15,20,.9) 0%, rgba(11,15,20,.55) 38%, rgba(11,15,20,0) 70%); }
+#shelf .head { position: absolute; left: 100px; top: 56px; width: 1150px; }
+#shelf-title { display: inline-block; font-size: 30px; padding: 10px 28px; border-radius: 30px; background: rgba(255,255,255,.18);
+    margin-bottom: 120px; }
+#shelf-name { font-size: 84px; line-height: 96px; font-weight: 700; max-height: 192px; overflow: hidden;
+    text-shadow: 0 2px 12px rgba(0,0,0,.6); }
+#shelf-people { font-size: 30px; font-weight: 700; margin-top: 14px; min-height: 36px; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
+#shelf-meta { font-size: 28px; color: #d7e2ee; margin-top: 6px; min-height: 34px; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
+#shelf-synopsis { font-size: 26px; line-height: 34px; max-height: 68px; overflow: hidden; color: #d7e2ee; margin-top: 8px;
+    text-shadow: 0 2px 8px rgba(0,0,0,.6); }
+#shelf-message { position: absolute; left: 100px; top: 700px; font-size: 34px; color: #d7e2ee; }
+#shelf-view { position: absolute; left: 0; top: 640px; width: 1920px; height: 440px; overflow: hidden; }
+#shelf-rows { list-style: none; margin: 0; padding: 0 0 0 100px;
+    -webkit-transition: -webkit-transform .3s ease-out; transition: transform .3s ease-out; }
+#shelf-rows > li { height: 236px; margin-bottom: 24px; }
+#shelf-rows .name { font-size: 28px; line-height: 34px; height: 34px; margin-bottom: 14px; color: #d7e2ee; white-space: nowrap; }
+#shelf-rows > li.selected .name { color: #fff; font-weight: 700; }
+.shelf-posters { list-style: none; margin: 0; padding: 4px 0 0; display: -webkit-box; display: flex; height: 188px;
+    -webkit-transition: -webkit-transform .3s ease-out; transition: transform .3s ease-out; }
+.shelf-posters li { position: relative; flex: none; -webkit-box-flex: 0; box-sizing: border-box; width: 320px; height: 180px;
+    margin-right: 24px; border-radius: 16px; overflow: hidden; background: #1d2733; border: 3px solid transparent; cursor: pointer; }
+.shelf-posters li.selected { border-color: #fff; box-shadow: 0 0 28px rgba(255,255,255,.4); }
+.shelf-posters .poster { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
+.shelf-posters li.tall .poster { left: auto; right: 0; width: 120px; object-fit: cover; }
+.shelf-posters .mark { position: absolute; left: 10px; top: 10px; font-size: 20px; font-weight: 700; padding: 2px 10px; border-radius: 8px;
+    background: rgba(0,0,0,.75); }
+.shelf-posters .mark:empty { display: none; }
+.shelf-posters .title { position: absolute; left: 0; right: 0; bottom: 0; padding: 30px 14px 10px; font-size: 24px; line-height: 28px;
+    font-weight: 700; max-height: 56px; overflow: hidden; background: linear-gradient(to top, rgba(0,0,0,.9), rgba(0,0,0,0)); }
+.shelf-posters li.tall .title { right: 120px; }
+/* The home's bar, like Google TV's: a group of rounded tabs, the selected one white, the clock
+   at the right. */
+#home-bar { position: absolute; left: 100px; top: 40px; right: 100px; height: 76px; z-index: 2; } /* over the hero: the pointer reaches the tabs */
+#home-tabs { list-style: none; margin: 0; padding: 6px; display: inline-block; border-radius: 44px; background: rgba(255,255,255,.18);
+    white-space: nowrap; }
+#home-tabs li { display: inline-block; font-size: 28px; line-height: 36px; padding: 14px 26px; border-radius: 34px; color: #fff;
+    cursor: pointer; }
+#home-tabs li.selected { background: #fff; color: #10161e; }
+#home-tabs li.selected.focus { box-shadow: 0 0 0 4px rgba(255,255,255,.45), 0 0 24px rgba(255,255,255,.5); }
+#home-tabs li.icon { font-size: 32px; padding: 14px 22px; }
+#home-clock { position: absolute; right: 0; top: 18px; font-size: 34px; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
+/* Card types on the home: a channel's logo whole, a poster at the card's right, a progress bar,
+   a second line as a badge. */
+.shelf-posters li.logo .poster { left: 50%; top: 14px; width: 200px; height: 88px; margin-left: -100px; object-fit: contain; }
+.shelf-posters li.round .poster { left: 50%; top: 14px; width: 110px; height: 110px; margin-left: -55px; border-radius: 50%; }
+.shelf-posters li.poster-card .poster { left: auto; right: 0; width: 120px; object-fit: cover; }
+.shelf-posters li.poster-card .title { right: 120px; }
+.shelf-posters .sub { position: absolute; right: 10px; top: 10px; font-size: 18px; padding: 2px 8px; border-radius: 8px;
+    background: rgba(0,0,0,.75); }
+.shelf-posters .sub:empty { display: none; }
+.shelf-posters .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: rgba(255,255,255,.3); }
+.shelf-posters .progress span { display: block; height: 100%; background: #fff; }
+/* The channel strip over the picture (OK while a channel plays). */
+#strip { position: absolute; left: 0; bottom: 0; width: 1920px; height: 660px; overflow: hidden; padding: 60px 0 0 100px;
+    box-sizing: border-box; background: linear-gradient(to top, rgba(11,15,20,.97) 0%, rgba(11,15,20,.88) 55%, rgba(11,15,20,0) 100%); }
+/* Over the strip: the highlighted channel's guide and its buttons (★, quality). */
+#strip-info { height: 290px; width: 1300px; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
+#strip-title { font-size: 44px; font-weight: 700; line-height: 54px; }
+#strip-now { font-size: 30px; margin-top: 8px; }
+#strip-progress { width: 420px; height: 6px; margin-top: 10px; border-radius: 3px; background: rgba(255,255,255,.25); overflow: hidden; }
+#strip-progress span { display: block; height: 100%; background: #fff; }
+#strip-desc { font-size: 24px; line-height: 30px; max-height: 60px; overflow: hidden; color: #d7e2ee; margin-top: 10px; }
+#strip-next { font-size: 24px; color: #9fb3c8; margin-top: 8px; }
+#strip-actions { list-style: none; margin: 16px 0 0; padding: 0; display: inline-block; }
+#strip-actions li { display: inline-block; font-size: 24px; padding: 10px 24px; margin-right: 16px; border-radius: 28px;
+    background: rgba(255,255,255,.18); color: #fff; cursor: pointer; }
+#strip-actions li.selected { background: #fff; color: #10161e; text-shadow: none; }
+#strip-hint { font-size: 22px; color: #9fb3c8; margin-left: 8px; }
+#strip-name { font-size: 30px; font-weight: 700; margin-bottom: 14px; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
+#shelf-logo { position: absolute; right: 160px; top: 170px; width: 520px; height: 300px; object-fit: contain;
+    filter: drop-shadow(0 4px 24px rgba(0,0,0,.6)); }
+html.portrait #shelf-logo { right: 40px; top: 140px; width: 360px; height: 200px; }
+#shelf-after { font-size: 26px; color: #9fb3c8; margin-top: 10px; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
+#shelf-after:empty, #shelf-people:empty { display: none; }
+/* A channel card: the programme on now as a quiet line under the channel's name (one line),
+   not a badge over its logo. */
+.shelf-posters li.logo .title { padding-bottom: 38px; }
+.shelf-posters li.logo .sub { top: auto; right: auto; left: 14px; bottom: 12px; max-width: 288px; padding: 0; border-radius: 0;
+    background: none; font-size: 20px; color: #d7e2ee; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #about { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #0b0f14; }
 #about .text { position: absolute; left: 120px; top: 100px; width: 1200px; }
 #about-title { font-size: 64px; font-weight: 700; margin-bottom: 36px; }
@@ -409,3 +524,33 @@ html.browser #person { width: 100%; height: 100%; }
 #about-notes .when { display: block; font-size: 20px; color: #7cc4ff; }
 #about-notes .what { margin: 4px 0 0; padding: 0 0 0 24px; list-style: disc; font-size: 20px; line-height: 27px; color: #c9d6e2; }
 html.browser #about { width: 100%; height: 100%; }
+
+/* Atores: no top area; the rows start under the bar (more of them show). */
+#shelf.compact .head, #shelf.compact #shelf-backdrop, #shelf.compact #shelf-logo { display: none; }
+#shelf.compact #shelf-view { top: 150px; height: 930px; }
+#shelf.compact #shelf-message { top: 180px; }
+/* Home first: the old list stays open under the home (it still holds the app's lists), but
+   it is never seen; its search box can be (the TV keyboard needs it focusable). */
+html.home-first #list, html.home-first #info, html.home-first #stats { visibility: hidden; }
+html.home-first #search-input { visibility: visible; }
+/* ⚙: Sobre in the home: the home keeps only its bar (on top, clickable); Sobre sits under
+   it, its content below the bar; the cursor on Verificar atualização shows. */
+#shelf.about { background: transparent; pointer-events: none; }
+#shelf.about #home-bar { pointer-events: auto; }
+#shelf.about #shelf-backdrop, #shelf.about .shade, #shelf.about .head, #shelf.about #shelf-logo, #shelf.about #shelf-view,
+#shelf.about #shelf-message { display: none; }
+#about.embedded .text { top: 150px; }
+#about.embedded .setup { top: 150px; }
+#about.embedded #about-title { display: none; }
+#about-check { cursor: pointer; }
+#about.embedded #about-check { background: rgba(255,255,255,.18); color: #fff; }
+#about.embedded #about-check.focus { background: #fff; color: #000; box-shadow: 0 0 0 4px rgba(255,255,255,.45), 0 0 24px rgba(255,255,255,.5); }
+/* The home's background trailer: the top lets the picture through (the player is behind
+   the page); the shades keep the name and the rows readable. */
+#shelf.preview { background: transparent; }
+#title.preview { background-color: transparent; }
+#shelf.preview #shelf-backdrop, #shelf.preview #shelf-logo { visibility: hidden; }
+/* The web player's Back (a phone has no remote): top left, past the home only. */
+#back { position: absolute; left: 24px; top: 24px; z-index: 9; width: 96px; height: 96px; padding: 14px; box-sizing: border-box; border: 0; border-radius: 50%;
+    background: rgba(0,0,0,.55); color: #fff; cursor: pointer; }
+#back svg { display: block; width: 100%; height: 100%; fill: currentColor; }

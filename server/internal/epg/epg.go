@@ -25,6 +25,7 @@ import (
 type Programme struct {
 	Start, Stop time.Time
 	Title, Desc string
+	Category    string // the first <category> ("" when none)
 }
 
 // Guide is one or more parsed XMLTV files. A nil *Guide is an empty guide.
@@ -124,6 +125,7 @@ func Parse(r io.Reader) (*Guide, error) {
 				Channel string   `xml:"channel,attr"`
 				Titles  []string `xml:"title"`
 				Descs   []string `xml:"desc"`
+				Cats    []string `xml:"category"`
 			}
 			if err := dec.DecodeElement(&p, &se); err != nil {
 				return nil, fmt.Errorf("xmltv programme: %w", err)
@@ -136,6 +138,9 @@ func Parse(r io.Reader) (*Guide, error) {
 			prog := Programme{Start: start, Stop: stop, Title: strings.TrimSpace(p.Titles[0])}
 			if len(p.Descs) > 0 {
 				prog.Desc = strings.TrimSpace(p.Descs[0])
+			}
+			if len(p.Cats) > 0 {
+				prog.Category = strings.TrimSpace(p.Cats[0])
 			}
 			g.byChannel[p.Channel] = append(g.byChannel[p.Channel], prog)
 		}
@@ -302,6 +307,35 @@ func (g *Guide) Match(key, name string) string {
 func (g *Guide) Covers(key, name string, at time.Time) bool {
 	id := g.Match(key, name)
 	return id != "" && len(g.Upcoming(id, at, 1)) > 0
+}
+
+// Knows says the guide has programmes for the channel matching a playlist channel (key,
+// name), at any time (stable over the day, unlike Covers).
+func (g *Guide) Knows(key, name string) bool {
+	if g == nil {
+		return false
+	}
+	id := g.Match(key, name)
+	return id != "" && len(g.byChannel[id]) > 0
+}
+
+// Categories counts the categories of the programmes of the guide channel matching a
+// playlist channel (key, name): category → programmes; empty when it has none.
+func (g *Guide) Categories(key, name string) map[string]int {
+	out := map[string]int{}
+	if g == nil {
+		return out
+	}
+	id := g.Match(key, name)
+	if id == "" {
+		return out
+	}
+	for _, p := range g.byChannel[id] {
+		if p.Category != "" {
+			out[p.Category]++
+		}
+	}
+	return out
 }
 
 // Upcoming lists up to n programmes of a guide channel from the one on at `at` on.

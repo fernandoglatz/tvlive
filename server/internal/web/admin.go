@@ -354,7 +354,8 @@ func (s *Server) sourcesPage(c *gin.Context) {
 	}
 	epgURL, _ := s.Store.Setting("epg_url")
 	matched, visible := s.epgCoverage()
-	render(c, "sources.html", "sources", gin.H{"Sources": srcs, "Go2rtcURL": s.Cfg.Go2rtcURL,
+	services, servicesShown, servicesOff := s.trendingServices(c.Request.Context())
+	render(c, "sources.html", "sources", gin.H{"Services": services, "ServicesShown": servicesShown, "ServicesOff": servicesOff, "Sources": srcs, "Go2rtcURL": s.Cfg.Go2rtcURL,
 		"EPGURL": epgURL, "EPG": s.EPG.Status(), "EPGMatched": matched, "EPGVisible": visible, "EPGHours": epgHours(s.Store),
 		"NewsDays": s.Store.NewsDays(), "Saved": c.Query("saved") == "1"})
 }
@@ -378,6 +379,7 @@ func sourceFrom(get func(string) string) (store.Source, string) {
 		IncludeGroups: strings.TrimSpace(get("include_groups")),
 		ExcludeNames:  strings.TrimSpace(get("exclude_names")),
 		Dedupe:        get("dedupe") == "1",
+		SmartGroups:   get("smart_groups") == "1",
 	}
 	src.RefreshHours, _ = strconv.Atoi(get("refresh_hours"))
 	src.MaxStreams, _ = strconv.Atoi(get("max_streams"))
@@ -456,7 +458,7 @@ func (s *Server) tvsPage(c *gin.Context) {
 		return
 	}
 	pending, _ := s.Store.ListPendingPairings(time.Now())
-	render(c, "tvs.html", "tvs", gin.H{"TVs": tvs, "Pending": pending, "User": userOf(c), "Status": s.tvStatus(),
+	render(c, "tvs.html", "tvs", gin.H{"TVs": tvs, "Pending": pending, "User": userOf(c), "HasPin": s.hasPin(userOf(c)), "Status": s.tvStatus(),
 		"Code": pairCode(c.Query("code")), "BadCode": c.Query("err") == "code"})
 }
 

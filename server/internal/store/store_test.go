@@ -840,3 +840,26 @@ func TestNoLinkIsKeptAcrossRefreshesAndCanBeUndone(t *testing.T) {
 		t.Error("undone: links again")
 	}
 }
+
+func TestSourceSmartGroupsFlagPersists(t *testing.T) {
+	s := openTemp(t)
+	src, err := s.CreateSource(Source{Kind: "m3u", Name: "x", URL: "http://x", SmartGroups: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetSource(src.ID)
+	if !got.SmartGroups {
+		t.Fatal("smart groups not stored on create")
+	}
+	before := s.Version()
+	got.SmartGroups = false
+	if err := s.UpdateSource(got); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := s.GetSource(src.ID); again.SmartGroups {
+		t.Error("smart groups not cleared on update")
+	}
+	if s.Version() == before {
+		t.Error("the TVs reload their list when it changes")
+	}
+}

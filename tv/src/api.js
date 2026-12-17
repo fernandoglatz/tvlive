@@ -153,12 +153,17 @@
             // Tells the server what this TV is about to play (0: nothing). Resolves {ok}
             // or, when the playlist's limit of channels at once is used by other TVs,
             // {conflict: [{tv, channelId, channel}]}; force takes the place from them.
-            // tune(channelId, force, copyId): copyId, the quality playing when it is not the
-            // account's pick (the TV fell back to it).
-            tune: function (channelId, force, copyId) {
+            // tune(channelId, force, copyId, preview): copyId, the quality playing when it is
+            // not the account's pick (the TV fell back to it); preview, the channel plays
+            // behind the home only while a place is free: {busy: true} when none is
+            // (channelId 0 with preview: the preview ended).
+            tune: function (channelId, force, copyId, preview) {
                 var body = { channelId: channelId || 0, force: !!force };
                 if (copyId) {
                     body.copyId = copyId;
+                }
+                if (preview) {
+                    body.preview = true;
                 }
                 return request('POST', '/api/tv/tune', body, true).then(function (r) {
                     if (r.status === 401) {
@@ -167,6 +172,9 @@
                     }
                     if (r.status === 409 && r.data && r.data.conflict) {
                         return { conflict: r.data.conflict };
+                    }
+                    if (r.status === 409 && r.data && r.data.busy) {
+                        return { busy: true };
                     }
                     if (r.status !== 200 && r.status !== 204) {
                         throw failure('server', 'tune HTTP ' + r.status);
@@ -344,6 +352,51 @@
             trailerUrl: function (key) {
                 return base + '/api/tv/trailer/' + encodeURIComponent(key) + '.mp4?token=' +
                     encodeURIComponent(storage.getItem(TOKEN_KEY) || '');
+            },
+            // trailerReady(key): resolves once the server has the trailer for the home's
+            // background (fetched first when needed, one at a time: busy is an error).
+            trailerReady: function (key) {
+                return getJSON('/api/tv/trailer-ready/' + encodeURIComponent(key), 'trailer', 200000);
+            },
+            // vodArt(kind, ids): playlist titles' pictures for the home's cards ({"<id>": {poster,
+            // card, screen}}; titles not looked up yet come on a later call).
+            vodArt: function (kind, ids) {
+                return getJSON('/api/tv/vod/art?kind=' + encodeURIComponent(kind) + '&ids=' + encodeURIComponent(ids.join(',')), 'art', 20000);
+            },
+            // frameUrl(id): a camera's frame for its card (the token in it: an <img> cannot send
+            // a header).
+            frameUrl: function (id) {
+                return base + '/api/tv/frame/' + encodeURIComponent(id) + '.jpg?token=' + encodeURIComponent(storage.getItem(TOKEN_KEY) || '');
+            },
+            // epgNow(): what is on now on each channel the guide covers, and the next two
+            // ({"<id>": {now: {title, start, stop, desc}, next: [{title, start, stop}]}}).
+            epgNow: function () {
+                return getJSON('/api/tv/epg/now', 'epg', 20000);
+            },
+            // trending(): Em alta ({groups: [{id, name, rows: [{kind, tmdbId, title, year,
+            // poster, overview, play: {kind, id, locked} | null}]}]}).
+            trending: function () {
+                return getJSON('/api/tv/trending', 'trending', 20000);
+            },
+            // tmdbDetails(kind, id, title, year): a title by its TMDB id, as vodDetails
+            // answers, plus play (the playlist's title, when it has it).
+            tmdbDetails: function (kind, id, title, year) {
+                return getJSON('/api/tv/tmdb/details?kind=' + encodeURIComponent(kind) + '&id=' + encodeURIComponent(id) +
+                    '&title=' + encodeURIComponent(title || '') + '&year=' + encodeURIComponent(year || 0), 'details', 20000);
+            },
+            // unlock(kind, id, pin): the admin PIN for a blocked title: {ok: true}, {wrong:
+            // true, left} or {wait} (seconds before another try).
+            unlock: function (kind, id, pin) {
+                return request('POST', '/api/tv/unlock', { kind: kind, id: id, pin: pin }, true).then(function (r) {
+                    if (r.status === 403) {
+                        return { wrong: true, left: (r.data && r.data.left) || 0 };
+                    }
+                    if (r.status === 429) {
+                        return { wait: (r.data && r.data.wait) || 0 };
+                    }
+                    checked(r, 'unlock');
+                    return { ok: true };
+                });
             },
             // collection(id): a film series by TMDB id ({name, overview, poster, films:
             // [{kind, title, year, poster, play}]}).

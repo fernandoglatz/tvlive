@@ -111,6 +111,7 @@ func (s *Server) tvVODStart(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "want {kind: movie|episode, id, position}"})
 		return
 	}
+	s.sawItem(tv, body.Kind, body.ID, true)
 	it, err := s.vodItemFor(tv, body.Kind, body.ID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not in the catalog"})

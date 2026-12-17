@@ -54,20 +54,68 @@ func Key(name string, tmdb int64) string {
 // regexes cost ~15 µs a name (names seldom change).
 var nameKeys sync.Map
 
-// regular tells whether every kind of copy present appears the same number of times.
-func regular(cs []store.VODTitle) bool {
+// lentIDs gives a title without a TMDB id the one of a same-name copy uploaded with it (the
+// provider numbers uploads in order: keys at most uploadedWith apart), so a film whose
+// details were looked up on one copy only is still one film (2026-12-16: Novidades showed
+// "Um Natal Diferente" twice). A remake uploaded long after never borrows. Title id → id.
+func lentIDs(titles []store.VODTitle, tmdb map[int64]int64) map[int64]int64 {
+	type known struct {
+		key, id int64
+	}
+	byName := map[string][]known{}
+	for _, t := range titles {
+		k, err := strconv.ParseInt(t.Key, 10, 64)
+		if id := tmdb[t.ID]; id > 0 && err == nil {
+			if name := Key(t.Name, 0); !strings.HasPrefix(name, "n:|") { // nothing to compare: never
+				byName[name] = append(byName[name], known{k, id})
+			}
+		}
+	}
+	out := map[int64]int64{}
+	if len(byName) == 0 {
+		return out
+	}
+	for _, t := range titles {
+		if tmdb[t.ID] > 0 {
+			continue
+		}
+		k, err := strconv.ParseInt(t.Key, 10, 64)
+		if err != nil {
+			continue
+		}
+		for _, kn := range byName[Key(t.Name, 0)] {
+			if d := k - kn.key; d >= -uploadedWith && d <= uploadedWith {
+				out[t.ID] = kn.id
+				break
+			}
+		}
+	}
+	return out
+}
+
+// uploadedWith: how far apart (in the provider's keys) copies uploaded together can be.
+const uploadedWith = 50
+
+// crowded tells whether one kind of copy (4K/HD, dubbed/subtitled) comes 3 or more times:
+// a set of films sharing a name ("O Grito": 2004, 2006, 2020), not one film's copies.
+func crowded(cs []store.VODTitle) bool {
 	counts := map[int]int{}
 	for _, c := range cs {
-		counts[rank(Parse(c.Name))]++
-	}
-	n := -1
-	for _, v := range counts {
-		if n >= 0 && v != n {
-			return false
+		r := rank(Parse(c.Name))
+		counts[r]++
+		if counts[r] >= 3 {
+			return true
 		}
-		n = v
 	}
-	return true
+	return false
+}
+
+// newer tells whether a is a later upload than b (the provider numbers them in order);
+// false when either key is not a number.
+func newer(a, b store.VODTitle) bool {
+	x, err1 := strconv.ParseInt(a.Key, 10, 64)
+	y, err2 := strconv.ParseInt(b.Key, 10, 64)
+	return err1 == nil && err2 == nil && x > y
 }
 
 // rank orders copies: dubbed before subtitled, then 4K before the rest.
@@ -87,17 +135,22 @@ func rank(c Copy) int {
 func Group(titles []store.VODTitle, tmdb map[int64]int64) (keyOf map[int64]string, copies map[string][]store.VODTitle) {
 	keyOf = make(map[int64]string, len(titles))
 	copies = map[string][]store.VODTitle{}
+	lent := lentIDs(titles, tmdb)
 	for _, t := range titles {
-		k := Key(t.Name, tmdb[t.ID])
+		id := tmdb[t.ID]
+		if id <= 0 {
+			id = lent[t.ID]
+		}
+		k := Key(t.Name, id)
 		keyOf[t.ID] = k
 		copies[k] = append(copies[k], t)
 	}
-	// A name alone is trusted only when its copies look like one film listed in one or
-	// more categories: each kind of copy (4K/HD, dubbed/subtitled) the same number of
-	// times. Else (remakes sharing a title: "O Grito" 2004, 2006, 2020) and for names with
-	// nothing left to compare (other scripts), every title stays a film of its own.
+	// A name alone is one film, whatever its copies' counts (a film uploaded again, its 4K
+	// added later: 2026-12-14, Novidades showed them as duplicates), unless one kind of copy
+	// comes 3 or more times (remakes sharing a title: "O Grito" 2004, 2006, 2020) or nothing
+	// is left of the name to compare (other scripts): then every title is a film of its own.
 	for k, cs := range copies {
-		if !strings.HasPrefix(k, "n:") || (len(cs) > 1 && !strings.HasPrefix(k, "n:|") && regular(cs)) {
+		if !strings.HasPrefix(k, "n:") || (len(cs) > 1 && !strings.HasPrefix(k, "n:|") && !crowded(cs)) {
 			continue
 		}
 		delete(copies, k)
@@ -109,8 +162,45 @@ func Group(titles []store.VODTitle, tmdb map[int64]int64) (keyOf map[int64]strin
 	}
 	for _, cs := range copies {
 		if len(cs) > 1 {
-			sort.SliceStable(cs, func(i, j int) bool { return rank(Parse(cs[i].Name)) < rank(Parse(cs[j].Name)) })
+			sort.SliceStable(cs, func(i, j int) bool {
+				ri, rj := rank(Parse(cs[i].Name)), rank(Parse(cs[j].Name))
+				if ri != rj {
+					return ri < rj
+				}
+				return newer(cs[i], cs[j]) // alike copies: the newest upload first
+			})
 		}
 	}
 	return keyOf, copies
+}
+
+// SeriesTwins pairs a series listed in a dubbed and a subtitled ([L]) version: same name
+// without the tag, same playlist, exactly one of each (series id → its twin's id).
+func SeriesTwins(titles []store.VODTitle) map[int64]int64 {
+	type pair struct{ dubbed, subtitled []int64 }
+	groups := map[string]*pair{}
+	for _, t := range titles {
+		name := Key(t.Name, 0)
+		if strings.HasPrefix(name, "n:|") {
+			continue // nothing left of the name to compare (other scripts)
+		}
+		k := strconv.FormatInt(t.SourceID, 10) + "|" + name
+		p := groups[k]
+		if p == nil {
+			p = &pair{}
+			groups[k] = p
+		}
+		if Parse(t.Name).Subtitled {
+			p.subtitled = append(p.subtitled, t.ID)
+		} else {
+			p.dubbed = append(p.dubbed, t.ID)
+		}
+	}
+	out := map[int64]int64{}
+	for _, p := range groups {
+		if len(p.dubbed) == 1 && len(p.subtitled) == 1 {
+			out[p.dubbed[0]], out[p.subtitled[0]] = p.subtitled[0], p.dubbed[0]
+		}
+	}
+	return out
 }

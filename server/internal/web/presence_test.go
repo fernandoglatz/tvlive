@@ -456,3 +456,54 @@ func TestOtherTVsIncludeTheOffOnesWithTheirLastChannel(t *testing.T) {
 		t.Errorf("no token = %d", rec.Code)
 	}
 }
+
+// Outras TVs says for how long a TV has played what it plays, and when an off one was last
+// seen.
+func TestOtherTVsSayHowLongAndWhenLastSeen(t *testing.T) {
+	e, sala, quarto, _, sbt, _ := twoTVs(t)
+	start := time.Now()
+	e.srv.Presence.Now = func() time.Time { return start }
+	tune(e, quarto, sbt, false)
+	type other struct {
+		TV        string
+		Online    bool
+		Since     int64
+		LastSeen  int64
+		ChannelID int64
+	}
+	get := func() other {
+		var out []other
+		rec := e.do(http.MethodGet, "/api/tv/others", "", map[string]string{"Authorization": "Bearer " + sala})
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		for _, o := range out {
+			if o.TV == "Quarto" {
+				return o
+			}
+		}
+		t.Fatalf("no Quarto in %s", rec.Body)
+		return other{}
+	}
+	e.srv.Presence.Now = func() time.Time { return start.Add(25 * time.Minute) }
+	e.srv.Presence.Seen(quartoID(t, e), "Quarto") // still asking: online
+	got := get()
+	if !got.Online || got.Since != start.Unix() {
+		t.Errorf("playing since = %+v, want %d", got, start.Unix())
+	}
+	e.srv.Presence.Now = func() time.Time { return start.Add(3 * time.Hour) } // off for long
+	got = get()
+	if got.Online || got.Since != 0 || got.LastSeen <= 0 {
+		t.Errorf("an off TV = %+v (no since, its last seen)", got)
+	}
+}
+
+func quartoID(t *testing.T, e *env) int64 {
+	t.Helper()
+	tvs, _ := e.s.ListTVs()
+	for _, tv := range tvs {
+		if tv.Name == "Quarto" {
+			return tv.ID
+		}
+	}
+	t.Fatal("no Quarto")
+	return 0
+}

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"fernandoglatz/tvlive/internal/tmdb"
 	"fernandoglatz/tvlive/internal/vodinfo"
@@ -216,5 +217,64 @@ func TestSearchPersonWithTMDBOffFindsNobody(t *testing.T) {
 	hits, err := (&Finder{Guide: &fakeGuide{}}).SearchPerson(context.Background(), "Zendaya")
 	if err != nil || len(hits) != 0 {
 		t.Errorf("hits = %v, %v; want none and no error", hits, err)
+	}
+}
+
+func TestByTMDBMovieHasTheSameShapeAsLookup(t *testing.T) {
+	f := &fakeTMDB{movieOverview: map[string]string{"pt-BR": "Paul Atreides…"}}
+	fd := finder(t, f, &fakeGuide{}, 438631)
+	want, _, err := fd.Lookup(context.Background(), "movie", "Duna", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := fd.ByTMDB(context.Background(), "movie", 438631)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := json.Marshal(want)
+	b, _ := json.Marshal(got)
+	if string(a) != string(b) {
+		t.Errorf("by id:\n%s\nby lookup:\n%s", b, a)
+	}
+}
+
+func TestByTMDBSeriesFallsBackToEnglishWithoutTheGuide(t *testing.T) {
+	f := &fakeTMDB{tvOverview: map[string]string{"en-US": "In Winden…"}}
+	g := &fakeGuide{d: vodinfo.Details{Synopsis: "Guia"}, found: true}
+	d, err := finder(t, f, g, 0).ByTMDB(context.Background(), "series", 70523)
+	if err != nil || d.Synopsis != "In Winden…" || d.Source != "tmdb-en" || d.TMDBID != 70523 || d.URL != "https://www.themoviedb.org/tv/70523" {
+		t.Errorf("d = %+v, %v", d, err)
+	}
+	if g.calls != 0 {
+		t.Errorf("the guide was asked %d times: a title by TMDB id has no playlist name", g.calls)
+	}
+}
+
+func TestByTMDBOffOrUnknownIsNotFound(t *testing.T) {
+	if _, err := (&Finder{Guide: &fakeGuide{}}).ByTMDB(context.Background(), "movie", 1); !errors.Is(err, tmdb.ErrNotFound) {
+		t.Errorf("off: %v", err)
+	}
+	if _, err := finder(t, &fakeTMDB{}, &fakeGuide{}, 0).ByTMDB(context.Background(), "movie", 5); !errors.Is(err, tmdb.ErrNotFound) {
+		t.Errorf("unknown: %v", err)
+	}
+	if _, err := finder(t, &fakeTMDB{}, &fakeGuide{}, 0).ByTMDB(context.Background(), "episode", 5); err == nil {
+		t.Error("an unknown kind must fail")
+	}
+}
+
+func TestListsWithTMDBOffAreNotFound(t *testing.T) {
+	fd := &Finder{Guide: &fakeGuide{}}
+	ctx := context.Background()
+	if _, err := fd.Trending(ctx, "movie"); !errors.Is(err, tmdb.ErrNotFound) {
+		t.Errorf("trending: %v", err)
+	}
+	if _, err := fd.NowPlaying(ctx); !errors.Is(err, tmdb.ErrNotFound) {
+		t.Errorf("now playing: %v", err)
+	}
+	if _, err := fd.OnService(ctx, 8, time.Now()); !errors.Is(err, tmdb.ErrNotFound) {
+		t.Errorf("on service: %v", err)
+	}
+	if _, err := fd.Providers(ctx); !errors.Is(err, tmdb.ErrNotFound) {
+		t.Errorf("providers: %v", err)
 	}
 }

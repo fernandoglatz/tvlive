@@ -164,3 +164,36 @@ func TestNewsShowsAFilmOnce(t *testing.T) {
 		t.Errorf("news movies = %+v, want Oppenheimer once (its best copy) and Alien", got.Movies)
 	}
 }
+
+// A film uploaded twice (the same kind of copy twice): the newer one first, the older one
+// marked so the TV can say "outra versão" (a remake sharing the name stays reachable).
+func TestVODCopiesMarkAnOlderUploadOfTheSameKind(t *testing.T) {
+	e := newEnv(t)
+	src, _ := e.s.CreateSource(store.Source{Kind: "m3u", Name: "iptv", URL: "http://x"})
+	if err := e.s.UpsertVOD(src.ID, []store.VODEntry{
+		{Kind: "movie", Key: "1200", Name: "Turbo", Group: "Filmes | Animação", URL: "http://f/1200.mp4"},
+		{Kind: "movie", Key: "380000", Name: "Turbo [L]", Group: "Filmes | Animação", URL: "http://f/380000.mp4"},
+		{Kind: "movie", Key: "380001", Name: "Turbo", Group: "Filmes | Lançamentos", URL: "http://f/380001.mp4"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, _ := e.s.VODCatalog("movie")
+	byKey := map[string]int64{}
+	for _, m := range movies {
+		byKey[m.Key] = m.ID
+	}
+	ana := e.pairTVAs("ana@example.com", "Sala")
+	var got struct {
+		Copies []struct {
+			ID               int64
+			Subtitled, Older bool
+		}
+	}
+	decodeJSON(t, e.tvGet(ana, "/api/tv/vod/copies?id="+itoa(byKey["1200"]), nil), &got)
+	if len(got.Copies) != 3 || got.Copies[0].ID != byKey["380001"] || got.Copies[1].ID != byKey["1200"] || !got.Copies[2].Subtitled {
+		t.Fatalf("copies = %+v", got.Copies)
+	}
+	if got.Copies[0].Older || !got.Copies[1].Older || got.Copies[2].Older {
+		t.Errorf("only the older dubbed upload is marked: %+v", got.Copies)
+	}
+}

@@ -6,6 +6,177 @@
     root.TvLive = root.TvLive || {};
     root.TvLive.Notes = [
         {
+            version: '0.66.5', date: '2026-12-17',
+            pt: ['OK num canal, rádio ou câmera que já toca no fundo continua o mesmo stream, sem começar de novo'],
+            en: ['OK on a channel, radio or camera already playing in the background goes on with the same stream, without starting again']
+        },
+        {
+            version: '0.66.4', date: '2026-12-17',
+            pt: ['Descer do menu para o filme, série ou canal em destaque não interrompe mais o trailer ou o canal que já toca no fundo'],
+            en: ['Going down from the menu onto the highlighted movie, series or channel no longer stops the trailer or channel already playing in the background']
+        },
+        {
+            version: '0.66.3', date: '2026-12-16',
+            pt: ['A página de um filme ou série também toca o trailer no fundo depois de 5 segundos, se ele ainda não estiver tocando'],
+            en: ['A movie or series page also plays its trailer in the background after 5 seconds, when it is not playing yet']
+        },
+        {
+            version: '0.66.2', date: '2026-12-16',
+            pt: ['O trailer no fundo começa depois de 5 segundos parado no título (antes, 3)',
+                'OK no título com o trailer tocando abre a página dele com o trailer continuando por trás',
+                'O trailer ou canal no fundo não fica mais escondido atrás da tela de Carregando'],
+            en: ['The background trailer starts after resting 5 seconds on a title (was 3)',
+                'OK on a title whose trailer plays opens its page with the trailer going on behind it',
+                'The background trailer or channel is no longer hidden behind the Loading screen']
+        },
+        {
+            version: '0.66.1', date: '2026-12-16',
+            pt: ['Trailer e canal no fundo da tela inicial aparecem de verdade (antes só se ouvia o som, por trás da imagem do título)'],
+            en: ['The trailer or channel behind the home now shows (before, only its sound came through, under the title\'s picture)']
+        },
+        {
+            version: '0.66.0', date: '2026-12-16',
+            pt: ['Parar alguns segundos num canal ou numa câmera da tela inicial mostra ao vivo no fundo, com som; numa rádio, toca o som',
+                'O canal só toca no fundo quando a lista tem vaga livre, e sai sozinho quando outra TV precisa da vaga'],
+            en: ['Resting a few seconds on a channel or a camera on the home shows it live in the background, with sound; on a radio, its sound plays',
+                'A channel only plays in the background when the playlist has a free place, and steps aside by itself when another TV needs it']
+        },
+        {
+            version: '0.65.1', date: '2026-12-16',
+            pt: ['Novidades não repete mais um filme quando só uma das cópias teve os detalhes abertos',
+                'No celular: arrastar o dedo rola a tela inicial e as páginas (para os lados e para cima e para baixo)',
+                'No celular e no navegador: botão Voltar no canto de cima, fora da tela inicial',
+                'Trailer no fundo: se um trailer não pode ser baixado, tenta o próximo do filme'],
+            en: ['New no longer repeats a film when only one of its copies had its details opened',
+                'On phones: dragging a finger scrolls the home and the pages (sideways, up and down)',
+                'On phones and in the browser: a Back button in the top corner, away from the home',
+                'Background trailer: when one trailer cannot be fetched, the film\'s next one is tried']
+        },
+        {
+            version: '0.65.0', date: '2026-12-16',
+            pt: ['Parar alguns segundos num filme ou série da tela inicial toca o trailer no fundo, com som (como no Google TV)',
+                'Continuar assistindo guarda até 40 itens',
+                'Filmes em alta mostra só filmes já lançados',
+                'Novidades e Filmes sem repetidos: as cópias de um filme (4K, dublado, legendado) viram um cartão só',
+                'Qualidade inclui as cópias legendadas [L]; uma cópia mais antiga aparece como "(outra versão)"',
+                'Séries com versão legendada [L] têm o botão Versão: Legendada / Dublada na página'],
+            en: ['Resting a few seconds on a movie or series on the home plays its trailer in the background, with sound (as on Google TV)',
+                'Continue watching keeps up to 40 items',
+                'Trending movies shows only movies already released',
+                'New and Movies without repeats: a film\'s copies (4K, dubbed, subtitled) are one card',
+                'Quality includes the subtitled [L] copies; an older copy shows as "(other version)"',
+                'Series with a subtitled [L] version have a Version: Subtitled / Dubbed button on their page']
+        },
+        {
+            version: '0.64.1', date: '2026-12-14',
+            pt: ['A faixa de canais não some mais enquanto você continua navegando depois de trocar de canal'],
+            en: ['The channel strip no longer goes away while you keep browsing after switching channel']
+        },
+        {
+            version: '0.64.0', date: '2026-12-14',
+            pt: ['Filmes e séries têm o botão ★ Favoritar (e Remover dos favoritos) na própria página',
+                'Ao trocar de aba, o alto da tela já mostra o primeiro canal ou título, sem ficar preto',
+                'Com "agrupar por categoria", os canais com guia vêm primeiro e depois por nome (SporTV antes de SporTV 2)',
+                'OK durante um canal mostra o guia do canal (o que passa, a seguir) em cima da faixa de canais',
+                '↑ na faixa de canais: favoritar o canal e trocar a qualidade, sem precisar segurar OK',
+                'Na faixa, ↓ troca de grupo; ← no primeiro canal volta ao grupo anterior'],
+            en: ['Movies and series have a ★ Favorite (and Remove from favorites) button on their page',
+                'Switching tabs, the top of the screen shows the first channel or title at once, never black',
+                'With "group by category", channels with a guide come first, then by name (SporTV before SporTV 2)',
+                'OK while watching a channel shows its guide (what is on, what comes next) over the channel strip',
+                '↑ on the channel strip: favorite the channel and change its quality, no need to hold OK',
+                'On the strip, ↓ changes group; ← on the first channel goes back to the group before']
+        },
+        {
+            version: '0.63.0', date: '2026-12-14',
+            pt: ['O menu antigo não aparece mais enquanto uma página carrega, quando um filme termina ou ao voltar de um canal que ainda estava abrindo',
+                'Continuar um filme ou série em outra TV começa de onde parou: se a TV ignorar o ponto de início, o tvlive pula para lá e não apaga onde você estava',
+                'O cursor do controle (Magic Remote, mouse) funciona em todas as abas do alto',
+                'Sobre fica dentro da tela inicial, embaixo das abas: ↓ chega em Verificar atualização e nas novidades',
+                'Outras TVs mostra cada TV pelo nome, se está ligada ou desligada, o que está passando e há quanto tempo',
+                'Atores sem o destaque no alto: mais atores na tela',
+                'Filmes e séries legendados ([L]) não ligam as legendas sozinhos por cima das que já vêm na imagem',
+                'Nova opção no painel (Fontes): agrupar os canais da lista por categoria (Esportes, Abertos, Notícias, Filmes e Séries…)'],
+            en: ['The old menu no longer shows while a page loads, when a movie ends or when going back from a channel still opening',
+                'Continuing a movie or series on another TV starts where it stopped: if the TV ignores the starting point, tvlive jumps there and does not erase where you were',
+                'The remote\'s pointer (Magic Remote, mouse) works on every tab at the top',
+                'About lives inside the home, under the tabs: ↓ reaches Check for updates and the notes',
+                'Other TVs shows each TV by name, whether it is on or off, what it plays and for how long',
+                'Actors without the highlight at the top: more actors on screen',
+                'Subtitled movies and series ([L]) no longer turn subtitles on by themselves over the ones in the picture',
+                'New option in the admin (Sources): group the playlist\'s channels by category (Sports, Open TV, News, Movies & Series…)']
+        },
+        {
+            version: '0.62.1', date: '2026-12-14',
+            pt: ['A imagem do Mosaico (e de outras câmeras que ainda estão ligando) não fica mais preta: espera as câmeras aparecerem',
+                'Canais mais limpo: o programa aparece numa linha embaixo do nome do canal, "A seguir" vem por último e as fileiras sem o "Canais |"'],
+            en: ['The Mosaic\'s picture (and other cameras still starting) is no longer black: it waits for the cameras to appear',
+                'A cleaner Channels: the programme is a line under the channel\'s name, "Next" comes last and rows lose the "Canais |"']
+        },
+        {
+            version: '0.62.0', date: '2026-12-14',
+            pt: ['Todas as abas viraram telas: Canais (com o que passa agora), Filmes e Séries por categoria, Rádios, Câmeras, Atores, Outras TVs e Buscar; o menu antigo saiu',
+                'OK durante um canal mostra a faixa de canais embaixo: ←/→ escolhem, ↑/↓ trocam de grupo, OK troca de canal',
+                'Segure OK num cartão para favoritar (e escolher a qualidade de um canal)',
+                'Cartões de filmes e séries sem imagem buscam a imagem no TMDB; as câmeras mostram uma imagem do vídeo; o logo do canal aparece grande no alto',
+                'No navegador e no celular também'],
+            en: ['Every tab is now a screen: Channels (with what is on now), Movies and Series by category, Radios, Cameras, Actors, Other TVs and Search; the old menu is gone',
+                'OK while a channel plays shows the channel strip at the bottom: ←/→ choose, ↑/↓ change group, OK switches channel',
+                'Hold OK on a card to favorite it (and pick a channel\'s quality)',
+                'Movie and series cards without a picture get one from TMDB; cameras show a frame of their video; a channel\'s logo shows large at the top',
+                'In the browser and on phones too']
+        },
+        {
+            version: '0.61.1', date: '2026-12-14',
+            pt: ['A tela inicial abre na hora: mostra as fileiras da última vez e cada uma se atualiza quando chega; Em alta não segura as outras',
+                'Ao abrir, o cursor começa nas abas do alto; ↓ volta ao último cartão onde você estava, mesmo depois de desligar a TV'],
+            en: ['The home opens at once: it shows last time\'s rows and each one updates as it arrives; Trending no longer holds the others back',
+                'On opening, the cursor starts on the tabs at the top; ↓ returns to the last card you were on, even after the TV was off']
+        },
+        {
+            version: '0.61.0', date: '2026-12-14',
+            pt: ['O tvlive abre numa tela inicial como a do Google TV: abas no alto (Buscar, Início, Canais, Filmes…) e, no Início, Continuar assistindo, Favoritos, Novidades e Em alta',
+                'Voltar durante um canal ou filme para e retorna à tela inicial, no cartão de onde veio; o filme guarda onde parou',
+                'As abas Canais, Filmes, Séries, Rádios, Câmeras, Atores, Outras TVs e Buscar ainda abrem a lista de antes (viram telas nas próximas versões)'],
+            en: ['tvlive opens on a home like Google TV\'s: tabs on top (Search, Home, Channels, Movies…) and, on Home, Continue watching, Favorites, New and Trending',
+                'Back while a channel or movie plays stops it and returns to the home, on the card it came from; the movie keeps where it stopped',
+                'The Channels, Movies, Series, Radios, Cameras, Actors, Other TVs and Search tabs still open the list as before (they become screens in the next versions)']
+        },
+        {
+            version: '0.60.2', date: '2026-12-14',
+            pt: ['Em alta com cara de Google TV: a imagem do título escolhido ocupa a tela, com o nome grande e "Com" os atores principais, e cartões largos embaixo'],
+            en: ['Trending looks like Google TV: the chosen title\'s picture fills the screen, with its name large and "With" its leading actors, and wide cards below']
+        },
+        {
+            version: '0.60.1', date: '2026-12-13',
+            pt: ['As capas de Em alta aparecem também nas TVs LG', 'Em alta rola como um app de streaming: a fileira escolhida sobe para o topo e as capas deslizam para o lado'],
+            en: ['Trending\'s posters show on LG TVs too', 'Trending scrolls like a streaming app: the chosen row slides to the top and the posters slide sideways']
+        },
+        {
+            version: '0.60.0', date: '2026-12-13',
+            pt: ['Em alta virou uma tela, como a de um app de streaming: OK no menu abre fileiras de capas (Filmes em alta, Séries em alta, Nos cinemas, os serviços), com o destaque em cima; ←/→ e ↑/↓ escolhem, OK abre, Voltar retorna à tela'],
+            en: ['Trending is now a screen, like a streaming app\'s: OK in the menu opens rows of posters (Trending movies, Trending series, In cinemas, the services) with the highlighted title on top; ←/→ and ↑/↓ choose, OK opens, Back returns to the screen']
+        },
+        {
+            version: '0.59.2', date: '2026-12-13',
+            pt: ['Em alta não falha mais ao abrir ("Não foi possível carregar Em alta")'],
+            en: ['Trending no longer fails to open ("Could not load Trending")']
+        },
+        {
+            version: '0.59.1', date: '2026-12-13',
+            pt: ['Na página de uma série, "Temporada 10 · 2026" e as outras temporadas com dois dígitos cabem numa linha só'],
+            en: ['On a series\' page, "Temporada 10 · 2026" and the other two-digit seasons fit on one line']
+        },
+        {
+            version: '0.59.0', date: '2026-12-13',
+            pt: ['Novo no menu: Em alta, com os filmes e séries do momento, o que está nos cinemas e o que é popular nos serviços de streaming; ▶ no que a sua lista tem',
+                'Um título que a lista não tem abre uma página com sinopse, elenco e trailer; o mesmo nos filmes de um ator ou de uma coleção',
+                'Numa TV com restrições, um título bloqueado aparece com "com PIN" e toca depois do PIN do administrador, até parar de tocar'],
+            en: ['New in the menu: Trending, with the movies and series of the moment, what is in cinemas and what is popular on the streaming services; ▶ on what your playlist has',
+                'A title the playlist lacks opens a page with its synopsis, cast and trailer; the same from an actor\'s films or a film series',
+                'On a TV with restrictions, a blocked title shows "needs PIN" and plays after the admin PIN, until it stops playing']
+        },
+        {
             version: '0.58.3', date: '2026-12-13',
             pt: ['No celular em pé, o menu vira uma fileira que rola para o lado, com os nomes inteiros'],
             en: ['On an upright phone the menu is a row that scrolls sideways, with whole names']

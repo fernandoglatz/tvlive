@@ -84,7 +84,7 @@ func (s *Server) vodItemFor(tv store.TV, kind string, id int64) (vodItem, error)
 	if it.Kind == "episode" {
 		title, titleKind = it.TitleID, "series"
 	}
-	if s.titleBlocked(tv, titleKind, title) {
+	if s.titleRefused(tv, titleKind, title) {
 		return vodItem{}, store.ErrNotFound
 	}
 	return it, nil

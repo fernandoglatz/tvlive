@@ -82,10 +82,15 @@ type Server struct {
 
 	vodSearch vodSearchIndex // the catalog's titles, folded for searching
 	filmIdx   filmIndex      // the movies grouped by film (copies), see films.go
+	twinIdx   twinIndex      // series in a dubbed and an [L] version, see films.go
+	preview   previewFetch   // the one trailer fetched for the home's background (trailer.go)
 	pairs     pairLimit      // caps the open pairing endpoints
 	// VODProbe reads a file's MP4 index (nil: mp4probe.Probe).
 	VODProbe  func(ctx context.Context, url string) (mp4probe.Info, error)
-	vodShares vodShares // the go2rtc streams of shared titles: from which step, since when
+	vodShares vodShares     // the go2rtc streams of shared titles: from which step, since when
+	trending  trendingCache // Em alta: TMDB's lists and titles, kept a few hours
+	unlocks   unlocks       // titles a TV opened with the admin PIN (unlock.go)
+	frames    frameCache    // cameras' stills for the home's cards (art.go)
 	subs      subtitleCache
 }
 
@@ -135,6 +140,9 @@ func NewRouter(s *Server) *gin.Engine {
 	tv.POST("/favorite", s.tvFavorite)
 	tv.POST("/copy", s.tvCopy)
 	tv.GET("/epg", s.tvEPG)
+	tv.GET("/epg/now", s.tvEPGNow)
+	tv.GET("/vod/art", s.tvVODArt)
+	tv.GET("/frame/:file", s.tvFrame)
 	tv.POST("/tune", s.tvTune)
 	tv.GET("/watching", s.tvWatching)
 	tv.GET("/others", s.tvOthers)
@@ -156,7 +164,11 @@ func NewRouter(s *Server) *gin.Engine {
 	tv.GET("/actors", s.tvActors)
 	tv.GET("/actors/search", s.tvActorSearch)
 	tv.GET("/collection", s.tvCollection)
+	tv.GET("/trending", s.tvTrending)
+	tv.GET("/tmdb/details", s.tvTMDBDetails)
+	tv.POST("/unlock", s.tvUnlock)
 	tv.GET("/trailer/:file", s.tvTrailer)
+	tv.GET("/trailer-ready/:key", s.tvTrailerReady)
 	tv.GET("/img/:size/:file", s.tvImage)
 	tv.POST("/vod/favorite", s.tvVODFavorite)
 	tv.GET("/vod/subtitles", s.tvVODSubtitles)
@@ -211,6 +223,7 @@ func NewRouter(s *Server) *gin.Engine {
 	admin.GET("/tvs/:id/history", s.tvHistory)
 	admin.GET("/tvs/:id/blocks", s.tvBlocksPage)
 	admin.POST("/tvs/:id/blocks", s.tvBlocksSave)
+	admin.POST("/tvs/pin", s.tvPinSave)
 	admin.GET("/watch", func(c *gin.Context) { c.Redirect(http.StatusMovedPermanently, "/watch/") })
 	admin.GET("/watch/", s.watchPage)
 	admin.GET("/watch/icon.png", s.watchIcon)

@@ -13,6 +13,7 @@ import (
 
 	"fernandoglatz/tvlive/internal/epg"
 	"fernandoglatz/tvlive/internal/store"
+	"fernandoglatz/tvlive/internal/tmdb"
 )
 
 // twoSources: an m3u list and a go2rtc source, and the guide address set.
@@ -227,4 +228,92 @@ func waitFor(cond func() bool) bool {
 		time.Sleep(20 * time.Millisecond)
 	}
 	return cond()
+}
+
+func TestSourcesSavesTrendingProvidersInPageOrder(t *testing.T) {
+	e, iptv, cams := twoSources(t)
+	rec := e.form("/sources/save", saveAll(iptv, cams, func(v url.Values) {
+		v.Set("trending_form", "1")
+		v["trending_provider"] = []string{"119", "x", "8", "-3"}
+	}))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("save = %d %s", rec.Code, rec.Body)
+	}
+	if v, _ := e.s.Setting(trendingProvidersKey); v != "119,8" {
+		t.Errorf("providers = %q", v)
+	}
+	// None checked: none kept.
+	e.form("/sources/save", saveAll(iptv, cams, func(v url.Values) { v.Set("trending_form", "1") }))
+	if v, _ := e.s.Setting(trendingProvidersKey); v != "" {
+		t.Errorf("providers = %q, want none", v)
+	}
+	// A form without the section (an older page) leaves them as they are.
+	e.s.SetSetting(trendingProvidersKey, "8")
+	e.form("/sources/save", saveAll(iptv, cams, nil))
+	if v, _ := e.s.Setting(trendingProvidersKey); v != "8" {
+		t.Errorf("providers = %q, want 8 kept", v)
+	}
+}
+
+func TestSourcesPageListsTheServicesWithThePickedOnesChecked(t *testing.T) {
+	e, _, _ := twoSources(t)
+	f := newTrendingInfo()
+	f.providers = []tmdb.Provider{{ID: 8, Name: "Netflix"}, {ID: 119, Name: "Amazon Prime Video"}}
+	e.srv.VODInfo = f
+	e.s.SetSetting(trendingProvidersKey, "119")
+	page := e.do(http.MethodGet, "/sources", "", nil).Body.String()
+	if !strings.Contains(page, `name="trending_form"`) || !strings.Contains(page, `value="8"`) || !strings.Contains(page, ">Netflix<") {
+		t.Fatalf("no services in the page")
+	}
+	if !strings.Contains(page, `name="trending_provider" value="119" checked`) || strings.Contains(page, `value="8" checked`) {
+		t.Error("Prime Video checked, Netflix not")
+	}
+}
+
+func TestSourcesPageKeepsThePickedServicesWhenTMDBFails(t *testing.T) {
+	e, _, _ := twoSources(t)
+	f := newTrendingInfo()
+	f.fail = true
+	e.srv.VODInfo = f
+	e.s.SetSetting(trendingProvidersKey, "119")
+	page := e.do(http.MethodGet, "/sources", "", nil).Body.String()
+	if !strings.Contains(page, `name="trending_provider" value="119" checked`) {
+		t.Error("the picked service stays checked")
+	}
+	if !strings.Contains(page, "trending-unavailable") {
+		t.Error("the page says the list could not be loaded")
+	}
+}
+
+func TestSourcesPageWithoutTMDBHasNoServices(t *testing.T) {
+	e, _, _ := twoSources(t)
+	page := e.do(http.MethodGet, "/sources", "", nil).Body.String()
+	if strings.Contains(page, `name="trending_form"`) {
+		t.Error("no services without TMDB")
+	}
+}
+
+// "Agrupar canais por categoria" is saved per playlist, and the page shows it.
+func TestSaveAllSavesSmartGroups(t *testing.T) {
+	e, iptv, cams := twoSources(t)
+	rec := e.form("/sources/save", saveAll(iptv, cams, func(v url.Values) {
+		v.Set("src-"+itoa(iptv.ID)+"-smart_groups", "1")
+	}))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("save = %d", rec.Code)
+	}
+	if a, _ := e.s.GetSource(iptv.ID); !a.SmartGroups {
+		t.Error("smart groups not saved")
+	}
+	page := e.do(http.MethodGet, "/sources", "", nil).Body.String()
+	if !strings.Contains(page, `name="src-`+itoa(iptv.ID)+`-smart_groups" value="1" checked`) {
+		t.Error("the page shows the box checked")
+	}
+	if !strings.Contains(page, "Agrupar canais por categoria") && !strings.Contains(page, "Group channels by category") {
+		t.Error("the box is named")
+	}
+	e.form("/sources/save", saveAll(iptv, cams, nil))
+	if a, _ := e.s.GetSource(iptv.ID); a.SmartGroups {
+		t.Error("unchecked: off again")
+	}
 }

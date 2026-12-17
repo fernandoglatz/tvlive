@@ -271,3 +271,162 @@ func TestTwoCopiesOfAChannelAreTwoConnections(t *testing.T) {
 		t.Errorf("the same copy shares the connection = %+v", got)
 	}
 }
+
+func TestStatesSayWhenEachTVWasLastSeen(t *testing.T) {
+	at := time.Unix(1_800_000_000, 0)
+	b := &Board{Now: func() time.Time { return at }}
+	b.Seen(1, "Sala")
+	b.Now = func() time.Time { return at.Add(time.Hour) }
+	if st := b.States()[1]; st.Online || !st.LastSeen.Equal(at) {
+		t.Errorf("state = %+v, want offline, last seen %v", st, at)
+	}
+}
+
+func preview(id, source int64, name string) Playing {
+	p := stream(id, source, name)
+	p.Preview = true
+	return p
+}
+
+func TestAPreviewHoldsAPlaceOnlyAgainstOtherPreviews(t *testing.T) {
+	now := time.Unix(1000, 0)
+	b := &Board{Now: func() time.Time { return now }}
+	b.Play(1, "Sala", preview(10, 2, "Globo"))
+
+	if got := b.Conflict(2, preview(11, 2, "SBT"), 1); len(got) != 1 || got[0].TV != "Sala" {
+		t.Errorf("a preview against a previewed place = %+v", got)
+	}
+	if got := b.Conflict(2, stream(11, 2, "SBT"), 1); got != nil {
+		t.Errorf("real viewing never waits for a preview = %+v", got)
+	}
+	if got := b.Conflict(2, preview(10, 2, "Globo"), 1); got != nil {
+		t.Errorf("previewing the same stream shares it = %+v", got)
+	}
+	b.Play(3, "Quarto", stream(20, 2, "Band"))
+	if got := b.Conflict(2, preview(20, 2, "Band"), 2); got != nil {
+		t.Errorf("previewing what another TV watches takes no place = %+v", got)
+	}
+	now = now.Add(PreviewMax + time.Second)
+	b.Seen(1, "Sala")
+	if got := b.Conflict(2, preview(11, 2, "SBT"), 2); got != nil {
+		t.Errorf("a stale preview no longer blocks = %+v", got)
+	}
+}
+
+func TestAPreviewIsNotPlayingForAnyoneElse(t *testing.T) {
+	b := &Board{}
+	b.Play(1, "Sala", preview(10, 2, "Globo"))
+	if w := b.Watching(2); len(w) != 0 {
+		t.Errorf("watching = %+v", w)
+	}
+	if p := b.NowPlaying(1); p.ChannelID != 0 {
+		t.Errorf("now playing = %+v", p)
+	}
+	if st := b.States()[1]; !st.Online || st.Playing.ChannelID != 0 {
+		t.Errorf("state = %+v", st)
+	}
+}
+
+func TestSinceRestartsWhenAPreviewBecomesRealViewing(t *testing.T) {
+	now := time.Unix(1000, 0)
+	b := &Board{Now: func() time.Time { return now }}
+	b.Play(1, "Sala", preview(10, 2, "Globo"))
+	now = now.Add(time.Minute)
+	b.Play(1, "Sala", stream(10, 2, "Globo"))
+	if got := b.NowPlaying(1).Since; !got.Equal(now) {
+		t.Errorf("since = %v, want %v", got, now)
+	}
+}
+
+func TestEndPreviewClearsOnlyAPreview(t *testing.T) {
+	b := &Board{}
+	b.Play(1, "Sala", preview(10, 2, "Globo"))
+	if !b.EndPreview(1) {
+		t.Error("a preview ends")
+	}
+	if got := b.Conflict(2, preview(11, 2, "SBT"), 1); got != nil {
+		t.Errorf("its place is free = %+v", got)
+	}
+	b.Play(1, "Sala", stream(10, 2, "Globo"))
+	if b.EndPreview(1) {
+		t.Error("real viewing that overtook the stop stays")
+	}
+	if p := b.NowPlaying(1); p.ChannelID != 10 {
+		t.Errorf("now playing = %+v", p)
+	}
+	if b.EndPreview(9) {
+		t.Error("an unknown TV has nothing to end")
+	}
+}
+
+func TestCrowdingListsThePreviewsThatMustGiveWay(t *testing.T) {
+	b := &Board{}
+	b.Play(1, "Sala", stream(10, 2, "Globo"))
+	b.Play(3, "Quarto", preview(11, 2, "SBT"))
+	b.Play(4, "Cozinha", preview(12, 2, "Band"))
+	b.Play(5, "Varanda", preview(10, 2, "Globo")) // shares a real stream: never in the way
+	b.Play(6, "Escritório", preview(50, 7, "Other list"))
+
+	got := b.Crowding(2, stream(13, 2, "Record"), 3)
+	if len(got) != 1 || (got[0].TV != "Quarto" && got[0].TV != "Cozinha") {
+		t.Fatalf("one place to free = %+v", got)
+	}
+	if got := b.Crowding(2, stream(13, 2, "Record"), 2); len(got) != 2 {
+		t.Errorf("two places to free = %+v", got)
+	}
+	if got := b.Crowding(2, stream(11, 2, "SBT"), 2); len(got) != 1 || got[0].TV != "Cozinha" {
+		t.Errorf("joining a previewed stream keeps that preview = %+v", got)
+	}
+	if got := b.Crowding(2, stream(13, 2, "Record"), 4); got != nil {
+		t.Errorf("room enough = %+v", got)
+	}
+	if got := b.Crowding(2, stream(13, 2, "Record"), 0); got != nil {
+		t.Errorf("no limit = %+v", got)
+	}
+	if got := b.Crowding(2, Playing{ChannelID: 99, Kind: "camera"}, 1); got != nil {
+		t.Errorf("cameras = %+v", got)
+	}
+}
+
+func TestFollowersLeaveOutPreviews(t *testing.T) {
+	b := &Board{}
+	b.Play(1, "Sala", stream(10, 2, "Globo"))
+	b.Play(2, "Quarto", preview(10, 2, "Globo"))
+	b.Play(3, "Cozinha", stream(11, 2, "SBT"))
+	if got := b.Followers(1, stream(12, 2, "Band"), 2); got != nil {
+		t.Errorf("a preview never follows = %+v", got)
+	}
+	if got := b.Conflict(1, stream(12, 2, "Band"), 2); got != nil {
+		t.Errorf("only real viewing counts = %+v", got)
+	}
+}
+
+func TestEndPreviewsTellsThePreviewsAndWaits(t *testing.T) {
+	b := &Board{}
+	b.Play(1, "Sala", preview(10, 2, "Globo"))
+	victims := b.Crowding(2, stream(11, 2, "SBT"), 1)
+	done := make(chan struct{})
+	go func() {
+		b.EndPreviews(context.Background(), victims)
+		close(done)
+	}()
+	deadline := time.After(time.Second)
+	var n *Notice
+	for n == nil {
+		select {
+		case <-deadline:
+			t.Fatal("no notice")
+		case <-time.After(10 * time.Millisecond):
+			n = b.TakeNotice(1)
+		}
+	}
+	if !n.EndPreview || n.ChannelID != 10 || n.Follow || n.Remote {
+		t.Fatalf("notice = %+v", n)
+	}
+	b.EndPreview(1)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("did not notice the preview stopped")
+	}
+}

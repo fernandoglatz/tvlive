@@ -107,10 +107,21 @@
                         return;
                     }
                     if (startAt > 0) {
+                        // A seek refused before playing (some files, some TVs) is asked once
+                        // more once it plays: never from 0 when it should continue.
+                        var again = function () {
+                            go();
+                            if (id === current) {
+                                try { avplay.seekTo(Math.floor(startAt * 1000)); } catch (e2) { /* from the start after all */ }
+                            }
+                        };
                         try {
-                            avplay.seekTo(Math.floor(startAt * 1000), go, go);
+                            avplay.seekTo(Math.floor(startAt * 1000), go, again);
                             return;
-                        } catch (e) { /* plays from the start */ }
+                        } catch (e) {
+                            again();
+                            return;
+                        }
                     }
                     go();
                 }, function (e) { fail(id, 'prepare failed ' + (e && e.name)); });

@@ -23,6 +23,9 @@ const maxTVName = 40
 // recentMax: how many channels a TV's Recents list holds.
 const recentMax = 10
 
+// continueMax: how many items the home's Continuar assistindo holds (?full=1).
+const continueMax = 40
+
 // historyMax: the most sessions the TVs page's history shows.
 const historyMax = 200
 
@@ -372,7 +375,11 @@ func (s *Server) tvRecent(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unpaired"})
 		return
 	}
-	ids, err := s.Store.RecentChannels(tv.ID, 3*recentMax)
+	asked := 3 * recentMax
+	if c.Query("full") != "" {
+		asked = 4 * continueMax // series count once for all their episodes: ask more
+	}
+	ids, err := s.Store.RecentChannels(tv.ID, asked)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -437,7 +444,7 @@ func (s *Server) tvRecentFull(c *gin.Context, tv store.TV, ids []int64, byID map
 	out := []recentJSON{}
 	seen := map[string]bool{}
 	for _, id := range ids {
-		if len(out) == recentMax {
+		if len(out) == continueMax {
 			break
 		}
 		if _, ok := byID[id]; ok {

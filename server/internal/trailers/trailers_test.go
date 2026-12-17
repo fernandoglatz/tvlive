@@ -134,3 +134,17 @@ func TestAFailedTrailerIsNotFetchedAgainForAWhile(t *testing.T) {
 		t.Errorf("after %v: %v, fetches %d (tried again)", FailFor, err, f.calls.Load())
 	}
 }
+
+func TestHasTellsAKeptTrailer(t *testing.T) {
+	dir := t.TempDir()
+	c := &Cache{Dir: dir, MaxBytes: 1 << 20}
+	if c.Has("dQw4w9WgXcQ") {
+		t.Error("nothing kept yet")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "dQw4w9WgXcQ.mp4"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !c.Has("dQw4w9WgXcQ") || c.Has("../etc/pass") {
+		t.Error("kept / bad key")
+	}
+}

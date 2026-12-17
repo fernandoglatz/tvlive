@@ -52,7 +52,7 @@ func (s *Server) tvVODSeason(c *gin.Context) {
 		return
 	}
 	t, err := s.Store.VODTitle(id)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && (t.Kind != "series" || s.titleBlocked(tv, "series", id))) {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && (t.Kind != "series" || s.titleRefused(tv, "series", id))) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not in the catalog"})
 		return
 	}

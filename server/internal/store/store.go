@@ -30,6 +30,7 @@ type Source struct {
 	RefreshHours  int
 	Dedupe        bool // keep only the best-quality copy of channels listed more than once
 	MaxStreams    int  // channels that may play at once on all TVs (the provider's limit); 0 = no limit
+	SmartGroups   bool // the TVs see its channels grouped by what they are (channels.SmartGroups)
 	LastRefresh   time.Time
 	LastError     string
 }
@@ -238,9 +239,9 @@ func (s *Store) CreateSource(src Source) (Source, error) {
 	if src.RefreshHours <= 0 {
 		src.RefreshHours = 6
 	}
-	res, err := s.db.Exec(`INSERT INTO sources (kind, name, url, include_groups, exclude_names, refresh_hours, dedupe, max_streams)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, src.Kind, src.Name, src.URL, src.IncludeGroups, src.ExcludeNames, src.RefreshHours, src.Dedupe,
-		max(src.MaxStreams, 0))
+	res, err := s.db.Exec(`INSERT INTO sources (kind, name, url, include_groups, exclude_names, refresh_hours, dedupe, max_streams,
+		smart_groups) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, src.Kind, src.Name, src.URL, src.IncludeGroups, src.ExcludeNames,
+		src.RefreshHours, src.Dedupe, max(src.MaxStreams, 0), src.SmartGroups)
 	if err != nil {
 		return src, err
 	}
@@ -251,9 +252,9 @@ func (s *Store) CreateSource(src Source) (Source, error) {
 // UpdateSource saves every field of a source.
 func (s *Store) UpdateSource(src Source) error {
 	res, err := s.db.Exec(`UPDATE sources SET kind=?, name=?, url=?, include_groups=?, exclude_names=?,
-		refresh_hours=?, dedupe=?, max_streams=?, last_refresh=?, last_error=? WHERE id=?`,
+		refresh_hours=?, dedupe=?, max_streams=?, smart_groups=?, last_refresh=?, last_error=? WHERE id=?`,
 		src.Kind, src.Name, src.URL, src.IncludeGroups, src.ExcludeNames, src.RefreshHours, src.Dedupe,
-		max(src.MaxStreams, 0), unix(src.LastRefresh), src.LastError, src.ID)
+		max(src.MaxStreams, 0), src.SmartGroups, unix(src.LastRefresh), src.LastError, src.ID)
 	if err := affected(res, err); err != nil {
 		return err
 	}
@@ -287,7 +288,7 @@ func (s *Store) ListSources() ([]Source, error) { return s.querySources(`ORDER B
 
 func (s *Store) querySources(where string, args ...any) ([]Source, error) {
 	rows, err := s.db.Query(`SELECT id, kind, name, url, include_groups, exclude_names, refresh_hours,
-		dedupe, max_streams, last_refresh, last_error FROM sources `+where, args...)
+		dedupe, max_streams, smart_groups, last_refresh, last_error FROM sources `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +298,7 @@ func (s *Store) querySources(where string, args ...any) ([]Source, error) {
 		var src Source
 		var last int64
 		if err := rows.Scan(&src.ID, &src.Kind, &src.Name, &src.URL, &src.IncludeGroups, &src.ExcludeNames,
-			&src.RefreshHours, &src.Dedupe, &src.MaxStreams, &last, &src.LastError); err != nil {
+			&src.RefreshHours, &src.Dedupe, &src.MaxStreams, &src.SmartGroups, &last, &src.LastError); err != nil {
 			return nil, err
 		}
 		src.LastRefresh = fromUnix(last)

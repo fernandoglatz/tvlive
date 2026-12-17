@@ -237,4 +237,7 @@ var migrations = []string{
 		fetched_at INTEGER NOT NULL,
 		PRIMARY KEY (kind, item_id)
 	);`,
+	// 23: a playlist whose channels the TVs see grouped by what they are (Esportes,
+	// Abertos, Notícias…) instead of its own groups.
+	`ALTER TABLE sources ADD COLUMN smart_groups INTEGER NOT NULL DEFAULT 0;`,
 }

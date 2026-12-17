@@ -21,6 +21,10 @@ const Grace = 5 * time.Second
 // besides its open poll.
 const StaleAfter = Grace
 
+// PreviewMax is how long a preview (a channel playing behind the TV's home) holds its
+// place against other previews: a TV that never said it stopped blocks nothing after it.
+const PreviewMax = 5 * time.Minute
+
 // Playing is what a TV plays.
 type Playing struct {
 	ChannelID int64     `json:"channelId"`
@@ -35,6 +39,10 @@ type Playing struct {
 	// so a TV told to follow can open it.
 	VODKind string `json:"-"`
 	VODID   int64  `json:"-"`
+	// Preview: the channel plays behind the TV's home while the cursor rests on it. It
+	// holds a place against other previews only: real viewing never waits for it, and
+	// nobody else sees it playing (Watching, NowPlaying, States).
+	Preview bool `json:"-"`
 }
 
 // Stream is the stream that plays: the picked copy, else the channel.
@@ -49,6 +57,8 @@ func (p Playing) Stream() int64 {
 type State struct {
 	Online  bool
 	Playing Playing
+	// LastSeen is its last request since the server started (zero: none yet).
+	LastSeen time.Time
 }
 
 // Watch is one online TV and what it plays.
@@ -75,6 +85,8 @@ type Notice struct {
 	VODID    int64   `json:"vodId,omitempty"`
 	Position float64 `json:"position,omitempty"`
 	Moved    bool    `json:"moved,omitempty"` // a jump on a shared movie (not a follow nor a take-over)
+	// EndPreview: the TV's preview (ChannelID) gives its place to another TV's viewing.
+	EndPreview bool `json:"endPreview,omitempty"`
 }
 
 type entry struct {
@@ -129,7 +141,7 @@ func (b *Board) Play(id int64, name string, p Playing) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	e := b.get(id, name)
-	if p.ChannelID == e.playing.ChannelID && p.ChannelID != 0 {
+	if p.ChannelID == e.playing.ChannelID && p.ChannelID != 0 && p.Preview == e.playing.Preview {
 		p.Since = e.playing.Since
 	} else if p.ChannelID != 0 {
 		p.Since = b.now()
@@ -161,8 +173,8 @@ func (b *Board) States() map[int64]State {
 	defer b.mu.Unlock()
 	out := make(map[int64]State, len(b.tvs))
 	for id, e := range b.tvs {
-		st := State{Online: b.online(e)}
-		if st.Online {
+		st := State{Online: b.online(e), LastSeen: e.seen}
+		if st.Online && !e.playing.Preview {
 			st.Playing = e.playing
 		}
 		out[id] = st
@@ -170,13 +182,19 @@ func (b *Board) States() map[int64]State {
 	return out
 }
 
-// Watching lists the online TVs other than id that play something, by TV name.
+// Watching lists the online TVs other than id that play something (not a preview), by
+// TV name.
 func (b *Board) Watching(id int64) []Watch {
+	return b.watching(id, false)
+}
+
+// watching is Watching, with the previews too when previews.
+func (b *Board) watching(id int64, previews bool) []Watch {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var out []Watch
 	for tv, e := range b.tvs {
-		if tv != id && e.playing.ChannelID != 0 && b.online(e) {
+		if tv != id && e.playing.ChannelID != 0 && b.online(e) && (previews || !e.playing.Preview) {
 			out = append(out, Watch{TVID: tv, TV: e.name, Playing: e.playing})
 		}
 	}
@@ -188,7 +206,7 @@ func (b *Board) Watching(id int64) []Watch {
 func (b *Board) NowPlaying(id int64) Playing {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if e := b.tvs[id]; e != nil && b.online(e) {
+	if e := b.tvs[id]; e != nil && b.online(e) && !e.playing.Preview {
 		return e.playing
 	}
 	return Playing{}
@@ -196,7 +214,8 @@ func (b *Board) NowPlaying(id int64) Playing {
 
 // Conflict lists the TVs that stop TV id from playing p within limit channels of p's
 // playlist at once: other channels of that playlist already use every place. Joining a
-// channel another TV plays is never a conflict (they share the connection).
+// channel another TV plays is never a conflict (they share the connection). Previews
+// count only against another preview (p.Preview), and not once older than PreviewMax.
 func (b *Board) Conflict(id int64, p Playing, limit int) []Watch {
 	return b.conflict(id, p, limit, nil)
 }
@@ -207,8 +226,11 @@ func (b *Board) conflict(id int64, p Playing, limit int, moving map[int64]bool) 
 		return nil
 	}
 	others := map[int64][]Watch{} // stream → TVs on it
-	for _, w := range b.Watching(id) {
+	for _, w := range b.watching(id, p.Preview) {
 		if moving[w.TVID] || w.Kind != "stream" || w.SourceID != p.SourceID {
+			continue
+		}
+		if w.Preview && b.now().Sub(w.Since) > PreviewMax {
 			continue
 		}
 		if w.Stream() == p.Stream() {
@@ -225,6 +247,58 @@ func (b *Board) conflict(id int64, p Playing, limit int, moving map[int64]bool) 
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].TV < out[j].TV })
 	return out
+}
+
+// Crowding lists the previews (of TVs other than id) that must stop for TV id to play
+// p within limit streams of p's playlist at once: as few as free the places needed,
+// taken from the streams that only previews hold (a preview on a stream someone watches
+// takes no place). Nil when there is room, or no limit.
+func (b *Board) Crowding(id int64, p Playing, limit int) []Watch {
+	if limit <= 0 || p.Kind != "stream" {
+		return nil
+	}
+	real := map[int64]bool{p.Stream(): true} // streams someone watches
+	previewed := map[int64][]Watch{}         // stream → the previews on it
+	for _, w := range b.watching(id, true) {
+		if w.Kind != "stream" || w.SourceID != p.SourceID {
+			continue
+		}
+		if w.Preview {
+			previewed[w.Stream()] = append(previewed[w.Stream()], w)
+		} else {
+			real[w.Stream()] = true
+		}
+	}
+	var only []int64 // streams only previews hold
+	for st := range previewed {
+		if !real[st] {
+			only = append(only, st)
+		}
+	}
+	excess := len(real) + len(only) - limit
+	if excess <= 0 || len(only) == 0 {
+		return nil
+	}
+	sort.Slice(only, func(i, j int) bool { return only[i] < only[j] })
+	var out []Watch
+	for i := 0; i < excess && i < len(only); i++ {
+		out = append(out, previewed[only[i]]...)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].TV < out[j].TV })
+	return out
+}
+
+// EndPreview clears what TV id plays when it is a preview (its stop; real viewing that
+// overtook it stays). True when there was one.
+func (b *Board) EndPreview(id int64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e := b.tvs[id]
+	if e == nil || !e.playing.Preview {
+		return false
+	}
+	e.playing = Playing{}
+	return true
 }
 
 // Followers lists the TVs that share TV id's channel and must change with it for TV id
@@ -264,17 +338,39 @@ func (b *Board) Follow(ctx context.Context, by string, p Playing, followers []Wa
 }
 
 func (b *Board) tell(ctx context.Context, by string, p Playing, victims []Watch, follow bool) {
+	b.notify(victims, func(Watch) Notice {
+		return Notice{By: by, ChannelID: p.ChannelID, Channel: p.Name, Follow: follow, VODKind: p.VODKind, VODID: p.VODID}
+	})
+	b.waitReleased(ctx, victims)
+}
+
+// EndPreviews tells each previewing TV in victims to stop its preview (another TV's
+// viewing needs the place), then waits (until ctx ends) for them to stop.
+func (b *Board) EndPreviews(ctx context.Context, victims []Watch) {
+	b.notify(victims, func(v Watch) Notice {
+		return Notice{ChannelID: v.ChannelID, Channel: v.Name, EndPreview: true}
+	})
+	b.waitReleased(ctx, victims)
+}
+
+// notify gives each TV in victims its notice and wakes its long-poll.
+func (b *Board) notify(victims []Watch, notice func(Watch) Notice) {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	for _, v := range victims {
 		e := b.tvs[v.TVID]
 		if e == nil {
 			continue
 		}
-		e.notice = &Notice{By: by, ChannelID: p.ChannelID, Channel: p.Name, Follow: follow, VODKind: p.VODKind, VODID: p.VODID}
+		n := notice(v)
+		e.notice = &n
 		close(e.wake)
 		e.wake = make(chan struct{})
 	}
-	b.mu.Unlock()
+}
+
+// waitReleased waits until no TV in victims plays what it played, or ctx ends.
+func (b *Board) waitReleased(ctx context.Context, victims []Watch) {
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {

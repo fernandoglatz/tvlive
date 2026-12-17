@@ -203,3 +203,49 @@ test('the channel to start on comes from ?channel= in the page address', () => {
     assert.equal(Web.startChannel('?channel=-3'), null);
     assert.equal(Web.startChannel(undefined), null);
 });
+
+// 2026-12-16, the phone: the home (and every screen over the picture) scrolls by touch: a
+// drag is arrow keys, one per step of travel, the way content follows the finger (finger
+// left → the next cards: ArrowRight; finger up → the next rows: ArrowDown).
+function arrowRecorder() {
+    const calls = [];
+    const clock = { t: 0 };
+    const g = Web.gestures({
+        tap: () => calls.push('tap'), doubleTap: () => calls.push('doubleTap'),
+        swipe: (dy) => calls.push('swipe ' + dy), scroll: (dy) => calls.push('scroll ' + dy),
+        listOpen: () => false, arrows: () => true, arrow: (k) => calls.push(k)
+    }, () => clock.t);
+    return { g, calls };
+}
+
+test('on a screen, a horizontal drag moves along the row, one card per step, as the finger goes', () => {
+    const r = arrowRecorder();
+    r.g.start(400, 300);
+    r.g.move(330, 305);
+    r.g.move(220, 310);
+    r.g.end(200, 310);
+    assert.deepEqual(r.calls, ['ArrowRight', 'ArrowRight'], 'finger left 200 px: two cards on');
+    const back = arrowRecorder();
+    back.g.start(100, 300); back.g.move(290, 300); back.g.end(290, 300);
+    assert.deepEqual(back.calls, ['ArrowLeft', 'ArrowLeft']);
+});
+
+test('on a screen, a vertical drag moves between rows; the first clear direction holds', () => {
+    const r = arrowRecorder();
+    r.g.start(300, 600);
+    r.g.move(310, 480); // up, a little sideways
+    r.g.move(380, 370); // more sideways later: still rows
+    r.g.end(380, 370);
+    assert.deepEqual(r.calls, ['ArrowDown', 'ArrowDown']);
+    const down = arrowRecorder();
+    down.g.start(300, 100); down.g.move(300, 220); down.g.end(300, 220);
+    assert.deepEqual(down.calls, ['ArrowUp']);
+});
+
+test('on a screen, a tap is still a tap and a drag never swipes channels', () => {
+    const r = arrowRecorder();
+    r.g.start(50, 50); r.g.end(52, 51);
+    assert.deepEqual(r.calls, ['tap']);
+    r.g.start(300, 600); r.g.move(300, 400); r.g.end(300, 400);
+    assert.ok(!r.calls.some((c) => c.startsWith('swipe')), r.calls.join(','));
+});

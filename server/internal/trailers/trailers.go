@@ -63,6 +63,15 @@ type fetch struct {
 	err  error
 }
 
+// Has tells whether a trailer is kept (no fetch).
+func (c *Cache) Has(key string) bool {
+	if !ValidKey(key) {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(c.Dir, key+".mp4"))
+	return err == nil
+}
+
 // Get returns the path of a trailer's MP4, fetching it first when it is not kept (once,
 // however many ask at the same time).
 func (c *Cache) Get(ctx context.Context, key string) (string, error) {

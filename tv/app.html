@@ -35,6 +35,7 @@
 <div id="shift" style="display:none"><span class="mark">&#9664;&#9664;</span><span id="shift-text"></span></div>
 <div id="message" style="display:none"></div>
 <button id="sound" type="button" style="display:none" data-i18n="sound.on">Clique para ativar o som</button>
+<button id="back" type="button" style="display:none"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 7.4L14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg></button>
 <button id="fullscreen" type="button" style="display:none"><svg class="enter" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg><svg class="exit" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></svg></button>
 <div id="info" style="display:none">
   <div class="clock"><span id="clock-time"></span><span id="clock-date"></span></div>
@@ -106,6 +107,23 @@
     <div id="about-notes-title"></div><div class="more" id="about-notes-up">&#9650;</div>
     <div id="about-notes-box"><ul id="about-notes"></ul></div><div class="more" id="about-notes-down">&#9660;</div></div>
 </div>
+<div id="strip" style="display:none"><div id="strip-info"><div id="strip-title"></div><div id="strip-now"></div><div id="strip-progress"><span></span></div><div id="strip-desc"></div><div id="strip-next"></div><ul id="strip-actions"></ul><span id="strip-hint"></span></div><div id="strip-name"></div><ul id="strip-cards" class="shelf-posters"></ul></div>
+<div id="shelf" style="display:none">
+  <img id="shelf-backdrop" alt="">
+  <img id="shelf-logo" alt="" style="display:none">
+  <div class="shade"></div>
+  <div id="home-bar" style="display:none"><ul id="home-tabs"></ul><div id="home-clock"></div></div>
+  <div class="head">
+    <div id="shelf-title"></div>
+    <div id="shelf-name"></div>
+    <div id="shelf-people"></div>
+    <div id="shelf-meta"></div>
+    <div id="shelf-synopsis"></div>
+    <div id="shelf-after"></div>
+  </div>
+  <div id="shelf-message"></div>
+  <div id="shelf-view"><ul id="shelf-rows"></ul></div>
+</div>
 <div id="exit" style="display:none">
   <div class="box">
     <div class="title" data-i18n="exit.title">Sair do tvlive?</div>
@@ -117,6 +135,15 @@
     <div class="title" id="choice-title"></div>
     <div class="text" id="choice-text"></div>
     <ul id="choice-options"></ul>
+  </div>
+</div>
+<div id="pin" style="display:none">
+  <div class="box">
+    <div class="title" id="pin-title"></div>
+    <div class="text" id="pin-name"></div>
+    <div class="dots" id="pin-dots"></div>
+    <ul id="pin-pad"></ul>
+    <div class="error" id="pin-error"></div>
   </div>
 </div>
 <div id="busy" style="display:none"><span class="spin"></span><span id="busy-text"></span></div>
@@ -131,6 +158,7 @@
 <script src="src/player.js"></script>
 <script src="src/ui.js"></script>
 <script src="src/notes.js"></script>
+<script src="src/home.js"></script>
 <script src="src/app.js"></script>
 <script src="src/probe.js"></script>
 <script src="src/platform.js"></script>

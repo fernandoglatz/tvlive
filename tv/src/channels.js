@@ -200,7 +200,7 @@
         return Math.max(0, Math.min(start, length - rows));
     }
 
-    var MENU = ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'recent', 'tvs', 'info']; // the user's order
+    var MENU = ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'trending', 'recent', 'tvs', 'info']; // the user's order
 
     // hasCopies: the channel is listed in several qualities (the TV may pick one).
     function hasCopies(item) {
@@ -495,7 +495,9 @@
                     focus: focus,
                     menu: { items: menuRows },
                     current: cur ? { number: cur.number, id: cur.id, name: cur.name, favorite: !!cur.favorite, logo: cur.logo || '',
-                        vod: cur.vod || '', actor: !!cur.actor, titles: cur.titles || 0 } : null,
+                        vod: cur.vod || '', actor: !!cur.actor, titles: cur.titles || 0,
+                        // Em alta: the TMDB title behind the row (its details and info page)
+                        tmdb: cur.tmdb || 0, title: cur.title || '', year: cur.year || 0, locked: !!cur.locked, play: cur.play || null } : null,
                     group: names.length ? names[g] : '',
                     position: chans.length ? pos + 1 : 0,
                     total: chans.length,

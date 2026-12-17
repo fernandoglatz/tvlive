@@ -1,6 +1,8 @@
 {{template "head" .}}
 <style>
 .src-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:16px}
+.services{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px 16px;margin-bottom:8px}
+.services label{display:flex;align-items:center;gap:8px;min-width:0}
 .src-head h2{margin:0;font-size:22px;line-height:28px;font-weight:400}
 .src-head form{display:inline-flex;margin:0}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px 16px;align-items:end}
@@ -59,6 +61,7 @@
     <label class="field"><span>{{t $.Lang "src.excludeNames"}}</span><input type="text" name="{{$p}}exclude_names" value="{{.ExcludeNames}}" placeholder="{{t $.Lang "src.none"}}"></label>
     <label class="field"><span>{{t $.Lang "src.maxStreams"}}</span><input type="number" name="{{$p}}max_streams" value="{{.MaxStreams}}" min="0"></label>
     <label class="check"><input type="checkbox" name="{{$p}}dedupe" value="1" {{if .Dedupe}}checked{{end}}> {{t $.Lang "src.dedupe"}}</label>
+    <label class="check" title="{{t $.Lang "src.smartGroupsHelp"}}"><input type="checkbox" name="{{$p}}smart_groups" value="1" {{if .SmartGroups}}checked{{end}}> {{t $.Lang "src.smartGroups"}}</label>
     {{end}}
   </div>
   <div class="test-result" id="test-{{$p}}" hidden></div>
@@ -88,6 +91,22 @@
   <p class="muted small">{{t .Lang "epg.help"}}</p>
 </section>
 
+{{if .ServicesShown}}
+<section class="card">
+  <div class="src-head">
+    <span class="icon fill" style="font-size:28px;color:var(--primary)">trending_up</span>
+    <h2>{{t .Lang "src.trending"}}</h2>
+  </div>
+  <input type="hidden" name="trending_form" value="1">
+  {{if .ServicesOff}}<p class="muted small trending-unavailable"><span class="icon">error</span> {{t .Lang "src.trendingUnavailable"}}</p>{{end}}
+  <div class="services">
+    {{range .Services}}<label class="check"><input type="checkbox" name="trending_provider" value="{{.ID}}"{{if .Checked}} checked{{end}}><span>{{.Name}}</span></label>
+    {{end}}
+  </div>
+  <p class="muted small">{{t .Lang "src.trendingHelp"}}</p>
+</section>
+{{end}}
+
 <div class="savebar">
   <span class="unsaved" hidden><span class="icon">edit</span>{{t .Lang "src.unsaved"}}</span>
   <button class="filled" type="submit"><span class="icon">save</span>{{t .Lang "src.save"}}</button>
@@ -111,6 +130,7 @@
       <label class="field"><span>{{t .Lang "src.m3uExclude"}}</span><input type="text" name="exclude_names" placeholder="{{t .Lang "src.none"}}"></label>
       <label class="field"><span>{{t .Lang "src.maxStreams"}}</span><input type="number" name="max_streams" value="0" min="0"></label>
       <label class="check"><input type="checkbox" name="dedupe" value="1"> {{t .Lang "src.m3uDedupe"}}</label>
+      <label class="check"><input type="checkbox" name="smart_groups" value="1"> {{t .Lang "src.m3uSmartGroups"}}</label>
     </div>
     <div class="actions"><button class="filled"><span class="icon">add</span>{{t .Lang "src.addButton"}}</button></div>
   </form>

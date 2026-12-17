@@ -279,7 +279,7 @@ test('the pause details mark the page, so the subtitles step aside under them', 
 test('the dialogs come after the menu and the title page in the page, so they show on top', () => {
     const page = require('fs').readFileSync(require('path').join(__dirname, '..', 'app.html'), 'utf8');
     const at = (id) => page.indexOf('<div id="' + id + '"');
-    for (const dialog of ['exit', 'choice']) {
+    for (const dialog of ['exit', 'choice', 'pin']) {
         for (const under of ['list', 'title', 'info', 'stats']) {
             assert.ok(at(dialog) > at(under), dialog + ' must come after ' + under);
         }
@@ -562,4 +562,323 @@ test('the menu row of a phone (wider than the screen) scrolls so the entry with 
 test('the phone menu row is the reference of its entries\' positions (position: relative), so centring is exact', () => {
     const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'ui.css'), 'utf8');
     assert.match(css, /html\.portrait #list-menu \{[^}]*position: relative/);
+});
+
+test('the PIN dialog: a dot per digit typed, the pad with the cursor, the error', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    ui.showPin({ title: 'PIN do administrador', name: 'Proibido', filled: 2, pad: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '\u232B'], at: 3,
+        error: 'PIN errado' });
+    assert.equal(doc.nodes.pin.style.display, '');
+    assert.equal(doc.nodes['pin-title'].textContent, 'PIN do administrador');
+    assert.equal(doc.nodes['pin-name'].textContent, 'Proibido');
+    assert.equal(doc.nodes['pin-dots'].textContent, '\u25CF \u25CF \u25CB \u25CB');
+    const keys = doc.nodes['pin-pad'].children;
+    assert.equal(keys.length, 11);
+    assert.equal(keys[3].textContent, '4');
+    assert.equal(keys[3].className, 'selected');
+    assert.equal(keys[0].className, '');
+    assert.equal(doc.nodes['pin-error'].textContent, 'PIN errado');
+    ui.hidePin();
+    assert.equal(doc.nodes.pin.style.display, 'none');
+});
+
+test('pointerTarget on the PIN pad: the key under the pointer; the dialog around it is a panel', () => {
+    const { pointerTarget } = W.TvLive.Ui;
+    const key = node('LI', {});
+    const dots = node('DIV', { id: 'pin-dots' });
+    const pin = node('DIV', { id: 'pin' }, [node('DIV', { className: 'box' }, [dots, node('UL', { id: 'pin-pad' }, [node('LI', {}), node('LI', {}), key])])]);
+    node('HTML', {}, [node('BODY', {}, [pin])]);
+    assert.deepEqual(plain(pointerTarget(key)), { target: 'pin', index: 2 });
+    assert.deepEqual(plain(pointerTarget(dots)), { target: 'panel', index: 0 });
+});
+
+// 2026-12-13: "Temporada 10 · 2026" (bold when picked) broke into two lines in a 340 px column.
+test('a season row on the series page stays on one line, wide enough for "Temporada 10 · 2026"', () => {
+    const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'ui.css'), 'utf8');
+    const rule = (sel) => { const m = new RegExp(sel.replace(/[#.]/g, '\\$&') + '\\s*\\{([^}]*)\\}').exec(css); return m ? m[1] : ''; };
+    assert.match(rule('#title-seasons li'), /white-space:\s*nowrap/);
+    const width = Number((/width:\s*(\d+)px/.exec(rule('#title-seasons')) || [])[1]);
+    assert.ok(width >= 420, 'column ' + width + ' px: 19 bold 34 px characters and the padding need about 420');
+});
+
+test('Em alta\'s screen: the highlighted title on top, rows of posters with ▶ / PIN marks, slid to the cursor', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    ui.showShelf({ title: 'Em alta', loading: false, message: '', top: 1,
+        details: { name: 'Duna (2021)', meta: 'Ficção · 2h 35min', synopsis: 'Paul…', backdrop: 'http://img/b.jpg', image: 'http://img/p.jpg',
+            people: 'Com Timothée Chalamet e Zendaya' },
+        rows: [{ name: 'Nos cinemas', selected: false, start: 0, items: [{ title: 'X', image: 'http://img/x.jpg', mark: '', lazy: true }] },
+        { name: 'Filmes em alta', selected: true, start: 2,
+            items: [{ title: 'Duna', image: 'http://img/p.jpg', mark: 'play', selected: true }, { title: 'Outro', image: '', mark: '' },
+                { title: 'Proibido', image: 'http://img/pp.jpg', tall: true, mark: 'lock' }] }] });
+    assert.equal(doc.nodes.shelf.style.display, '');
+    assert.equal(doc.nodes['shelf-title'].textContent, 'Em alta');
+    assert.equal(doc.nodes['shelf-name'].textContent, 'Duna (2021)');
+    assert.equal(doc.nodes['shelf-meta'].textContent, 'Ficção · 2h 35min');
+    assert.equal(doc.nodes['shelf-synopsis'].textContent, 'Paul…');
+    assert.equal(doc.nodes['shelf-people'].textContent, 'Com Timothée Chalamet e Zendaya');
+    assert.equal(doc.nodes['shelf-backdrop'].getAttribute('src'), 'http://img/b.jpg');
+    const rows = doc.nodes['shelf-rows'].children;
+    assert.equal(rows.length, 2);
+    assert.equal(doc.nodes['shelf-rows'].style.transform, 'translateY(-260px)', 'one row up: the cursor\'s at the top');
+    assert.equal(doc.nodes['shelf-rows'].style.webkitTransform, 'translateY(-260px)', 'older TVs');
+    assert.equal(rows[1].className, 'selected');
+    assert.equal(rows[1].childNodes[0].textContent, 'Filmes em alta');
+    const strip = rows[1].childNodes[1];
+    assert.equal(strip.className, 'shelf-posters');
+    assert.equal(strip.style.transform, 'translateX(-688px)', 'two cards to the left');
+    const posters = strip.children;
+    assert.equal(posters[0].className, 'selected');
+    assert.equal(posters[0].childNodes[0].getAttribute('src'), 'http://img/p.jpg');
+    assert.deepEqual(posters.map((p) => p.childNodes[1].textContent), ['\u25B6', '', 'PIN']);
+    assert.deepEqual(posters.map((p) => p.childNodes[2].textContent), ['Duna', 'Outro', 'Proibido']);
+    assert.equal(posters[1].childNodes[0].getAttribute('src'), null, 'no picture: the plain card');
+    assert.equal(posters[2].className, 'tall', 'a poster inside the wide card');
+    assert.equal(rows[0].childNodes[1].children[0].childNodes[0].getAttribute('src'), null, 'far away: not loaded yet');
+    ui.showShelf({ title: 'Em alta', top: 0, rows: [{ name: 'Nos cinemas', start: 0, items: [{ title: 'X', image: 'http://img/x.jpg', mark: '' }] }] });
+    assert.equal(rows[0].childNodes[1].children[0].childNodes[0].getAttribute('src'), 'http://img/x.jpg', 'close now: loaded');
+    ui.showShelf({ title: 'Em alta', top: 1, rows: [{ name: 'Nos cinemas', start: 0, items: [{ title: 'X', image: 'http://img/x.jpg', mark: '', lazy: true }] }] });
+    assert.equal(rows[0].childNodes[1].children[0].childNodes[0].getAttribute('src'), 'http://img/x.jpg', 'loaded once: kept');
+    ui.showShelf({ title: 'Em alta', loading: true, message: '', details: null, rows: [], top: 0 });
+    assert.equal(doc.nodes['shelf-message'].textContent, 'Carregando…');
+    ui.hideShelf();
+    assert.equal(doc.nodes.shelf.style.display, 'none');
+});
+
+test('pointerTarget on Em alta: the poster under the pointer, as its row × 100000 + its place', () => {
+    const { pointerTarget } = W.TvLive.Ui;
+    const poster = node('LI', {});
+    const row2 = node('LI', {}, [node('DIV', { className: 'name' }), node('UL', { className: 'shelf-posters' }, [node('LI', {}), poster])]);
+    const rows = node('UL', { id: 'shelf-rows' }, [node('LI', {}, [node('DIV'), node('UL', { className: 'shelf-posters' }, [])]), row2]);
+    const top = node('DIV', { id: 'shelf-name' });
+    node('HTML', {}, [node('BODY', {}, [node('DIV', { id: 'shelf' }, [top, node('DIV', { id: 'shelf-view' }, [rows])])])]);
+    assert.deepEqual(plain(pointerTarget(poster)), { target: 'shelf', index: 100001 });
+    assert.deepEqual(plain(pointerTarget(top)), { target: 'panel', index: 0 });
+});
+
+
+test('the home draws its bar: the tabs in order, the selected one, the bar focused, the clock', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    ui.showHome({ title: '', top: 0, rows: [], bar: { focus: true, clock: '01:47',
+        tabs: [{ id: 'search', label: 'Buscar' }, { id: 'home', label: 'Início', selected: true }, { id: 'info', label: 'Sobre', icon: true }] } });
+    const tabs = doc.nodes['home-tabs'].children;
+    assert.deepEqual(tabs.map((li) => li.textContent), ['Buscar', 'Início', 'Sobre']);
+    assert.deepEqual(tabs.map((li) => li.className), ['', 'selected focus', 'icon']);
+    assert.equal(doc.nodes['home-clock'].textContent, '01:47');
+    ui.showHome({ title: '', top: 0, rows: [], bar: { focus: false, clock: '', tabs: [{ id: 'home', label: 'Início', selected: true }] } });
+    assert.equal(doc.nodes['home-tabs'].children[0].className, 'selected', 'the bar not focused: selected only');
+});
+
+test('home cards: a channel\'s logo whole, a poster, a backdrop; a second line and the progress bar', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, rows: [{ name: 'Continuar assistindo', selected: true, start: 0, items: [
+        { title: 'Globo', image: 'http://l/globo', shape: 'logo', selected: true },
+        { title: 'Dark', image: 'http://p/dark', shape: 'tall', progress: 0.3, sub: 'Novos episódios · T2 E5' },
+        { title: 'Duna', image: 'http://c/duna', shape: 'wide' }, { title: 'Zendaya', image: 'http://p/z', shape: 'round' }] }] });
+    const cards = doc.nodes['shelf-rows'].children[0].childNodes[1].children;
+    assert.deepEqual(cards.map((c) => c.className), ['selected logo', 'poster-card', 'wide', 'round']);
+    assert.equal(cards[1].childNodes[3].textContent, 'Novos episódios · T2 E5');
+    assert.equal(cards[1].childNodes[4].style.display, '');
+    assert.equal(cards[1].childNodes[4].firstChild.style.width, '30%');
+    assert.equal(cards[0].childNodes[4].style.display, 'none', 'no progress: no bar');
+});
+
+test('pointerTarget on a tab of the home', () => {
+    const { pointerTarget } = W.TvLive.Ui;
+    const tab = node('LI', {});
+    node('HTML', {}, [node('BODY', {}, [node('DIV', { id: 'shelf' }, [node('UL', { id: 'home-tabs' }, [node('LI', {}), tab])])])]);
+    assert.deepEqual(plain(pointerTarget(tab)), { target: 'home-tab', index: 1 });
+});
+
+test('the channel strip: the group\'s name over a row of channel cards, slid to the cursor', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    ui.showStrip({ name: 'Abertos', start: 1, items: [{ title: 'Globo', image: 'http://l/g', shape: 'logo', sub: 'Mais Você', progress: 0.5 },
+        { title: 'SBT', image: '', shape: 'logo', selected: true }] });
+    assert.equal(doc.nodes.strip.style.display, '');
+    assert.equal(doc.nodes['strip-name'].textContent, 'Abertos');
+    const cards = doc.nodes['strip-cards'].children;
+    assert.deepEqual(cards.map((c) => c.className), ['logo', 'selected logo']);
+    assert.equal(cards[0].childNodes[3].textContent, 'Mais Você');
+    assert.equal(doc.nodes['strip-cards'].style.transform, 'translateX(-344px)');
+    ui.hideStrip();
+    assert.equal(doc.nodes.strip.style.display, 'none');
+});
+
+test('the home\'s top: a channel\'s logo large when it has no picture; a card whose picture fails is a plain card', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, details: { name: 'OFF', meta: 'Canal 422', logo: 'http://l/off.png', backdrop: '' },
+        rows: [{ name: 'Favoritos', start: 0, items: [{ title: 'OFF', image: 'http://l/off.png', shape: 'logo' }] }] });
+    assert.equal(doc.nodes['shelf-logo'].getAttribute('src'), 'http://l/off.png');
+    assert.equal(doc.nodes['shelf-logo'].style.display, '');
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, details: { name: 'Duna', backdrop: 'http://b/d.jpg', logo: '' }, rows: [] });
+    assert.equal(doc.nodes['shelf-logo'].style.display, 'none', 'a picture: no logo');
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, details: null,
+        rows: [{ name: 'X', start: 0, items: [{ title: 'Broken', image: 'http://x/404.jpg', shape: 'tall' }] }] });
+    const img = doc.nodes['shelf-rows'].children[0].childNodes[1].children[0].childNodes[0];
+    img.onerror();
+    assert.equal(img.style.visibility, 'hidden', 'a picture that fails to load: hidden');
+});
+
+// 2026-12-16, a Samsung: the trailer played (sound) under the title's picture: the picture's
+// own visibility (set on every draw) beat the stylesheet's #shelf.preview rule.
+test('the home\'s top: while a trailer or channel previews, its picture and logo are hidden', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, preview: true, details: { name: 'Duna', backdrop: 'http://b/d.jpg', logo: '' }, rows: [] });
+    assert.equal(doc.nodes.shelf.className, 'preview');
+    assert.equal(doc.nodes['shelf-backdrop'].style.visibility, 'hidden', 'the trailer shows through');
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, preview: true, details: { name: 'OFF', backdrop: '', logo: 'http://l/off.png' }, rows: [] });
+    assert.equal(doc.nodes['shelf-logo'].style.visibility, 'hidden', 'a channel: its logo too');
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, details: { name: 'Duna', backdrop: 'http://b/d.jpg', logo: '' }, rows: [] });
+    assert.equal(doc.nodes['shelf-backdrop'].style.visibility, 'visible', 'the preview over: the picture is back');
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, details: { name: 'OFF', backdrop: '', logo: 'http://l/off.png' }, rows: [] });
+    assert.equal(doc.nodes['shelf-logo'].style.visibility, 'visible');
+});
+
+test('the title page over a background trailer: see-through, no poster; its picture back after', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    ui.showTitle({ name: 'Duna', image: 'http://p/d.jpg', backdrop: 'http://b/d.jpg', buttons: ['Assistir'], preview: true }, 0);
+    assert.equal(doc.nodes.title.className, 'preview');
+    assert.ok(!/url\(/.test(doc.nodes.title.style.backgroundImage), 'no picture over the trailer');
+    assert.equal(doc.nodes['title-poster'].style.display, 'none');
+    ui.showTitle({ name: 'Duna', image: 'http://p/d.jpg', backdrop: 'http://b/d.jpg', buttons: ['Assistir'] }, 0);
+    assert.equal(doc.nodes.title.className, '');
+    assert.ok(/url\("http:\/\/b\/d.jpg"\)/.test(doc.nodes.title.style.backgroundImage));
+    assert.equal(doc.nodes['title-poster'].style.display, '');
+});
+
+test('the home\'s top: "A seguir" goes last, under the programme', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, rows: [], details: { name: 'ESPN 1', meta: 'Canal 192 · 01:30–04:00', synopsis: 'Jogo',
+        after: 'A seguir: 04:00 Programação' } });
+    assert.equal(doc.nodes['shelf-after'].textContent, 'A seguir: 04:00 Programação');
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, rows: [], details: { name: 'Duna' } });
+    assert.equal(doc.nodes['shelf-after'].textContent, '');
+});
+
+// --- Home fixes (2026-12-14) ---
+
+const uiCss = () => require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'ui.css'), 'utf8');
+// cssRule(css, selector): the body of the rule that starts a line with selector.
+const cssRule = (css, selector) => {
+    const at = css.indexOf('\n' + selector + ' {');
+    return at < 0 ? '' : css.slice(at, css.indexOf('}', at));
+};
+
+test('the home bar sits above the top area, so the pointer reaches every tab', () => {
+    const css = uiCss();
+    assert.match(cssRule(css, '#home-bar'), /z-index:\s*[2-9]/, 'the bar is stacked over the hero');
+    assert.doesNotMatch(cssRule(css, '#shelf .head'), /z-index/, 'the hero stays under it');
+});
+
+test('home first: the old list\'s panels are never visible; the search box still can be', () => {
+    const css = uiCss();
+    assert.match(css, /html\.home-first #list,\s*html\.home-first #info,\s*html\.home-first #stats\s*\{[^}]*visibility:\s*hidden/);
+    assert.match(css, /html\.home-first #search-input\s*\{[^}]*visibility:\s*visible/);
+});
+
+test('Atores: a compact home (no top area, the rows start under the bar)', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, compact: true, details: null, rows: [] });
+    assert.match(doc.nodes.shelf.className, /(^|\s)compact(\s|$)/);
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, details: null, rows: [] });
+    assert.doesNotMatch(doc.nodes.shelf.className, /compact/);
+    const css = uiCss();
+    assert.match(css, /#shelf\.compact \.head[^{]*\{[^}]*display:\s*none/);
+    assert.match(cssRule(css, '#shelf.compact #shelf-view'), /top:\s*1\d\dpx/);
+});
+
+test('Sobre in the home: the home makes room (its bar only), Sobre sits under it; its button shows the cursor', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, about: true, details: null, rows: [] });
+    assert.match(doc.nodes.shelf.className, /(^|\s)about(\s|$)/);
+    ui.showAbout({ title: 'tvlive', rows: [], notes: [], embedded: true, focus: false, button: 'Verificar atualização' });
+    assert.match(doc.nodes.about.className, /(^|\s)embedded(\s|$)/);
+    assert.doesNotMatch(doc.nodes['about-check'].className, /focus/);
+    ui.showAbout({ title: 'tvlive', rows: [], notes: [], embedded: true, focus: true, button: 'Verificar atualização' });
+    assert.match(doc.nodes['about-check'].className, /(^|\s)focus(\s|$)/);
+    ui.showAbout({ title: 'tvlive', rows: [], notes: [], focus: true });
+    assert.doesNotMatch(doc.nodes.about.className, /embedded/, 'its own screen');
+    const css = uiCss();
+    assert.match(css, /#shelf\.about \{[^}]*background:\s*transparent[^}]*pointer-events:\s*none/);
+    assert.match(css, /#shelf\.about #home-bar \{[^}]*pointer-events:\s*auto/);
+    assert.match(css, /#about\.embedded \.text \{[^}]*top:\s*1\d\dpx/);
+});
+
+test('pointerTarget on Sobre\'s Verificar atualização', () => {
+    const { pointerTarget } = W.TvLive.Ui;
+    const check = node('SPAN', { id: 'about-check' });
+    node('HTML', {}, [node('BODY', {}, [node('DIV', { id: 'about' }, [node('DIV', {}, [check])])])]);
+    assert.deepEqual(plain(pointerTarget(check)), { target: 'about-check', index: 0 });
+});
+
+test('Sobre\'s notes say whether they moved (↑ at their top goes back to the bar)', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    const box = doc.getElementById('about-notes-box');
+    Object.assign(box, { scrollHeight: 1000, clientHeight: 400, scrollTop: 0 });
+    assert.equal(ui.scrollAboutNotes(-1), false, 'at the top');
+    assert.equal(ui.scrollAboutNotes(1), true);
+    assert.equal(ui.scrollAboutNotes(-1), true);
+});
+
+test('the channel strip: the guide panel over it, and its buttons with the cursor', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    ui.showStrip({ name: 'Abertos', start: 0, focus: 'actions', hint: '↑ Favoritos e qualidade',
+        info: { title: 'SBT · Canal 2 · FHD', now: '10:00–11:00  Programa do Ratinho', progress: 0.25, desc: 'Entrevistas', next: 'A seguir: 11:00 SBT Brasil' },
+        actions: [{ label: '★ Adicionar aos favoritos', selected: false }, { label: 'Qualidade: FHD', selected: true }],
+        items: [{ title: 'SBT', image: '', shape: 'logo' }] });
+    assert.equal(doc.nodes['strip-title'].textContent, 'SBT · Canal 2 · FHD');
+    assert.equal(doc.nodes['strip-now'].textContent, '10:00–11:00  Programa do Ratinho');
+    assert.equal(doc.nodes['strip-progress'].firstChild.style.width, '25%');
+    assert.equal(doc.nodes['strip-desc'].textContent, 'Entrevistas');
+    assert.equal(doc.nodes['strip-next'].textContent, 'A seguir: 11:00 SBT Brasil');
+    assert.deepEqual(doc.nodes['strip-actions'].children.map((li) => [li.textContent, li.className]),
+        [['★ Adicionar aos favoritos', ''], ['Qualidade: FHD', 'selected']]);
+    assert.equal(doc.nodes['strip-hint'].style.display, 'none', 'in the buttons: no hint');
+    ui.showStrip({ name: 'Abertos', start: 0, focus: 'cards', hint: '↑ Favoritos e qualidade', info: { title: 'Globo · Canal 1', now: '', progress: 0, desc: '', next: '' },
+        actions: [{ label: '★ Adicionar aos favoritos', selected: false }], items: [] });
+    assert.equal(doc.nodes['strip-hint'].textContent, '↑ Favoritos e qualidade');
+    assert.equal(doc.nodes['strip-hint'].style.display, '');
+    assert.equal(doc.nodes['strip-progress'].style.display, 'none', 'no programme: no bar');
+});
+
+test('pointerTarget on a button over the channel strip', () => {
+    const { pointerTarget } = W.TvLive.Ui;
+    const b = node('LI', {});
+    node('HTML', {}, [node('BODY', {}, [node('DIV', { id: 'strip' }, [node('UL', { id: 'strip-actions' }, [node('LI', {}), b])])])]);
+    assert.deepEqual(plain(pointerTarget(b)), { target: 'strip-action', index: 1 });
+});
+
+test('the home\'s background trailer: the top lets the picture through; the classes combine', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, preview: true, details: null, rows: [] });
+    assert.equal(doc.nodes.shelf.className, 'preview');
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, compact: true, preview: true, details: null, rows: [] });
+    assert.equal(doc.nodes.shelf.className, 'compact preview');
+    ui.showHome({ title: '', top: 0, bar: { tabs: [] }, details: null, rows: [] });
+    assert.equal(doc.nodes.shelf.className, '');
+    const css = uiCss();
+    assert.match(css, /#shelf\.preview \{[^}]*background:\s*transparent/);
+    assert.match(css, /#shelf\.preview #shelf-backdrop[^{]*\{[^}]*visibility:\s*hidden/);
+});
+
+test('the web player\'s Back button: in the page, hidden at first, top left over everything', () => {
+    const page = require('fs').readFileSync(require('path').join(__dirname, '..', 'app.html'), 'utf8');
+    assert.match(page, /<button id="back" type="button" style="display:none">/);
+    const rule = cssRule(uiCss(), '#back');
+    assert.match(rule, /left:\s*24px/);
+    assert.match(rule, /top:\s*24px/);
+    assert.match(rule, /z-index:\s*9/);
 });

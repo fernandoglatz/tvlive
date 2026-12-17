@@ -54,6 +54,7 @@
         var mode = 'all';        // list overlay contents: 'all' | 'favorites' | 'recent' | 'cameras' | 'radios' | 'tvs' | 'search'
                                  // | 'movies' | 'series' | 'episodes' (the playlists' catalog)
         var Vod = root.TvLive.Vod;
+        var Home = root.TvLive.Home;
         var catalog = { movie: null, series: null }; // loaded catalogs, as list rows
         var catalogLoading = {};
         var vodFavs = { movie: [], series: [] }; // the account's starred titles [{id, name, logo, progress}], by name
@@ -95,12 +96,26 @@
             }
             zapFavorites = false;
             if (chs.byNumber(n)) {
+                if (shelf && shelf.shown) { // typed on the home: the home goes, the channel plays
+                    homeReturn = null;
+                    closeShelf();
+                    if (nav && ui.isListOpen()) {
+                        closeList();
+                    }
+                }
                 playCurrent();
                 return;
             }
             // Maybe the channel was just added on the server: refresh once and retry.
             load(false).then(function () {
                 if (chs && chs.byNumber(n)) {
+                    if (shelf && shelf.shown) {
+                        homeReturn = null;
+                        closeShelf();
+                        if (nav && ui.isListOpen()) {
+                            closeList();
+                        }
+                    }
                     playCurrent();
                 } else {
                     flash(t('msg.noChannel', { n: n }));
@@ -115,6 +130,11 @@
             var ch = chs && chs.current();
             if (!ch) {
                 return;
+            }
+            var took = handOver; // the card's live preview: its stream goes on as this channel
+            handOver = null;
+            if (preview) {
+                stopPreview(); // a background trailer or channel gives way to what is picked
             }
             channelPaused = false;
             endFile(); // a channel ends the movie or episode playing (where it stopped is saved)
@@ -142,10 +162,16 @@
             }
             playingUrl = ch.url; // the row's (what the list compares); playedUrl: the stream playing
             playedUrl = play.url;
-            channelStarted = false;
+            // The preview played ch itself: the same stream, unless a lower quality plays now.
+            var keep = !!took && took.id === ch.id && play === ch;
+            channelStarted = keep && !!took.started;
             ui.clearMessage();
             ui.hideShift();
-            ui.showLoading(ch);
+            if (channelStarted) {
+                ui.hideLoading(); // its picture shows already
+            } else {
+                ui.showLoading(ch);
+            }
             var id = ++loadingId;
             deps.setTimeout(function () {
                 if (id === loadingId) {
@@ -165,7 +191,9 @@
                 quality: deps.channels.copyLabel(play) });
             var tid = ++tuneSeq;
             if (ch.kind === 'camera' || ch.id == null) {
-                player.play(ch);
+                if (!keep) {
+                    player.play(ch);
+                }
                 tell(ch.id); // cameras never conflict: just say what is on
                 return;
             }
@@ -180,9 +208,11 @@
                     askConflict(ch, r.conflict, before);
                     return;
                 }
-                player.play(play);
+                if (!keep) {
+                    player.play(play);
+                }
             }, function () {
-                if (tid === tuneSeq) {
+                if (tid === tuneSeq && !keep) {
                     player.play(play); // the server is unreachable: play anyway
                 }
             });
@@ -326,6 +356,9 @@
                 if (target && chs.byNumber(target.number)) {
                     zapFavorites = false;
                     playCurrent();
+                } else if (deps.homeFirst) {
+                    closeStrip();
+                    openHome(homeReturn); // home first: nothing plays: the home
                 } else {
                     say(t('msg.stopped'));
                 }
@@ -435,7 +468,7 @@
         // dialog.back is the id Back picks (default the last option's: cancel / OK).
         function openChoice(dialog, pick, index) {
             closeTitle();
-            if (nav && ui.isListOpen()) {
+            if (nav && ui.isListOpen() && !(shelf && shelf.shown)) { // over the home: it stays under the dialog
                 dismissList();
             }
             choice = { dialog: dialog, index: index || 0, pick: pick };
@@ -515,7 +548,9 @@
             if (!updateOffer || choice || exitChoice !== null) {
                 return;
             }
-            if (!asked && (file || page || (nav && ui.isListOpen()))) {
+            // A quiet moment: nothing playing, no page, and no list (the home, with nothing over
+            // it, is one).
+            if (!asked && (file || page || pinOpen || trailer || person || (nav && ui.isListOpen() && !(shelf && shelf.shown)))) {
                 return;
             }
             var v = updateOffer;
@@ -531,6 +566,14 @@
         }
 
         function handleNotice(n) {
+            if (n.endPreview) { // another TV's viewing needs this preview's place
+                if (preview && preview.live) {
+                    stopPreview();
+                } else {
+                    api.tune(0, false, 0, true).then(null, noop); // already stopped: say it again
+                }
+                return;
+            }
             if (n.moved) {
                 fileMoved(n); // someone jumped on the shared movie this TV plays
             } else if (n.remote) {
@@ -652,6 +695,7 @@
                     chs = deps.channels.create(list, deps.storage);
                 }
                 loadVodFavs();
+                forgetTabs(); // the tabs' rows come from the list: built again when shown
                 // An open list shows the fresh channels (favorites included), on the same one.
                 if (nav && ui.isListOpen()) {
                     nav.reload(itemsFor());
@@ -671,10 +715,15 @@
                     startMissing = !(want && chs.byNumber(want.number));
                 }
                 var cur = chs.current();
-                if (first && !deps.startChannelId && resumeFile()) {
+                if (first && deps.homeFirst && !deps.startChannelId) {
+                    cur = null; // home first: the home, nothing plays until something is picked
+                    openHome(null, true); // the first focus in the bar, the kept place under it
+                } else if (first && !deps.startChannelId && resumeFile()) {
                     cur = null; // the movie or episode that was playing goes on instead
                 } else if ((file || trailer || fileComing || fileBack) && !first) {
                     cur = null; // a movie, episode or trailer plays (or is coming back, or just ended): no channel over it
+                } else if (deps.homeFirst && !first && !playingUrl) {
+                    cur = null; // home first: nothing was playing (the home is up): a reload starts nothing
                 } else if (first || !cur || cur.url !== playingUrl) {
                     playCurrent();
                 }
@@ -829,7 +878,7 @@
         // pinList(on): the web player turned to portrait (on) or landscape (off); an open
         // list redraws with the rows that fit now.
         function pinList(on) {
-            pinned = !!on;
+            pinned = !!on && !deps.homeFirst; // home first: the phone has the home, no list pinned under the video
             if (nav && ui.isListOpen()) {
                 if (pinned) {
                     idleId++;
@@ -1059,8 +1108,8 @@
 
         function armIdle() {
             var id = ++idleId;
-            if (pinned || fileBack) { // after a file ended nothing is behind the list: it stays
-                return;
+            if (pinned || fileBack || (shelf && shelf.shown)) { // after a file ended nothing is behind the list: it stays;
+                return; // the home is up: the list under it stays
             }
             deps.setTimeout(function () {
                 if (id === idleId && nav && !searching && !pinned && !fileBack) {
@@ -1282,7 +1331,7 @@
         function othersLoop(id) {
             loadWatching();
             deps.setTimeout(function () {
-                if (id === othersId && nav && mode === 'tvs') {
+                if (id === othersId && ((nav && mode === 'tvs') || (shelf && shelf.tab === 'tvs'))) {
                     othersLoop(id);
                 }
             }, OTHERS_MS);
@@ -1313,6 +1362,7 @@
             var ask = api.others ? api.others() : api.watching();
             ask.then(function (list) {
                 others = list || [];
+                refreshTab('tvs');
                 var map = {}; // the "watching" tags: only TVs playing now
                 for (var i = 0; i < others.length; i++) {
                     var o = others[i];
@@ -1332,6 +1382,7 @@
         }
 
         function closeList() {
+            hideShelf();
             nav = null;
             remembered = {};
             idleId++;
@@ -1454,6 +1505,64 @@
             if (!chs) {
                 return;
             }
+            // The pointer moves the cursor (another card: the preview stops after, previewCheck);
+            // a click on the preview's card opens its page over it.
+            if (target === 'strip-action' && strip && !choice && !pinOpen && exitChoice === null) {
+                if (index >= 0 && index < stripActions().length) { // a button over the channel strip
+                    strip.focus = 'actions';
+                    strip.action = index;
+                    drawStrip();
+                    if (click) {
+                        stripActionKey('Enter');
+                    }
+                }
+                return;
+            }
+            if (shelf && shelf.shown && !pinOpen && !choice && exitChoice === null) { // Em alta: a poster (index: its row × 100000 + its place)
+                if (target === 'home-tab' && index >= 0 && index < Home.TABS.length) {
+                    var fromTab = shelf.tab;
+                    shelf.bar = true;
+                    shelf.tab = Home.TABS[index];
+                    if (fromTab !== shelf.tab) {
+                        showTab(fromTab, shelf.tab); // the tab's screen, not only its name
+                    }
+                    drawShelf();
+                    if (click) {
+                        openTab(shelf.tab);
+                    }
+                    return;
+                }
+                if (target === 'about-check' && shelf.tab === 'info') {
+                    shelf.bar = false;
+                    drawShelf();
+                    if (click) {
+                        aboutCheck();
+                    }
+                    return;
+                }
+                if (target === 'shelf' && !shelf.loading) {
+                    var sr = Math.floor(index / 100000);
+                    var srow = shelf.rows[sr];
+                    var sc = srow ? index % 100000 : -1;
+                    if (srow && sc < srow.items.length) {
+                        moveShelf(sr, sc);
+                        if (click) {
+                            openShelfItem(shelfItem());
+                        }
+                    }
+                }
+                return;
+            }
+            if (pinOpen) { // the PIN pad: hovering a key puts the cursor there, a click types it
+                if (target === 'pin' && index >= 0 && index < PIN_PAD.length && !pinOpen.busy) {
+                    pinOpen.at = index;
+                    drawPin();
+                    if (click) {
+                        pinKey('Enter');
+                    }
+                }
+                return;
+            }
             if (choice) {
                 if (target !== 'choice' || index < 0 || index >= choice.dialog.options.length) {
                     return;
@@ -1519,6 +1628,16 @@
             }
             if (target === 'screen' && !click && file && !open) {
                 showBar(); // the pointer moves over the picture: where it is
+                return;
+            }
+            if (target === 'screen' && deps.homeFirst && !open) {
+                if (click && strip) {
+                    closeStrip();
+                } else if (click && playingUrl && !file) {
+                    openStrip(); // a tap on a channel's picture: the channel strip
+                } else if (click && !playingUrl && !file && !(shelf && shelf.shown)) {
+                    openHome(homeReturn); // nothing on screen: the home
+                }
                 return;
             }
             if (target === 'screen') {
@@ -1647,6 +1766,10 @@
                 openAbout(); // OK on Sobre: its screen (hovering it keeps the list as it is)
                 return;
             }
+            if (id === 'trending') {
+                openShelf(); // OK on Em alta: its screen, as Sobre
+                return;
+            }
             if (id === 'search') {
                 searching = true;
                 ui.showSearch(query);
@@ -1756,6 +1879,9 @@
 
         // Redraws the stars; the favorites list also gains or loses the row.
         function refreshStars() {
+            if (!nav) {
+                return; // no list open (a channel playing, starred from its strip): nothing to redraw
+            }
             if (mode === 'favorites') {
                 nav.reload(itemsFor());
                 updateGuide(false);
@@ -1774,12 +1900,19 @@
                 rebuild();
                 drawList();
             }
+            refreshTab('search');
         }
 
         // The keyboard closed (done, cancel or back): the results stay, the cursor on them.
         function searchDone() {
             searching = false;
             ui.hideSearch();
+            if (shelf && shelf.tab === 'search') { // the home's Buscar: the cursor on the results
+                buildTab('search', null);
+                shelf.bar = !shelf.rows.length;
+                drawShelf();
+                return;
+            }
             if (nav) {
                 rebuild();
                 drawList();
@@ -1809,6 +1942,11 @@
         // --- Movies and series ------------------------------------------------------
 
         var LIST_MODES = ['favorites', 'recent', 'news', 'cameras', 'radios', 'movies', 'series', 'actors', 'tvs'];
+        var shelf = null;    // Em alta's screen (OK on its menu entry, like Sobre): see openShelf
+        var shelfSeq = 0;
+        var pinOpen = null;  // the admin PIN dialog: {play, name, digits, at, error, busy, then}
+        var pinTitle = null; // the title the PIN opened last ({kind, id}): its page cannot open once it ends
+        var PIN_PAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '\u232B'];
         var news = null;   // Novidades: the server's answer ({days, channels, movies, series}), asked on each open
         var counts = null; // Sobre: what this TV has, from the server
         var actors = null; // Atores: {rows} as the server answered, {failed: true} when it refused; asked on each open
@@ -1843,6 +1981,7 @@
                     return;
                 }
                 actors = a;
+                refreshTab('actors');
                 if (nav && ui.isListOpen() && mode === 'actors') {
                     var inMenu = nav.view(1).focus === 'menu';
                     rebuild();
@@ -1876,6 +2015,1379 @@
                 meta: n ? t(n === 1 ? 'actors.title' : 'actors.titles', { n: n }) : '' };
         }
 
+        // trendingRows(r): Em alta's rows, by group in the server's order: "▶ Duna (2021)"
+        // when the playlist has it ("· com PIN" when it is blocked here), else the name.
+        // A row keeps its TMDB id (tmdb) for its details and info page; id is the
+        // playlist's title (null when it has none). Numbers apart from the others'.
+        function trendingRows(r) {
+            var names = { movies: 'trending.movies', series: 'trending.series', cinema: 'trending.cinema' };
+            var groups = (r && r.groups) || [];
+            var rows = [];
+            for (var g = 0; g < groups.length; g++) {
+                var group = names[groups[g].id] ? t(names[groups[g].id]) : groups[g].name;
+                var list = groups[g].rows || [];
+                for (var i = 0; i < list.length; i++) {
+                    var row = list[i];
+                    var p = row.play || null;
+                    var label = row.title + (row.year ? ' (' + row.year + ')' : '');
+                    if (p) {
+                        label = '\u25B6 ' + label + (p.locked ? ' \u00B7 ' + t('trending.pin') : '');
+                    }
+                    rows.push({ id: p ? p.id : null, number: 4000000 + rows.length, name: label, title: row.title, year: row.year || 0,
+                        logo: row.poster || '', card: row.card || '', backdrop: row.backdrop || '', group: group,
+                        vod: p ? p.kind : row.kind, tmdb: row.tmdbId, tmdbKind: row.kind,
+                        play: p, locked: !!(p && p.locked) });
+                }
+            }
+            return rows;
+        }
+
+        // --- Em alta: a screen like a streaming app's home, opened by OK on its menu entry
+        // (like Sobre): the highlighted title on top, one row of posters per group ---
+
+        var SHELF_ROWS = 3; // rows of posters on screen
+        var SHELF_COLS = 5; // cards of a row fully on screen (the sixth peeks)
+        var TAB_LABELS = { search: 'tab.search', home: 'tab.home', channels: 'tab.channels', movies: 'tab.movies', series: 'tab.series',
+            radios: 'tab.radios', cameras: 'tab.cameras', actors: 'tab.actors', tvs: 'tab.tvs', info: 'tab.info' };
+
+        // openShelf(back, inBar): the home on Início (Em alta's screen with the bar). The rows
+        // of last time show at once (homeData) and each source brings its rows up to date as
+        // it answers (Em alta, the slowest, holds nothing back); "Carregando…" only before any
+        // answer. The cursor goes to back ({row, key}: the card the picture came from), else
+        // the place kept on the TV; inBar: the first focus in the bar (the app's start).
+        var homeData = null; // {trending, failed, recent, news}: the sources' last answers
+        function openShelf(back, inBar) {
+            var seq = ++shelfSeq;
+            idleId++; // the list under the screen stays
+            shelf = { loading: !homeData, rows: [], r: 0, cols: [], starts: [], top: 0, message: '', details: null, bar: !!inBar, tab: 'home' };
+            var want = back || keptPlace();
+            shelf.want = want; // until a key moves the cursor, it aims here as the rows come
+            var got = homeData = homeData || { trending: null, failed: false, recent: [], news: null };
+            if (!got.loaded) {
+                got.loaded = {};
+            }
+            buildHome(want);
+            if (want && want.tab && want.tab !== 'home' && Home.BUILT[want.tab]) { // back to the tab it came from
+                shelf.tab = want.tab;
+                shelf.want = want;
+                showTabData(want.tab);
+                buildTab(want.tab, want);
+            }
+            drawShelf();
+            loadEpgNow();
+            var answered = function (fill) {
+                return function (r) {
+                    if (seq !== shelfSeq || !shelf) {
+                        return;
+                    }
+                    fill(r);
+                    if (shelf.tab !== 'home') {
+                        return; // another tab shows: Início is built when it comes back
+                    }
+                    shelf.loading = false;
+                    buildHome(null);
+                    if (shelf.shown) {
+                        drawShelf();
+                        deps.setTimeout(offerUpdate, 0); // a quiet moment for a new version
+                    }
+                };
+            };
+            var ask = function (call, ok, fail) {
+                if (!call) {
+                    answered(fail)();
+                    return;
+                }
+                call().then(answered(ok), answered(fail));
+            };
+            ask(api.trending, function (r) { got.trending = r; got.failed = false; }, function () { got.failed = !got.trending; });
+            ask(api.recent, function (r) { got.recent = r || []; }, noop);
+            ask(api.news, function (r) { got.news = r || null; }, noop);
+        }
+
+        // buildHome(want): Início's rows from homeData, the cursor on want ({row, key}), else
+        // on the card it is on now (rows coming up to date keep it).
+        function buildHome(want) {
+            var s = shelf;
+            var d = homeData;
+            var cur = Home.current(s);
+            if (!want && !s.moved) {
+                want = s.want; // not moved yet: where it was going (the first row when nothing)
+            } else if (!want && s.rows[s.r]) {
+                want = { row: s.rows[s.r].id, key: cur ? cardKey(cur) : '' };
+            }
+            s.rows = Home.homeRows({ recent: d.recent, channel: byId, news: d.news, trending: shelfRows(trendingRows(d.trending)),
+                favorites: { channels: (chs ? chs.list() : []).filter(function (c) { return c.favorite; }),
+                    movies: vodFavs.movie || [], series: vodFavs.series || [] } }, t);
+            s.message = s.rows.length || s.loading ? '' : d.failed ? t(info.tmdb ? 'list.trendingFailed' : 'list.trendingNeedsTmdb') :
+                t('list.noTrending');
+            placeCursor(want);
+        }
+
+        // placeCursor(want): the rows just built get their places; the cursor on want ({row,
+        // key}) when it is there (the first row else); channel cards say what is on now.
+        function placeCursor(want) {
+            var s = shelf;
+            s.cols = [];
+            s.starts = [];
+            s.r = 0;
+            for (var i = 0; i < s.rows.length; i++) {
+                s.cols.push(0);
+                s.starts.push(0);
+                if (want && want.row === s.rows[i].id) {
+                    s.r = i;
+                    s.cols[i] = Math.max(0, cardIndex(s.rows[i].items, want.key));
+                }
+            }
+            updateShelfDetails(false);
+        }
+
+        // nowOn(card): a channel card's programme on now (its title as the card's second line,
+        // how far it is as its bar), from the guide's now (/api/tv/epg/now).
+        function nowOn(card) {
+            var g = card.channel && !card.other && epgNow ? epgNow[card.id] : null; // another TV's card keeps its own line
+            if (!g || !g.now) {
+                return;
+            }
+            var n = g.now;
+            card.sub = n.title;
+            card.progress = n.stop > n.start ? Math.max(0, Math.min(1, (now() / 1000 - n.start) / (n.stop - n.start))) : 0;
+        }
+
+        // decorateCard(card): what a card drawn shows beyond its row: a channel's programme on
+        // now, a camera's frame, a title's TMDB pictures (asked for the cards on screen).
+        function decorateCard(card) {
+            nowOn(card);
+            if (card.channel && card.kind === 'camera' && api.frameUrl) {
+                card.logo = api.frameUrl(card.id) + '&t=' + Math.floor(now() / 30000); // a fresh frame every 30 s
+                return;
+            }
+            if ((card.vod === 'movie' || card.vod === 'series') && card.id != null && !card.card) {
+                var art = artCache[card.vod + ' ' + card.id];
+                if (art) {
+                    card.card = art.card || '';
+                    card.backdrop = card.backdrop || art.screen || '';
+                    if (art.poster) {
+                        card.logo = art.poster;
+                    }
+                    if (art.card) {
+                        card.shape = 'wide'; // its backdrop: a wide card, as Em alta's
+                    }
+                } else if (art !== false) {
+                    askArt(card.vod, card.id);
+                }
+            }
+        }
+
+        // Titles' pictures: asked in batches for the cards drawn; a title still without one
+        // after ART_TRIES answers is left as it is.
+        var artCache = {};   // 'movie 1' → {poster, card, screen} | false (none)
+        var artTries = {};
+        var artQueue = { movie: [], series: [] };
+        var artTimer = false;
+        var ART_TRIES = 3;
+        function askArt(kind, id) {
+            if (!api.vodArt || artQueue[kind].indexOf(id) >= 0) {
+                return;
+            }
+            artQueue[kind].push(id);
+            if (!artTimer) {
+                artTimer = true;
+                deps.setTimeout(sendArt, GUIDE_WAIT_MS);
+            }
+        }
+
+        function sendArt() {
+            artTimer = false;
+            ['movie', 'series'].forEach(function (kind) {
+                var ids = artQueue[kind].splice(0, 30);
+                if (!ids.length) {
+                    return;
+                }
+                api.vodArt(kind, ids).then(function (r) {
+                    var got = false;
+                    for (var i = 0; i < ids.length; i++) {
+                        var key = kind + ' ' + ids[i];
+                        var a = r && r[ids[i]];
+                        if (a) {
+                            artCache[key] = a;
+                            got = true;
+                        } else if ((artTries[key] = (artTries[key] || 0) + 1) >= ART_TRIES) {
+                            artCache[key] = false;
+                        }
+                    }
+                    if (got && shelf && shelf.shown) {
+                        drawShelf();
+                    }
+                }, noop);
+            });
+        }
+
+        var epgNow = null;   // the guide's now per channel id (/api/tv/epg/now), asked at most once a minute
+        var epgNowAt = 0;
+        function loadEpgNow() {
+            if (!api.epgNow || (epgNow && now() - epgNowAt < 60000)) {
+                return;
+            }
+            epgNowAt = now();
+            api.epgNow().then(function (r) {
+                epgNow = r || {};
+                epgNowAt = now();
+                if (strip) {
+                    drawStrip(); // the strip's guide panel, now that the guide is here
+                }
+                refreshTab(shelf && shelf.tab);
+            }, noop);
+        }
+
+        // --- The tabs: each a screen of rows from the list's own rows ---
+
+        var tabPlaces = {}; // tab → {row, key}: the card each tab was on
+        var tabCache = {};  // tab → its rows, built once until its data changes (Filmes: ~20k films)
+        var catalogFailed = {}; // kind → the catalog could not be loaded (the tab says so; OK asks again)
+
+        // forgetTabs(): the data behind the tabs changed (the channel list, a favorite): their
+        // rows are built again when shown.
+        function forgetTabs() {
+            tabCache = {};
+        }
+
+        // rowsOfMode(m): the list's rows of mode m (restrictions, favorites, copies as there).
+        function rowsOfMode(m) {
+            var keep = mode;
+            mode = m;
+            try {
+                return itemsFor();
+            } finally {
+                mode = keep;
+            }
+        }
+
+        // tabRows(tab): a tab's home rows; null while its data comes.
+        function tabRows(tab) {
+            switch (tab) {
+            case 'channels':
+                return Home.listRows(rowsOfMode('all'), 'logo');
+            case 'radios':
+            case 'cameras':
+                return Home.listRows(rowsOfMode(tab), 'logo');
+            case 'movies':
+            case 'series':
+                return catalog[vodKind(tab)] ? Home.listRows(rowsOfMode(tab), 'tall') : catalogFailed[vodKind(tab)] ? [] : null;
+            case 'actors':
+                return actors ? Home.listRows((actors && actors.rows) || [], 'round') : null;
+            case 'tvs':
+                return Home.listRows(otherCards(), 'logo', t('tab.tvs'));
+            case 'search':
+                return query ? Home.listRows(rowsOfMode('search'), 'logo') : [];
+            }
+            return [];
+        }
+
+        // otherCards(): Outras TVs' cards, one per other TV (also one playing nothing): named
+        // by the TV, "Online · 25 min" / "Offline"; what it plays (or played last) behind it,
+        // so OK does what it did on its row (watch the same channel, open the title).
+        function otherCards() {
+            var out = [];
+            for (var o = 0; o < others.length; o++) {
+                var x = others[o];
+                var v = x.vod;
+                var ch = v ? null : x.channelId ? byId(x.channelId) : null;
+                var card = {};
+                if (v) {
+                    card = { id: v.id, number: 2500000 + o, logo: v.logo || '', vod: v.kind };
+                } else if (ch) {
+                    for (var k in ch) {
+                        if (ch.hasOwnProperty(k)) {
+                            card[k] = ch[k];
+                        }
+                    }
+                } else {
+                    card = { id: 'tv:' + x.tv, logo: '', idleTv: true }; // nothing to join
+                }
+                var playing = x.online && x.playing !== false;
+                card.other = { tv: x.tv, online: !!x.online, playing: playing, what: v ? Vod.listName(v.name) : ch ? ch.name : '',
+                    since: playing ? x.since || 0 : 0, lastSeen: x.lastSeen || 0 };
+                card.name = x.tv;
+                card.title = x.tv;
+                card.group = '';
+                card.sub = x.online ? t('others.online') + (card.other.since ? ' \u00B7 ' + ago(card.other.since) : '') : t('others.offline');
+                out.push(card);
+            }
+            return out;
+        }
+
+        // ago(unix): how long since then, "25 min", "2 h", "3 dias".
+        function ago(unix) {
+            var minutes = Math.max(0, Math.floor((now() / 1000 - unix) / 60));
+            if (minutes < 60) {
+                return t('others.minutes', { n: minutes });
+            }
+            if (minutes < 48 * 60) {
+                return t('others.hours', { n: Math.floor(minutes / 60) });
+            }
+            return t('others.days', { n: Math.floor(minutes / (24 * 60)) });
+        }
+
+        // otherDetails(o): the top for another TV: its name; on or off, what it plays, for how long.
+        function otherDetails(item) {
+            var o = item.other;
+            var parts = [o.online ? t('others.online') : t('others.offline')];
+            if (o.online && !o.playing) {
+                parts.push(t('others.nothing'));
+            } else if (o.online) {
+                parts.push(o.what);
+                if (o.since) {
+                    parts.push(t('others.for', { time: ago(o.since) }));
+                }
+            } else {
+                if (o.lastSeen) {
+                    parts.push(t('others.seen', { time: ago(o.lastSeen) }));
+                }
+                if (o.what) {
+                    parts.push(o.what);
+                }
+            }
+            return { name: o.tv, image: item.logo || '', logo: item.logo || '', loading: false, cast: '', people: '', after: '',
+                meta: parts.filter(function (p) { return !!p; }).join(' \u00B7 '), synopsis: '', backdrop: '' };
+        }
+
+        var TAB_EMPTY = { channels: 'list.noResults', radios: 'list.noRadios', cameras: 'list.noCameras', movies: 'list.noMovies',
+            series: 'list.noSeries', actors: 'list.noActors', tvs: 'list.noTvs', search: 'home.searchHint' }; // ⚙: Sobre itself
+
+        // buildTab(tab, want): the shelf shows tab's rows, the cursor on want.
+        function buildTab(tab, want) {
+            if (tab === 'home') {
+                buildHome(want);
+                return;
+            }
+            var s = shelf;
+            var cur = Home.current(s);
+            if (!want && !s.moved) {
+                want = s.want;
+            } else if (!want && s.rows[s.r]) {
+                want = { row: s.rows[s.r].id, key: cur ? cardKey(cur) : '' };
+            }
+            var rows = tabCache[tab] || tabRows(tab);
+            if (rows) {
+                tabCache[tab] = rows;
+            }
+            s.loading = rows === null;
+            s.rows = rows || [];
+            s.message = s.loading || s.rows.length || tab === 'info' ? '' : tab === 'actors' && actors ? t(actorsEmpty()) :
+                (tab === 'movies' || tab === 'series') && catalogFailed[vodKind(tab)] ? t('msg.vodFailed') : t(TAB_EMPTY[tab] || 'list.noResults');
+            placeCursor(want);
+        }
+
+        // showTab(from, tab): the bar moved from one tab to another: the screen shows it at
+        // once (its data asked when missing), each tab back on its own card.
+        function showTab(from, tab) {
+            var s = shelf;
+            var cur = Home.current(s) || (s.rows[s.r] && s.rows[s.r].items[s.cols[s.r]]);
+            if (s.rows[s.r] && cur) {
+                tabPlaces[from] = { row: s.rows[s.r].id, key: cardKey(cur) };
+            }
+            s.moved = false;
+            s.want = tabPlaces[tab] || null;
+            showTabData(tab);
+            if (tab === 'home' && !homeData) {
+                openShelf(null, true);
+                return;
+            }
+            buildTab(tab, s.want);
+            updateShelfDetails(false); // its card at the top at once, the cursor still in the bar
+        }
+
+        // showTabData(tab): the data a tab shows, asked when missing (or kept fresh).
+        function showTabData(tab) {
+            if (tab === 'movies' || tab === 'series') {
+                catalogFailed[vodKind(tab)] = false;
+                delete tabCache[tab];
+                loadCatalog(vodKind(tab));
+            } else if (tab === 'actors' && !actors) {
+                loadActors();
+            } else if (tab === 'tvs') {
+                othersLoop(++othersId);
+            }
+            if (tab === 'home' || tab === 'channels' || tab === 'radios') {
+                loadEpgNow();
+            }
+        }
+
+        // refreshTab(tab): tab's data came (catalog, actors, other TVs, search, guide): the
+        // screen shows it when it is the tab shown.
+        function refreshTab(tab) {
+            if (tab) {
+                delete tabCache[tab];
+            }
+            if (!shelf || !tab || shelf.tab !== tab) {
+                return;
+            }
+            buildTab(tab, null);
+            if (shelf.bar || !shelf.details) {
+                updateShelfDetails(false); // the tab's data came: its card at the top
+            }
+            if (shelf.shown) {
+                drawShelf();
+            }
+        }
+
+
+
+        // The home's place (tab, row, card) is kept on the TV: the next start comes back to it.
+        var HOME_PLACE_KEY = 'tvlive.homePlace';
+        function keepPlace() {
+            var s = shelf;
+            var cur = s && Home.current(s);
+            if (!s || !s.rows[s.r] || !cur) {
+                return;
+            }
+            try {
+                deps.storage.setItem(HOME_PLACE_KEY, JSON.stringify({ tab: s.tab, row: s.rows[s.r].id, key: cardKey(cur) }));
+            } catch (e) { /* best effort */ }
+        }
+
+        function keptPlace() {
+            try {
+                return JSON.parse(deps.storage.getItem(HOME_PLACE_KEY) || 'null');
+            } catch (e) {
+                return null;
+            }
+        }
+
+        // shelfRows(rows): Em alta's rows (trendingRows) as [{name, items}], groups in order.
+        function shelfRows(rows) {
+            var out = [];
+            for (var i = 0; i < rows.length; i++) {
+                if (!out.length || out[out.length - 1].name !== rows[i].group) {
+                    out.push({ name: rows[i].group, items: [] });
+                }
+                out[out.length - 1].items.push(rows[i]);
+            }
+            return out;
+        }
+
+        function shelfItem() {
+            return shelf ? Home.current(shelf) : null;
+        }
+
+        // heroItem(): the card the top shows: the one under the cursor, else (the cursor in the
+        // bar) the one the tab would open on, so a tab's top is never black.
+        function heroItem() {
+            var s = shelf;
+            var cur = shelfItem();
+            if (cur || !s || !s.bar) {
+                return cur;
+            }
+            var row = s.rows[s.r];
+            return row ? row.items[s.cols[s.r]] || null : null;
+        }
+
+        // drawShelf(): the screen as it is. Every row and poster is drawn and the ui slides
+        // them, like a streaming app's home: the cursor's row at the top (top), and in each
+        // row the poster before the cursor's still in sight (start: the first on screen) until
+        // the row's end. Posters away from what shows wait to load their picture (lazy).
+        function drawShelf() {
+            var s = shelf;
+            // ⚙: Sobre under the bar (the home's own screen makes room); other tabs: gone.
+            var inAbout = s.tab === 'info';
+            if (inAbout && !(about && about.embedded)) {
+                openAbout(true);
+            } else if (!inAbout && about && about.embedded) {
+                closeAbout();
+            } else if (inAbout) {
+                drawAbout(); // where the cursor is
+            }
+            var v = Home.view(s, SHELF_COLS, decorateCard); // only the cards drawn: what is on now, pictures, frames
+            var tabs = [];
+            for (var i = 0; i < Home.TABS.length; i++) {
+                var id = Home.TABS[i];
+                tabs.push({ id: id, label: t(TAB_LABELS[id]), selected: id === s.tab, icon: id === 'info' });
+            }
+            var d = new Date(now());
+            var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+            s.shown = true;
+            ui.showHome({ title: '', loading: s.loading, message: s.message, details: s.bar ? s.details : s.details, rows: v.rows, top: v.top,
+                compact: s.tab === 'actors', // Atores: no top area, more rows of actors
+                about: inAbout,
+                preview: !!(preview && preview.picture !== false), // a trailer or channel shows behind the top (a radio: its picture stays)
+                bar: { tabs: tabs, focus: s.bar, clock: pad(d.getHours()) + ':' + pad(d.getMinutes()) } });
+        }
+
+        // updateShelfDetails(immediate): the top of the screen: the highlighted title, its
+        // details asked once the cursor rests (the playlist's, else TMDB's by its id).
+        function updateShelfDetails(immediate) {
+            var item = heroItem();
+            var seq = ++detailsSeq;
+            if (!item) {
+                shelf.details = null;
+                return;
+            }
+            if (item.other) { // another TV: its name, on or off, what it plays and for how long
+                shelf.details = otherDetails(item);
+                return;
+            }
+            if (item.channel) { // a channel: its number, what is on now, what comes next
+                var g = epgNow ? epgNow[item.id] : null;
+                var hm = function (u) { var d = new Date(u * 1000); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); };
+                var n = g && g.now;
+                if (n && !n.desc && api.epg) { // what it is about: the channel's own guide, once the cursor rests
+                    var shownCh = item;
+                    deps.setTimeout(function () {
+                        if (shelf && Home.current(shelf) === shownCh) {
+                            api.epg(shownCh.id).then(function (list) {
+                                var p = (list || []).filter(function (x) { return x.start === n.start; })[0];
+                                if (p && p.desc && shelf && Home.current(shelf) === shownCh && shelf.details) {
+                                    n.desc = p.desc;
+                                    shelf.details.synopsis = n.title + ' \u2014 ' + p.desc;
+                                    if (shelf.shown) {
+                                        drawShelf();
+                                    }
+                                }
+                            }, noop);
+                        }
+                    }, GUIDE_WAIT_MS);
+                }
+                shelf.details = { name: item.title, image: item.logo || '', logo: item.logo || '', loading: false,
+                    meta: t('home.channel', { n: item.number }) + (n ? ' \u00B7 ' + hm(n.start) + '\u2013' + hm(n.stop) : ''),
+                    synopsis: n ? n.title + (n.desc ? ' \u2014 ' + n.desc : '') : '', cast: '',
+                    people: '', // the actors' line (titles): a channel's next comes last, under its programme
+                    after: g && g.next && g.next.length ? t('home.next', { list: g.next.map(function (x) { return hm(x.start) + ' ' + x.title; }).join(' \u00B7 ') }) : '',
+                    backdrop: '' };
+                scheduleLivePreview(item); // it plays behind the top after a rest, when a place is free
+                return;
+            }
+            if (item.actor) {
+                shelf.details = actorDetails(item);
+                return;
+            }
+            var kind = item.vod === 'series' ? 'series' : 'movie';
+            var tmdbRow = byTmdb(item) ? item : null;
+            var key = tmdbRow ? 'tmdb ' + kind + ' ' + item.tmdb : kind + ' ' + item.id;
+            // Its picture fills the screen at once (from the list); the details when they come.
+            var shown = { name: item.title, image: item.logo || '', loading: true, meta: '', synopsis: '', cast: '', people: '',
+                backdrop: item.backdrop || '' };
+            shelf.details = shown;
+            var fill = function (d) {
+                fillDetails(shown, d, item.title, item.logo);
+                shown.backdrop = shown.backdrop || item.backdrop || '';
+                shown.people = castLine(shown.cast);
+                schedulePreview(item, d); // its trailer behind the top, after a rest
+            };
+            if (detailsCache[key]) {
+                fill(detailsCache[key]);
+                return;
+            }
+            var redraw = function () {
+                if (shelf && shelf.details === shown && shelf.shown) {
+                    drawShelf();
+                }
+            };
+            var ask = function () {
+                if (seq !== detailsSeq || !shelf) {
+                    return;
+                }
+                loadDetails(kind, item.id, function (d) {
+                    if (shelf && shelf.details === shown) {
+                        fill(d);
+                        redraw();
+                    }
+                }, function () {
+                    if (shelf && shelf.details === shown) {
+                        shown.loading = false;
+                        redraw();
+                    }
+                }, tmdbRow);
+            };
+            if (immediate) {
+                ask();
+            } else {
+                deps.setTimeout(ask, GUIDE_WAIT_MS);
+            }
+        }
+
+        // --- The home's background trailer (as Google TV's): resting on a title plays its
+        // trailer behind the top of the screen, with sound; any key, the pointer on another
+        // card, its end or a failure stops it. Nothing is saved or told: the home stays the
+        // home (nothing else plays there). ---
+
+        var PREVIEW_REST_MS = 5000; // the user's pick (2026-12-16): 3 s came too soon
+        var preview = null;  // {key}: the card whose trailer plays behind the home
+        var previewSeq = 0;  // bumps on every stop: a rest timer or an answer of before does nothing
+        var handOver = null; // the live preview OK on its card turned into the channel (playCurrent)
+
+        function trailersOf(d) {
+            return (d && d.trailers && d.trailers.length) ? d.trailers : d && d.trailer ? [d.trailer] : [];
+        }
+
+        // previewQuiet(): the home is up with nothing over it and nothing playing.
+        function previewQuiet() {
+            return !!(shelf && shelf.shown && !file && !playingUrl && !trailer && !page && !choice && !pinOpen && exitChoice === null &&
+                !person && !castPick && !strip);
+        }
+
+        // previewWhy(at, seq): '' while card at may still preview (nothing stopped since seq),
+        // else why not.
+        function previewWhy(at, seq) {
+            var cur = heroItem();
+            if (seq !== previewSeq || !cur || cardKey(cur) !== at) {
+                return 'moved';
+            }
+            if (preview) {
+                return 'another plays';
+            }
+            return previewQuiet() ? '' : 'a screen is up';
+        }
+
+        // previewLog(line): what became of a background trailer, on the server's Logs page
+        // (2026-12-16: a Samsung had them ready and never played them, silently).
+        function previewLog(line) {
+            if (api.log) {
+                api.log('preview ' + line, 'info').then(null, noop);
+            }
+        }
+
+        // schedulePreview(item, d): the top shows item (details d): after a rest its trailers,
+        // the first the server can have (fetched first when needed, one at a time); asked once
+        // per card while that is under way.
+        var previewPending = ''; // the card whose trailer is being asked for
+        function schedulePreview(item, d) {
+            var keys = trailersOf(d);
+            var at = cardKey(item);
+            if (!keys.length || previewPending === at || !api.trailerReady || !api.trailerUrl) {
+                return;
+            }
+            var seq = previewSeq;
+            playTrailerBehind(keys, at, at, function () { return previewWhy(at, seq); }, drawShelf);
+        }
+
+        // schedulePagePreview(p, d): the title page p (details d) shows: after the same rest,
+        // its trailer behind the page, unless one plays already. Moving along the page's
+        // buttons does not stop the wait; leaving the page or playing something does.
+        function schedulePagePreview(p, d) {
+            var keys = trailersOf(d);
+            if (!keys.length || !api.trailerReady || !api.trailerUrl || p.mode === 'episodes' || preview) {
+                return;
+            }
+            var at = p.previewKey || (p.kind === 'series' ? 'series' : 'movie') + ':' + (p.item.id != null ? p.item.id : 't' + p.item.tmdb);
+            playTrailerBehind(keys, 'page ' + at, at, function () {
+                if (page !== p || p.mode === 'episodes') {
+                    return 'moved';
+                }
+                if (preview) {
+                    return 'another plays';
+                }
+                return !file && !playingUrl && !trailer && !choice && !pinOpen && exitChoice === null && !person && !castPick && !strip ?
+                    '' : 'a screen is up';
+            }, function () {
+                p.previewKey = at; // the page now goes with this trailer (previewFits)
+                drawTitle();
+            });
+        }
+
+        // playTrailerBehind(keys, pending, at, why, shown): after the rest, the first of keys
+        // the server can have, played as the preview of at while why() says '' (else why
+        // not); shown() redraws the screen it plays behind. Asked once per pending key.
+        function playTrailerBehind(keys, pending, at, why, shown) {
+            if (previewPending === pending) {
+                return;
+            }
+            previewPending = pending;
+            var done = function () {
+                if (previewPending === pending) {
+                    previewPending = '';
+                }
+            };
+            var tryKey = function (i) {
+                if (why()) {
+                    done();
+                    return;
+                }
+                api.trailerReady(keys[i]).then(function () {
+                    var not = why();
+                    done();
+                    if (not) {
+                        previewLog(keys[i] + ': ready, not played (' + not + ')');
+                        return;
+                    }
+                    preview = { key: at, trailer: keys[i] };
+                    previewLog(keys[i] + ': playing');
+                    ui.hideLoading(); // the start-up loading screen would show through the top
+                    var url = api.trailerUrl(keys[i]);
+                    player.playFile({ url: url, proxy: url }, 0);
+                    shown();
+                }, function (e) {
+                    if (e && e.code === 'server' && i + 1 < keys.length) {
+                        tryKey(i + 1); // this one cannot be fetched (or another fetch runs): the next
+                        return;
+                    }
+                    done();
+                });
+            };
+            deps.setTimeout(function () { tryKey(0); }, PREVIEW_REST_MS);
+        }
+
+        // --- Live previews: a channel, radio or camera card rested on plays behind the top the
+        // same way (a radio: its sound, its picture stays), when the server grants a preview: a
+        // place of the playlist that is free (or a stream another TV plays). It records
+        // nothing and gives way to any TV's viewing (the server's endPreview notice). ---
+
+        var LIVE_PREVIEW_MAX_MS = 3 * 60 * 1000; // an idle home does not hold a provider's place for ever
+
+        // scheduleLivePreview(item): the top shows the channel card item: after a rest, ask for
+        // its preview and play it.
+        function scheduleLivePreview(item) {
+            var ch = byId(item.id);
+            var at = cardKey(item);
+            if (!ch || !api.tune || previewPending === at) {
+                return;
+            }
+            previewPending = at;
+            var seq = previewSeq;
+            var done = function () {
+                if (previewPending === at) {
+                    previewPending = '';
+                }
+            };
+            deps.setTimeout(function () {
+                if (previewWhy(at, seq)) {
+                    done();
+                    return;
+                }
+                api.tune(ch.id, false, 0, true).then(function (r) {
+                    done();
+                    if (!r || r.busy) {
+                        return; // no free place: the picture stays
+                    }
+                    if (previewWhy(at, seq)) {
+                        if (!(preview && preview.live)) {
+                            api.tune(0, false, 0, true).then(null, noop); // granted too late: give it back
+                        }
+                        return;
+                    }
+                    var mine = { key: at, live: true, id: ch.id, picture: !isRadio(ch) };
+                    preview = mine;
+                    ui.hideLoading(); // the start-up loading screen would show through the top
+                    player.play(ch);
+                    drawShelf();
+                    deps.setTimeout(function () {
+                        if (preview === mine) {
+                            stopPreview();
+                        }
+                    }, LIVE_PREVIEW_MAX_MS);
+                }, done);
+            }, PREVIEW_REST_MS);
+        }
+
+        // stopPreview(): the background trailer or channel stops (and any waiting one is
+        // forgotten); the title's picture is back. A channel's place is given back.
+        function stopPreview() {
+            previewSeq++;
+            if (!preview) {
+                return;
+            }
+            var was = preview;
+            preview = null;
+            if (!file && !trailer && !playingUrl) {
+                player.stop(); // else what plays now took the player over
+            }
+            if (was.live) {
+                api.tune(0, false, 0, true).then(null, noop);
+            }
+            if (shelf && shelf.shown) {
+                drawShelf();
+            }
+            if (page && page.mode !== 'episodes') {
+                drawTitle(); // its page's picture is back
+            }
+        }
+
+        // previewFits(): the background trailer or channel may go on: its card is the home's
+        // highlighted one, or its own page is up (OK on the card), with nothing over them.
+        function previewFits() {
+            if (!preview) {
+                return true;
+            }
+            if (choice || pinOpen || exitChoice !== null || person || castPick || trailer || file || playingUrl || strip) {
+                return false;
+            }
+            if (page) {
+                return !preview.live && page.previewKey === preview.key;
+            }
+            var cur = shelf && shelf.shown ? heroItem() : null;
+            return !!cur && cardKey(cur) === preview.key;
+        }
+
+        // previewCheck(): after a key or the pointer, a preview that no longer fits stops.
+        function previewCheck() {
+            if (!previewFits()) {
+                stopPreview();
+            }
+        }
+
+        // keepsPreview(name): the key leaves the preview on: an arrow on the home while its
+        // card is the highlighted one (↓ from the bar onto it; previewCheck stops it once the
+        // card changes), OK on its card (a title's page opens over its trailer; a channel's
+        // stream goes on as the channel), any key on a title's page (what starts playing
+        // stops it).
+        function keepsPreview(name) {
+            if (!preview) {
+                return false;
+            }
+            if (page) {
+                return !preview.live && page.previewKey === preview.key;
+            }
+            var cur = shelf && shelf.shown ? heroItem() : null;
+            if (!cur || cardKey(cur) !== preview.key) {
+                return false;
+            }
+            return name === 'Enter' || /^Arrow(Up|Down|Left|Right)$/.test(name);
+        }
+
+        // closeShelf(): the screen is done (Back on it, a title starts).
+        // castLine(cast): "Com Selena Gomez e Leighton Meester" from the details' cast ("A, B, …").
+        function castLine(cast) {
+            var names = String(cast || '').split(',').map(function (x) { return x.replace(/^\s+|\s+$/g, ''); })
+                .filter(function (x) { return !!x; });
+            if (names.length >= 2) {
+                return t('shelf.with2', { a: names[0], b: names[1] });
+            }
+            return names.length ? t('shelf.with1', { a: names[0] }) : '';
+        }
+
+        function closeShelf() {
+            stopPreview();
+            if (shelf) {
+                shelf = null;
+                shelfSeq++;
+                ui.hideShelf();
+            }
+            closeEmbeddedAbout();
+        }
+
+        // closeEmbeddedAbout(): Sobre in the home goes with the home.
+        function closeEmbeddedAbout() {
+            if (about && about.embedded) {
+                closeAbout();
+            }
+        }
+
+        // hideShelf(): the screen goes from view but keeps its place: a page, an actor, the
+        // cast photos or a trailer opened from it come back to it (keys reach it only while
+        // it shows).
+        function hideShelf(keepPreview) {
+            closeEmbeddedAbout();
+            if (!keepPreview) {
+                stopPreview();
+            }
+            if (shelf && shelf.shown) {
+                shelf.shown = false;
+                ui.hideShelf();
+            }
+        }
+
+        // moveShelf(r, c): the cursor on row r, card c (the pointer), out of the bar.
+        function moveShelf(r, c) {
+            var s = shelf;
+            if (r < 0 || r >= s.rows.length) {
+                return;
+            }
+            s.bar = false;
+            s.moved = true;
+            s.r = r;
+            s.cols[r] = Math.max(0, Math.min(s.rows[r].items.length - 1, c));
+            updateShelfDetails(false);
+            keepPlace();
+            drawShelf();
+        }
+
+        // Keys on the home: ←/→ along a row, ↑/↓ between rows, ↑ on the first row into the
+        // bar (←/→ there change tab, ↓ back); OK plays a channel or opens a title (after the
+        // PIN when it is blocked here), on a tab opens it; Back returns to the menu.
+        function shelfKey(name) {
+            var s = shelf;
+            if (/^[0-9]$/.test(name)) { // a channel number, typed on the home
+                digits.press(name);
+                ui.digits(digits.pending());
+                return;
+            }
+            if (s.tab === 'info' && aboutInHomeKey(name)) {
+                return;
+            }
+            if (name === 'Back' && deps.homeFirst) { // home first: the bar, then leave the app?
+                if (!s.bar) {
+                    s.bar = true;
+                    drawShelf();
+                    return;
+                }
+                exitChoice = 'no';
+                ui.showExit(exitChoice);
+                return;
+            }
+            if (name === 'Back') {
+                closeShelf();
+                if (!(nav && ui.isListOpen())) {
+                    openList();
+                }
+                armIdle();
+                drawList();
+                return;
+            }
+            if (s.loading && !s.bar) {
+                return; // the bar answers while a tab's data comes, the cards once they are there
+            }
+            if (name === 'Enter') {
+                if (s.bar && (s.tab === 'movies' || s.tab === 'series') && catalogFailed[vodKind(s.tab)]) {
+                    showTab(s.tab, s.tab); // the catalog failed: OK asks again
+                } else if (s.bar) {
+                    openTab(s.tab);
+                } else {
+                    openShelfItem(shelfItem());
+                }
+                return;
+            }
+            if (name === 'EnterHold') {
+                if (!s.bar && shelfItem()) {
+                    openCardMenu(shelfItem());
+                }
+                return;
+            }
+            var from = s.tab;
+            var moved = Home.move(s, name);
+            if (moved === 'none') {
+                return;
+            }
+            if (moved === 'tab') {
+                showTab(from, s.tab);
+            }
+            s.moved = true;
+            if (moved === 'moved') {
+                updateShelfDetails(false);
+                keepPlace();
+            }
+            drawShelf();
+        }
+
+        // aboutInHomeKey(name): keys on ⚙ (Sobre under the bar): ↓ or OK from the bar go into
+        // it; there OK checks for a new version, ↓/↑ scroll the notes, ↑ at their top or Back
+        // return to the bar. True when the key was Sobre's.
+        function aboutInHomeKey(name) {
+            var s = shelf;
+            if (s.bar) {
+                if (name === 'ArrowDown' || name === 'Enter') {
+                    s.bar = false;
+                    drawShelf();
+                    return true;
+                }
+                return false;
+            }
+            if (name === 'Back') {
+                s.bar = true; // Back in Sobre: the bar
+                drawShelf();
+            } else if (name === 'Enter') {
+                aboutCheck();
+            } else if (name === 'ArrowDown') {
+                ui.scrollAboutNotes(1);
+            } else if (name === 'ArrowUp' && !ui.scrollAboutNotes(-1)) {
+                s.bar = true; // the notes at their top: the bar
+                drawShelf();
+            }
+            return true;
+        }
+
+        // openTab(tab): OK on a tab of the bar: into its rows; Buscar opens the search box;
+        // Sobre its screen (Back returns to the home).
+        function openTab(tab) {
+            if (tab === 'info') { // Sobre is under the bar: OK goes into it
+                shelf.bar = false;
+                drawShelf();
+                return;
+            }
+            if (tab === 'search') {
+                searching = true;
+                ui.showSearch(query);
+                return;
+            }
+            if (shelf.rows.length) {
+                shelf.bar = false;
+                updateShelfDetails(false);
+                drawShelf();
+            }
+        }
+
+        // cardKey(card): what a card is, to find it again when the home is built anew.
+        function cardKey(card) {
+            return card.channel ? 'c' + card.number : (card.vod || '') + ':' + (card.id != null ? card.id : 't' + card.tmdb);
+        }
+
+        function cardIndex(items, key) {
+            for (var i = 0; i < items.length; i++) {
+                if (cardKey(items[i]) === key) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        var homeReturn = null; // {row, key}: the card the picture was opened from (Back returns to it)
+
+        // --- The channel strip: OK while a channel plays (home first): the current group's
+        // channels over the bottom of the picture; ←/→ choose, ↑/↓ another group, OK tunes,
+        // Back (or 8 s without a key) hides it ---
+
+        var strip = null; // {groups: [name], g, items, at, id}
+        var STRIP_MS = 8000;
+
+        // stripGroups(): the groups of the playing channel's kind, in the list's order.
+        function stripGroups() {
+            var keep = sameKind();
+            var seen = {};
+            var out = [];
+            var list = chs.list();
+            for (var i = 0; i < list.length; i++) {
+                var c = list[i];
+                if (!keep(c) || seen[c.group || '']) {
+                    continue;
+                }
+                seen[c.group || ''] = true;
+                out.push(c.group || '');
+            }
+            return out;
+        }
+
+        function stripItems(group) {
+            var keep = sameKind();
+            return chs.list().filter(function (c) { return keep(c) && (c.group || '') === group; });
+        }
+
+        function openStrip() {
+            var cur = chs.current();
+            var groups = stripGroups();
+            var g = Math.max(0, groups.indexOf(cur ? cur.group || '' : ''));
+            strip = { groups: groups, g: g, items: stripItems(groups[g]), at: 0, id: 0, focus: 'cards', action: 0 };
+            for (var i = 0; i < strip.items.length; i++) {
+                if (cur && strip.items[i].number === cur.number) {
+                    strip.at = i;
+                }
+            }
+            loadEpgNow();
+            drawStrip();
+        }
+
+        function drawStrip() {
+            var s = strip;
+            var id = ++s.id;
+            var start = Math.max(0, Math.min(s.at - 1, s.items.length - SHELF_COLS));
+            var cur = chs.current();
+            var actions = stripActions();
+            if (s.focus === 'actions' && !actions.length) {
+                s.focus = 'cards';
+            }
+            ui.showStrip({ name: groupLabelOf(s.groups[s.g]), start: start, items: s.items.map(function (c, i) {
+                var card = { channel: true, id: c.id, number: c.number, title: c.name, logo: c.logo || '' };
+                nowOn(card);
+                return { title: card.title, image: card.logo, shape: 'logo', sub: card.sub || '', progress: card.progress || 0,
+                    selected: s.focus === 'cards' && i === s.at, mark: cur && cur.number === c.number ? 'play' : '' };
+            }), info: stripInfo(s.items[s.at]), focus: s.focus, hint: t('strip.hint'),
+                actions: actions.map(function (a, i) { return { label: a.label, selected: s.focus === 'actions' && i === s.action }; }) });
+            deps.setTimeout(function () {
+                if (strip === s && s.id === id) {
+                    closeStrip();
+                }
+            }, STRIP_MS);
+            askStripDesc(s, s.items[s.at]);
+        }
+
+        // stripInfo(c): the guide panel over the strip for channel c: its name, number and
+        // quality; the programme on now (times, how far, what it is about once asked); what
+        // comes next.
+        function stripInfo(c) {
+            if (!c) {
+                return null;
+            }
+            var item = findNumber(c.number) || c;
+            var g = epgNow ? epgNow[c.id] : null;
+            var n = g && g.now;
+            var hm = function (u) { var d = new Date(u * 1000); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); };
+            var progress = n && n.stop > n.start ? Math.max(0, Math.min(1, (now() / 1000 - n.start) / (n.stop - n.start))) : 0;
+            return { title: [item.name, t('home.channel', { n: c.number }), item.quality || ''].filter(function (x) { return !!x; }).join(' \u00B7 '),
+                now: n ? hm(n.start) + '\u2013' + hm(n.stop) + '  ' + n.title : '', progress: progress, desc: (n && n.desc) || '',
+                next: g && g.next && g.next.length ? t('home.next', { list: g.next.slice(0, 2).map(function (x) { return hm(x.start) + ' ' + x.title; })
+                    .join(' \u00B7 ') }) : '' };
+        }
+
+        // askStripDesc(s, c): what c's programme on now is about (the quick guide has no
+        // description): its guide, once the cursor rests on it, then the panel again.
+        function askStripDesc(s, c) {
+            var g = c && epgNow ? epgNow[c.id] : null;
+            var n = g && g.now;
+            if (!n || n.desc || n.asked || !api.epg) {
+                return;
+            }
+            deps.setTimeout(function () {
+                if (strip !== s || s.items[s.at] !== c || n.asked) {
+                    return;
+                }
+                n.asked = true;
+                api.epg(c.id).then(function (list) {
+                    var p = (list || []).filter(function (x) { return x.start === n.start; })[0];
+                    if (p && p.desc) {
+                        n.desc = p.desc;
+                        if (strip === s && s.items[s.at] === c) {
+                            drawStrip();
+                        }
+                    }
+                }, noop);
+            }, GUIDE_WAIT_MS);
+        }
+
+        // stripActions(): the buttons over the strip for the highlighted channel (no held OK
+        // needed: the Samsungs cannot hold it): ★ favorite, and its quality when it has several.
+        function stripActions() {
+            var c = strip && strip.items[strip.at];
+            var item = c ? findNumber(c.number) : null;
+            if (!item) {
+                return [];
+            }
+            var out = [{ id: 'fav', label: '\u2605 ' + t(item.favorite ? 'home.favRemove' : 'home.favAdd') }];
+            if (item.copies && item.copies.length > 1) {
+                out.push({ id: 'quality', label: t('home.quality', { q: item.quality || '' }) });
+            }
+            return out;
+        }
+
+        // stripActionKey(name): keys on the strip's buttons: ←/→ choose, OK acts, ↓ or Back
+        // return to the cards.
+        function stripActionKey(name) {
+            var s = strip;
+            var actions = stripActions();
+            if (name === 'ArrowDown' || name === 'Back') {
+                s.focus = 'cards';
+            } else if (name === 'ArrowLeft' || name === 'ArrowRight') {
+                s.action = Math.max(0, Math.min(actions.length - 1, s.action + (name === 'ArrowLeft' ? -1 : 1)));
+            } else if (name === 'Enter') {
+                var a = actions[s.action];
+                var item = findNumber(s.items[s.at].number);
+                if (a && item && a.id === 'fav') {
+                    star({ id: item.id, number: item.number });
+                    forgetTabs();
+                } else if (a && item && a.id === 'quality') {
+                    pickCopy(item); // the one on screen switches; another one plays in that quality
+                    return;
+                }
+            } else if (name !== 'ArrowUp') {
+                closeStrip();
+                key(name);
+                return;
+            }
+            drawStrip();
+        }
+
+        // stripGroup(dir): the strip on the next (1) or previous (-1) group, on its first card
+        // (the previous: its last).
+        function stripGroup(dir) {
+            var s = strip;
+            var g = s.g + dir;
+            if (g < 0 || g >= s.groups.length) {
+                return;
+            }
+            s.g = g;
+            s.items = stripItems(s.groups[g]);
+            s.at = dir < 0 ? Math.max(0, s.items.length - 1) : 0;
+        }
+
+        function groupLabelOf(name) {
+            return name || t('list.otherGroup');
+        }
+
+        function closeStrip() {
+            if (strip) {
+                strip = null;
+                ui.hideStrip();
+            }
+        }
+
+        function stripKey(name) {
+            var s = strip;
+            if (s.focus === 'actions') {
+                stripActionKey(name);
+                return;
+            }
+            if (name === 'Back') {
+                closeStrip();
+            } else if (name === 'ArrowLeft' && s.at === 0) {
+                stripGroup(-1); // the first card: the group before
+                drawStrip();
+            } else if (name === 'ArrowRight' && s.at >= s.items.length - 1) {
+                stripGroup(1); // the last card: the next group
+                drawStrip();
+            } else if (name === 'ArrowLeft' || name === 'ArrowRight') {
+                s.at = Math.max(0, Math.min(s.items.length - 1, s.at + (name === 'ArrowLeft' ? -1 : 1)));
+                drawStrip();
+            } else if (name === 'ArrowUp') {
+                s.focus = 'actions'; // the buttons: ★ favorite, quality
+                s.action = 0;
+                drawStrip();
+            } else if (name === 'ArrowDown') {
+                stripGroup(1);
+                drawStrip();
+            } else if (name === 'EnterHold') {
+                var held = s.items[s.at];
+                if (held) {
+                    openCardMenu({ channel: true, number: held.number, title: held.name });
+                }
+            } else if (name === 'Enter') {
+                var c = s.items[s.at];
+                var cur = chs.current();
+                if (!c || (cur && cur.number === c.number)) {
+                    closeStrip(); // the channel already playing: the strip goes, nothing restarts
+                    return;
+                }
+                if (chs.byNumber(c.number)) {
+                    zapFavorites = false;
+                    playCurrent();
+                }
+                drawStrip();
+                var drawn = s.id; // every key redraws it (a new id): the viewer still using it keeps it
+                deps.setTimeout(function () { // tuned: the strip goes a moment later, as Google TV's
+                    if (strip === s && s.id === drawn) {
+                        closeStrip();
+                    }
+                }, 1500);
+            } else if (name === 'Guide' || name === 'ChannelList') {
+                closeStrip(); // the key that opened it closes it
+            } else { // any other key: the strip goes, the key does what it does
+                closeStrip();
+                key(name);
+            }
+        }
+        var suspendedPlaying = false; // something played when the app went to the background
+
+        // openHome(back): the home on Início over the list (the list stays under it), on the
+        // card back names ({row, key}) when it is still there.
+        function openHome(back, inBar) {
+            closeStrip();
+            if (!(nav && ui.isListOpen())) {
+                var q = query;
+                openList();
+                query = q; // Buscar keeps what was typed
+            }
+            openShelf(back, inBar);
+        }
+
+        // leaveToHome(): Back from the picture (home first): a movie's or episode's place is
+        // saved, the picture stops, the home shows on the card it came from.
+        function leaveToHome() {
+            endFile();
+            forgetFile();
+            tuneSeq++;
+            loadingId++;
+            playingUrl = null;
+            player.stop();
+            ui.hideLoading();
+            tell(0);
+            openHome(homeReturn);
+        }
+
+        // openCardMenu(card): held OK on a card (Google TV's options): ★ favorite (a channel, a
+        // movie, a series) and, for a channel in several copies, its quality.
+        function openCardMenu(card) {
+            var options = [];
+            var ch = card.channel ? findNumber(card.number) : null;
+            var fav = card.channel ? !!(ch && ch.favorite) : !!vodFav(card.vod, card.id);
+            if (card.channel ? !!ch : (card.vod === 'movie' || card.vod === 'series') && card.id != null) {
+                options.push({ id: 'fav', label: t(fav ? 'home.favRemove' : 'home.favAdd') });
+            }
+            if (ch && ch.copies && ch.copies.length > 1) {
+                options.push({ id: 'quality', label: t('home.quality', { q: ch.quality || '' }) });
+            }
+            if (!options.length) {
+                if (card.channel) {
+                    flash(t('msg.noChannel', { n: card.number })); // gone from the list
+                }
+                return;
+            }
+            options.push({ id: 'back', label: t('title.back') });
+            openChoice({ title: card.title, options: options, back: 'back' }, function (id) {
+                if (id === 'fav') {
+                    star(card.channel ? { id: ch.id, number: ch.number } : { id: card.id, vod: card.vod, name: card.title, title: card.title,
+                        logo: card.logo || '', progress: card.progress || 0 });
+                    forgetTabs();
+                    refreshTab(shelf && shelf.tab);
+                } else if (id === 'quality') {
+                    pickCopy(ch);
+                }
+            });
+        }
+
+        // holdable(): a held OK means something here (a card of the home): main.js holds OK
+        // back until it is let go (or held: the card's menu).
+        function holdable() {
+            if (strip && strip.focus === 'cards' && !choice && !pinOpen && exitChoice === null) {
+                return !!strip.items[strip.at]; // a strip card: its menu
+            }
+            return !!(shelf && shelf.shown && !shelf.bar && !page && !pinOpen && !choice && exitChoice === null && !person && !about &&
+                Home.current(shelf));
+        }
+
+        // openShelfItem(item): its page over the screen (Back returns to it): the playlist's,
+        // its info page when the playlist lacks it, after the PIN when it is blocked here.
+        function openShelfItem(item) {
+            if (!item) {
+                return;
+            }
+            var row = shelf.rows[shelf.r];
+            homeReturn = row ? { tab: shelf.tab, row: row.id, key: cardKey(item) } : null;
+            keepPlace();
+            if (item.idleTv) {
+                return; // another TV playing nothing: nothing to join
+            }
+            if (item.actor) { // an actor: their page (Back returns to the home)
+                hideShelf();
+                openPerson(item.id, 'home');
+                return;
+            }
+            if (item.channel) { // a channel: it plays full screen
+                if (!chs.byNumber(item.number)) {
+                    flash(t('msg.noChannel', { n: item.number })); // gone from the list: the home stays
+                    return;
+                }
+                if (preview && preview.live && preview.key === cardKey(item)) {
+                    handOver = preview; // its stream becomes the channel: closeShelf leaves it on
+                    preview = null;
+                }
+                closeShelf();
+                playCurrent();
+                if (nav && ui.isListOpen()) {
+                    closeList();
+                }
+                return;
+            }
+            if (item.locked && item.play) {
+                openPin(item.play, item.title, function () { showShelfItem(item); });
+                return;
+            }
+            showShelfItem(item);
+        }
+
+        function showShelfItem(item) {
+            var back = { shelf: true }; // the home goes once the page draws (openTitle)
+            if (preview && !preview.live && preview.key === cardKey(item)) {
+                back.preview = preview.key; // its background trailer goes on behind the page
+            }
+            var kind = item.vod === 'series' ? 'series' : 'movie';
+            if (item.id == null) {
+                openTitle(kind, infoItem(item.tmdb, item.title, item.year, item.logo, item.number), null, back);
+                return;
+            }
+            openTitle(kind, item, null, back);
+        }
+
+        // byTmdb(row): a row whose details come from TMDB by its id: not in the playlist, or
+        // blocked here (its playlist details are refused until the PIN).
+        function byTmdb(row) {
+            return !!(row && row.tmdb && (row.id == null || row.locked));
+        }
+
         // actorsEmpty(): why Atores has no rows (an i18n key).
         function actorsEmpty() {
             if (actors.failed) {
@@ -1893,6 +3405,7 @@
             api.vodCatalog(kind).then(function (data) {
                 catalogLoading[kind] = false;
                 catalog[kind] = Vod.items(data, kind);
+                refreshTab(kind === 'movie' ? 'movies' : 'series');
                 if (wanted && wanted.kind === kind) { // the title playing: the cursor on it
                     for (var i = 0; i < catalog[kind].length; i++) {
                         if (catalog[kind][i].id === wanted.id) {
@@ -1911,6 +3424,8 @@
                 }
             }, function () {
                 catalogLoading[kind] = false;
+                catalogFailed[kind] = true;
+                refreshTab(kind === 'movie' ? 'movies' : 'series'); // the home's tab says so (OK tries again)
                 if (nav && vodKind(mode) === kind) {
                     flash(t('msg.vodFailed'));
                 }
@@ -1930,7 +3445,8 @@
                 return;
             }
             var kind = mode === 'movies' || cur.vod === 'movie' ? 'movie' : 'series';
-            var key = kind + ' ' + cur.id;
+            var tmdbRow = byTmdb(cur) ? cur : null;
+            var key = tmdbRow ? 'tmdb ' + kind + ' ' + cur.tmdb : kind + ' ' + cur.id;
             var logo = cur.logo || '';
             details = { name: cur.name, image: logo, loading: true, meta: '', synopsis: '', cast: '' };
             var shown = details;
@@ -1955,7 +3471,7 @@
                         shown.loading = false;
                         drawList();
                     }
-                });
+                }, tmdbRow);
             };
             if (immediate) {
                 ask();
@@ -2011,15 +3527,18 @@
             return s ? s[episode] || null : null;
         }
 
-        // loadDetails(kind, id, done, fail): what the guide says about a movie or series
-        // ('movie' | 'series'), asked once and kept.
-        function loadDetails(kind, id, done, fail) {
-            var key = kind + ' ' + id;
+        // loadDetails(kind, id, done, fail, tmdbRow): what the guide says about a movie or
+        // series ('movie' | 'series'), asked once and kept; with tmdbRow ({tmdb, title,
+        // year}), TMDB's details of that title by its id instead.
+        function loadDetails(kind, id, done, fail, tmdbRow) {
+            var key = tmdbRow ? 'tmdb ' + kind + ' ' + tmdbRow.tmdb : kind + ' ' + id;
             if (detailsCache[key]) {
                 done(detailsCache[key]);
                 return;
             }
-            api.vodDetails(kind, id).then(function (d) {
+            var ask = tmdbRow ? (api.tmdbDetails ? api.tmdbDetails(kind, tmdbRow.tmdb, tmdbRow.title, tmdbRow.year) :
+                Promise.reject(new Error('tmdb'))) : api.vodDetails(kind, id);
+            ask.then(function (d) {
                 detailsCache[key] = d || {};
                 done(detailsCache[key]);
             }, fail || noop);
@@ -2030,9 +3549,12 @@
         // openTitle(kind, item, episodeId, back): with episodeId (a series' episode playing),
         // the page opens on its seasons and episodes, on that one. back ({person, closeList}):
         // opened from an actor, Back returns there (as a browser goes back).
+        // An item with info (a title the playlist lacks: {tmdb, title, year}) opens in info
+        // mode: TMDB's details, no playback buttons; when TMDB's answer says the playlist
+        // has it after all, its own page opens instead.
         function openTitle(kind, item, episodeId, back) {
             var seq = ++titleSeq;
-            var ask = kind === 'movie' ? movieAnswer(item) : api.vodSeries(item.id);
+            var ask = item.info ? Promise.resolve(null) : kind === 'movie' ? movieAnswer(item) : api.vodSeries(item.id);
             var from = mode;
             ui.showBusy();
             ask.then(function (answer) {
@@ -2042,7 +3564,20 @@
                 if (seq !== titleSeq || !(nav && ui.isListOpen()) || choice || exitChoice !== null) {
                     return;
                 }
-                var shown = { kind: kind, item: item, from: from, back: back || null, answer: answer, buttons: titleButtons(kind, answer), index: 0,
+                if (!item.title && !item.name && answer && answer.name) {
+                    item.name = answer.name; // opened without a name (the other version): the server's
+                }
+                // The screen it was opened from stays up until the page is there (the old list
+                // under the home must never show while the page is asked).
+                var previewKey = back && back.shelf && back.preview && preview && preview.key === back.preview ? back.preview : '';
+                if (back && back.shelf) {
+                    hideShelf(!!previewKey); // its trailer goes on behind the page
+                }
+                if (back && back.person && person) {
+                    closePerson();
+                }
+                var shown = { kind: kind, item: item, from: from, back: back || null, answer: answer, info: !!item.info, previewKey: previewKey,
+                    buttons: item.info ? [{ id: 'back', label: t('title.back') }] : withFav(titleButtons(kind, answer), kind, item.id), index: 0,
                     view: { name: item.title || item.name, image: item.logo || '', meta: '', synopsis: '', cast: '', loading: true } };
                 page = shown;
                 idleId++; // the list under it stays while the page shows
@@ -2052,9 +3587,19 @@
                     drawTitle();
                 }
                 loadDetails(kind === 'movie' ? 'movie' : 'series', item.id, function (d) {
+                    if (page === shown && item.info && d && d.play && !d.play.locked) {
+                        openTitle(d.play.kind === 'series' ? 'series' : 'movie', { id: d.play.id, number: item.number,
+                            name: item.title || item.name, title: item.title, logo: item.logo }, null, back);
+                        return;
+                    }
                     if (page === shown) {
                         fillDetails(shown.view, d, item.title || item.name, item.logo);
                         addDetailButtons(shown, d);
+                        schedulePagePreview(shown, d); // its trailer behind the page, after a rest
+                        if (item.info && d && d.play && d.play.locked && !shown.unlock) { // blocked here: Assistir asks the PIN
+                            shown.unlock = d.play;
+                            shown.buttons.unshift({ id: 'unlock', label: t('title.play') });
+                        }
                         drawTitle();
                     }
                 }, function () {
@@ -2062,11 +3607,14 @@
                         shown.view.loading = false;
                         drawTitle();
                     }
-                });
+                }, item.info ? item : null);
             }, function () {
                 if (seq === titleSeq) {
                     ui.hideBusy();
                     flash(t('msg.vodFailed'));
+                    if (back && back.shelf && shelf) {
+                        drawShelf();
+                    }
                 }
             });
         }
@@ -2077,15 +3625,17 @@
             p.cast = castOf(d).filter(function (x) { return !!x.id; });
             p.trailers = (d && d.trailers && d.trailers.length) ? d.trailers : d && d.trailer ? [d.trailer] : [];
             var has = function (id) { return p.buttons.some(function (b) { return b.id === id; }); };
+            // before ★ Favoritar and Voltar, which stay last
+            var tail = function () { return p.buttons.length - (has('fav') ? 2 : 1); };
             if (p.trailers.length && !has('trailer')) {
-                p.buttons.splice(p.buttons.length - 1, 0, { id: 'trailer', label: t('title.trailer') });
+                p.buttons.splice(tail(), 0, { id: 'trailer', label: t('title.trailer') });
             }
             p.collection = d && d.collection && d.collection.id ? d.collection : null;
             if (p.collection && !has('collection')) {
-                p.buttons.splice(p.buttons.length - 1, 0, { id: 'collection', label: t('title.collection') });
+                p.buttons.splice(tail(), 0, { id: 'collection', label: t('title.collection') });
             }
             if (p.cast.length && !has('cast')) {
-                p.buttons.splice(p.buttons.length - 1, 0, { id: 'cast', label: t('title.castButton') });
+                p.buttons.splice(tail(), 0, { id: 'cast', label: t('title.castButton') });
             }
         }
 
@@ -2098,7 +3648,8 @@
         var quietFile = false;       // the next file starts under the page (back after a trailer)
 
         function playTrailer(p) {
-            var tr = { keys: p.trailers, i: 0, page: p, mode: 'file', playing: false, channel: !file && !fileBack, back: null };
+            stopPreview(); // the background one gives way to the full-screen trailer
+            var tr = { keys: p.trailers, i: 0, page: p, mode: 'file', playing: false, channel: !file && !fileBack && !!playingUrl, back: null }; // a channel was playing: it comes back
             if (file) { // it comes back where it was once the trailer ends
                 var st = statusOf(file) || file.status;
                 tr.back = { kind: file.kind, item: { id: file.id, number: file.number, name: file.name }, mode: file.mode,
@@ -2265,8 +3816,10 @@
 
         var about = null; // {status}: the Sobre screen is up
 
-        function openAbout() {
-            about = { status: '' };
+        // openAbout(embedded): Sobre: its own screen, or (embedded) under the home's bar on
+        // the ⚙ tab (keys reach it through the home; focus: the cursor left the bar).
+        function openAbout(embedded) {
+            about = { status: '', embedded: !!embedded };
             drawAbout();
             showInfo(); // fresh versions; drawAbout again when they come
             api.infoCounts().then(function (c) {
@@ -2303,7 +3856,9 @@
             add('about.sources', [info.tmdb ? t('about.tmdb') : t('about.guide'), info.subtitles ? t('about.subdl') : '',
                 info.tmdb ? t('about.introdb') : ''] // TheIntroDB is asked by the TMDB id
                 .filter(function (x) { return !!x; }).join(' \u00B7 '));
-            ui.showAbout({ title: 'tvlive', rows: rows, notesTitle: t('about.notes'), notes: aboutNotes(),
+            // focus: Verificar atualização is under the cursor (in the home: once it left the bar).
+            ui.showAbout({ title: 'tvlive', rows: rows, embedded: !!about.embedded,
+                focus: !about.embedded || !!(shelf && !shelf.bar), notesTitle: t('about.notes'), notes: aboutNotes(),
                 qr: info.adminQr || '', hint: t('info.hint'),
                 url: info.adminUrl ? info.adminUrl.replace(/^https?:\/\//, '').replace(/\/$/, '') : '',
                 credit: info.tmdb ? t('info.tmdb') : '', button: t('about.check'), status: about.status });
@@ -2351,38 +3906,54 @@
                 ui.scrollAboutNotes(name === 'ArrowDown' ? 1 : -1);
             } else if (name === 'Back') {
                 closeAbout();
-                armIdle();
-            } else if (name === 'Enter') {
-                if (!deps.offerUpdates || !api.appManifest) {
-                    about.status = t('about.noUpdates');
-                    drawAbout();
+                if (shelf) { // opened from the home's ⚙: back to it
+                    idleId++;
+                    drawShelf();
                     return;
                 }
-                about.status = t('about.checking');
+                armIdle();
+            } else if (name === 'Enter') {
+                aboutCheck();
+            }
+        }
+
+        // aboutCheck(): Sobre's Verificar atualização: a newer interface is offered at once
+        // (over the home when Sobre is in it), else Sobre says the TV is up to date.
+        function aboutCheck() {
+            if (!about) {
+                return;
+            }
+            if (!deps.offerUpdates || !api.appManifest) {
+                about.status = t('about.noUpdates');
                 drawAbout();
-                api.appManifest().then(function (m) {
-                    if (!about) {
-                        return;
-                    }
-                    if (m && newer(m.version, deps.appVersion)) {
+                return;
+            }
+            about.status = t('about.checking');
+            drawAbout();
+            api.appManifest().then(function (m) {
+                if (!about) {
+                    return;
+                }
+                if (m && newer(m.version, deps.appVersion)) {
+                    if (!about.embedded) { // its own screen goes; in the home, the home stays under the offer
                         closeAbout();
                         if (nav && ui.isListOpen()) {
                             closeList();
                         }
-                        updateDeclined = '';
-                        updateOffer = m.version;
-                        offerUpdate(true);
-                        return;
                     }
-                    about.status = t('about.upToDate', { version: deps.appVersion || '' });
+                    updateDeclined = '';
+                    updateOffer = m.version;
+                    offerUpdate(true);
+                    return;
+                }
+                about.status = t('about.upToDate', { version: deps.appVersion || '' });
+                drawAbout();
+            }, function () {
+                if (about) {
+                    about.status = t('about.checkFailed');
                     drawAbout();
-                }, function () {
-                    if (about) {
-                        about.status = t('about.checkFailed');
-                        drawAbout();
-                    }
-                });
-            }
+                }
+            });
         }
 
         // --- An actor's page: who they are, and their films and series, oldest first ---
@@ -2492,21 +4063,24 @@
                 drawActor();
             } else if (name === 'Enter') {
                 var c = p.data.credits[p.at];
-                if (!c || !c.play) {
+                if (!c || (!c.play && !c.tmdbId)) {
                     return;
                 }
-                var back = { person: p, closeList: !(nav && ui.isListOpen()) };
-                closePerson();
-                if (page) {
-                    closeTitle();
+                if (c.play && c.play.locked) { // blocked here: after the PIN
+                    openPin(c.play, c.title, function () { openCredit(p, c); });
+                    return;
                 }
-                if (!(nav && ui.isListOpen())) {
-                    openList();
-                }
-                openTitle(c.play.kind === 'series' ? 'series' : 'movie', { id: c.play.id, number: null, name: c.title, logo: c.poster || '' },
-                    null, back);
+                openCredit(p, c);
             } else if (name === 'Back') {
                 closePerson();
+                if (p.from === 'home' && shelf) { // opened from the home: back to its screen
+                    if (!(nav && ui.isListOpen())) {
+                        openList();
+                    }
+                    idleId++;
+                    drawShelf();
+                    return;
+                }
                 if (p.from === 'pause' && file && file.pauseInfo) {
                     drawPauseInfo(file);
                 } else if (p.ret) {
@@ -2516,6 +4090,32 @@
                     drawList();
                 }
             }
+        }
+
+        // openCredit(p, c): a film or series of an actor's (or a film series') screen: its
+        // page, or its info page when the playlist lacks it; Back returns to the screen.
+        function openCredit(p, c) {
+            var back = { person: p, closeList: !(nav && ui.isListOpen()) }; // the actor stays until the page draws
+            if (page) {
+                closeTitle();
+            }
+            if (!(nav && ui.isListOpen())) {
+                openList();
+            }
+            if (!c.play) { // not in the playlist: its info page (TMDB)
+                openTitle(c.kind === 'series' ? 'series' : 'movie', infoItem(c.tmdbId, c.title, c.year, c.poster, null), null, back);
+                return;
+            }
+            openTitle(c.play.kind === 'series' ? 'series' : 'movie', { id: c.play.id, number: null, name: c.title, logo: c.poster || '' },
+                null, back);
+        }
+
+        // withFav(buttons, kind, id): the page's buttons with ★ Favoritar / Remover dos favoritos
+        // before Voltar (the last): starring needs no held OK (the Samsungs cannot hold it).
+        function withFav(buttons, kind, id) {
+            var at = buttons.length - 1;
+            buttons.splice(at, 0, { id: 'fav', label: t(vodFav(kind, id) ? 'title.favRemove' : 'title.favAdd') });
+            return buttons;
         }
 
         // titleButtons(kind, answer): a movie's (its play answer: continue or watch) or a
@@ -2541,7 +4141,12 @@
                 var watched = rows.some(function (r) { return r.progress > 0; });
                 buttons.push({ id: 'play', label: t(watched ? 'title.continueEp' : 'title.playEp', { s: rows[at].season, e: rows[at].episode }) });
             }
-            buttons.push({ id: 'episodes', label: t('title.episodes') }, back);
+            buttons.push({ id: 'episodes', label: t('title.episodes') });
+            var other = answer && answer.versions && answer.versions[0];
+            if (other) { // the series in its other version (dubbed ↔ [L]): that one's page
+                buttons.push({ id: 'version', label: t(other.subtitled ? 'title.versionSubtitled' : 'title.versionDubbed') });
+            }
+            buttons.push(back);
             return buttons;
         }
 
@@ -2556,7 +4161,8 @@
             }
             var v = page.view;
             ui.showTitle({ name: v.name, meta: v.meta, synopsis: v.synopsis, cast: v.cast, image: v.image, loading: v.loading,
-                backdrop: v.backdrop || '', buttons: labels }, page.index);
+                backdrop: v.backdrop || '', buttons: labels,
+                preview: !!(preview && page.previewKey && page.previewKey === preview.key) }, page.index); // the trailer behind the page
         }
 
         // closeTitle(): the page goes (the list under it stays as it is).
@@ -2597,6 +4203,15 @@
 
         function pickTitle(id) {
             var p = page;
+            if (id === 'unlock') { // an info page of a title blocked here: its own page after the PIN
+                var play = p.unlock;
+                openPin(play, p.view.name, function () {
+                    closeTitle();
+                    openTitle(play.kind === 'series' ? 'series' : 'movie', { id: play.id, number: p.item.number,
+                        name: p.item.title || p.item.name, title: p.item.title, logo: p.item.logo }, null, p.back);
+                });
+                return;
+            }
             if (p.kind === 'series' && id === 'episodes') {
                 openEpisodes(p, playingTitle(p) ? file.id : undefined); // on the episode playing
                 return;
@@ -2610,6 +4225,26 @@
                 pickCast(p);
                 return;
             }
+            if (id === 'version' && p.answer && p.answer.versions && p.answer.versions[0]) {
+                // the other version's page in this one's place (this one stays until it draws);
+                // Back goes where this page's Back went
+                var v = p.answer.versions[0];
+                openTitle('series', { id: v.id, number: p.item.number, name: '', logo: p.item.logo || '' }, null, p.back); // named by its answer
+                return;
+            }
+            if (id === 'fav') { // the page stays; its label turns, the home's Favoritos follows
+                p.favChanged = true;
+                star({ id: p.item.id, vod: p.kind, name: p.item.title || p.item.name, title: p.view.name, logo: p.item.logo || '',
+                    progress: p.item.progress || 0 });
+                forgetTabs();
+                for (var b = 0; b < p.buttons.length; b++) {
+                    if (p.buttons[b].id === 'fav') {
+                        p.buttons[b].label = t(vodFav(p.kind, p.item.id) ? 'title.favRemove' : 'title.favAdd');
+                    }
+                }
+                drawTitle();
+                return;
+            }
             if (id === 'quality') {
                 pickFilmCopy(p);
                 return;
@@ -2621,6 +4256,28 @@
             if (id === 'collection') {
                 closeTitle();
                 openCollection(p.collection.id, p);
+                return;
+            }
+            if (id === 'back' && p.back && p.back.file) { // from a paused episode's details: back to it
+                closeTitle();
+                if (nav && ui.isListOpen()) {
+                    closeList();
+                }
+                showBar();
+                return;
+            }
+            if (id === 'back' && p.back && p.back.shelf) { // opened from Em alta: back to its screen
+                closeTitle();
+                if (shelf) {
+                    if (!(nav && ui.isListOpen())) {
+                        openList();
+                    }
+                    idleId++;
+                    if (p.favChanged) {
+                        refreshTab(shelf.tab); // Favoritos (and the tabs) with the page's ★
+                    }
+                    drawShelf();
+                }
                 return;
             }
             if (id === 'back' && p.back) { // opened from an actor: back to the actor
@@ -2686,7 +4343,8 @@
 
         // copyLabel(c): "4K HDR · Dublado", "HD · Legendado".
         function copyLabel(c) {
-            return (c.uhd ? '4K' : 'HD') + (c.hdr ? ' HDR' : '') + ' \u00B7 ' + t(c.subtitled ? 'copy.subtitled' : 'copy.dubbed');
+            return (c.uhd ? '4K' : 'HD') + (c.hdr ? ' HDR' : '') + ' \u00B7 ' + t(c.subtitled ? 'copy.subtitled' : 'copy.dubbed') +
+                (c.older ? ' ' + t('copy.older') : ''); // an earlier upload of this kind (or a remake sharing the name)
         }
 
         // copyItem(item, answer): what plays: the copy, keeping the film's row and copies.
@@ -2768,6 +4426,7 @@
         // starts it (go2rtc takes seconds); backTo(page): when it cannot start, the list
         // comes back on the title.
         function leaveForFile(p) {
+            closeShelf(); // a title starts: Em alta is done
             hidePauseInfo(); // a new title starts: the paused one's details do not come back with the list closing
             dismissList();
             ui.showLoading({ number: '', name: p.item.name });
@@ -2777,9 +4436,19 @@
             return function () {
                 ui.hideLoading();
                 if (!file) {
-                    openListOn(p.from, p.item.number);
+                    backToBrowse(p.from, p.item.number);
                 }
             };
+        }
+
+        // backToBrowse(from, number): where a title that did not start goes back to: the home
+        // (home first: never a screen with nothing on it), else the list it came from.
+        function backToBrowse(from, number) {
+            if (deps.homeFirst) {
+                openHome(homeReturn);
+                return;
+            }
+            openListOn(from, number);
         }
 
         // --- A series' episodes on its page: seasons on the left, episodes on the right ---
@@ -2951,8 +4620,108 @@
             });
         }
 
+        // --- The admin PIN: a title blocked on this TV, reached from Em alta, an actor or a
+        // film series, plays after the account's PIN (the server checks it and keeps the
+        // title open for this TV until playback stops) ---
+
+        // openPin(play, name, then): asks the PIN for play ({kind, id}); then() once right.
+        function openPin(play, name, then) {
+            idleId++; // the list under the dialog stays
+            pinOpen = { play: play, name: name || '', digits: '', at: 0, error: '', busy: false, then: then };
+            drawPin();
+        }
+
+        function drawPin() {
+            var p = pinOpen;
+            ui.showPin({ title: t('pin.title'), name: p.name, filled: p.digits.length, pad: PIN_PAD, at: p.at, error: p.error });
+        }
+
+        function closePin() {
+            pinOpen = null;
+            ui.hidePin();
+        }
+
+        // Keys in the PIN dialog: digits type (the remote's number keys, or ←/→ and OK on the
+        // pad; ⌫ erases), Back cancels.
+        function pinKey(name) {
+            var p = pinOpen;
+            if (name === 'Back') {
+                closePin();
+                armIdle();
+                return;
+            }
+            if (p.busy) {
+                return;
+            }
+            if (/^[0-9]$/.test(name)) {
+                pinType(name);
+            } else if (name === 'ArrowLeft' || name === 'ArrowRight') {
+                p.at = (p.at + (name === 'ArrowLeft' ? PIN_PAD.length - 1 : 1)) % PIN_PAD.length;
+                drawPin();
+            } else if (name === 'Enter') {
+                if (p.at === PIN_PAD.length - 1) {
+                    p.digits = p.digits.slice(0, -1);
+                    drawPin();
+                } else {
+                    pinType(PIN_PAD[p.at]);
+                }
+            }
+        }
+
+        // pinType(d): one more digit; the fourth sends the PIN.
+        function pinType(d) {
+            var p = pinOpen;
+            p.digits += d;
+            p.error = '';
+            if (p.digits.length < 4) {
+                drawPin();
+                return;
+            }
+            p.busy = true;
+            drawPin();
+            api.unlock(p.play.kind, p.play.id, p.digits).then(function (r) {
+                if (pinOpen !== p) {
+                    return;
+                }
+                p.busy = false;
+                if (r && r.ok) {
+                    pinTitle = { kind: p.play.kind, id: p.play.id };
+                    closePin();
+                    p.then();
+                    return;
+                }
+                p.digits = '';
+                p.error = r && r.wait ? t('pin.wait', { m: Math.ceil(r.wait / 60) }) : t('pin.wrong', { n: (r && r.left) || 0 });
+                drawPin();
+            }, function () {
+                if (pinOpen !== p) {
+                    return;
+                }
+                p.busy = false;
+                p.digits = '';
+                p.error = t('pin.failed');
+                drawPin();
+            });
+        }
+
+        // infoItem(tmdb, title, year, logo, number): a title the playlist lacks, for
+        // openTitle's info mode.
+        function infoItem(tmdb, title, year, logo, number) {
+            return { id: null, info: true, tmdb: tmdb, title: title, year: year || 0, name: title, logo: logo || '', number: number };
+        }
+
         // OK on a catalog row: a movie or a series shows its page; an episode plays.
         function vodPick(item) {
+            if (item.tmdb && item.id == null) { // Em alta: a title the playlist lacks
+                openTitle(item.vod === 'series' ? 'series' : 'movie', infoItem(item.tmdb, item.title, item.year, item.logo, item.number));
+                return;
+            }
+            if (item.locked && item.play) { // Em alta: blocked here, it plays after the PIN
+                openPin(item.play, item.title || item.name, function () {
+                    openTitle(item.vod === 'series' ? 'series' : 'movie', item);
+                });
+                return;
+            }
             var kind = item.vod === 'movie' || mode === 'movies' ? 'movie' : item.vod === 'episode' || mode === 'episodes' ? 'episode' : null;
             if (file && kind === 'episode' && file.kind === 'episode' && item.id === file.id) {
                 dismissList(); // the episode playing (in its series' list): back to it
@@ -3101,6 +4870,8 @@
         // next episode), which continues where it stopped.
         // startFile(…, failed): failed() runs when it cannot start (Assistir: back to the list).
         function startFile(kind, item, from, auto, failed) {
+            closeShelf(); // a title starts: Em alta is done
+            closeStrip();
             hidePauseInfo(); // another title starts: the paused one's details go
             api.vodPlay(kind, item.id).then(function (info) {
                 var resume = Vod.resumable(info.position, info.duration);
@@ -3122,7 +4893,7 @@
                     } else if (failed) {
                         failed(); // cancelled: back where it was asked from
                     } else {
-                        openListOn(from, item.number);
+                        backToBrowse(from, item.number);
                     }
                 });
             }, function () {
@@ -3152,7 +4923,7 @@
                         if (id === 'force') {
                             beginFile(kind, item, info, at, from, true, failed);
                         } else {
-                            openListOn(from, item.number);
+                            backToBrowse(from, item.number);
                         }
                     });
                     return;
@@ -3198,7 +4969,10 @@
             file = { kind: kind, id: item.id, film: item.film || item.id, copies: item.copies || null, name: info.name || item.name,
                 next: info.next || 0, info: info, mode: from,
                 number: item.number, status: { position: at, duration: how.duration || info.duration || 0 }, paused: false,
-                shared: how.mode === 'shared', base: at };
+                shared: how.mode === 'shared', base: at,
+                // Direct files: where it should start, until it is there (a TV that dropped the
+                // jump plays from 0, and its first save would lose the place for every TV).
+                resumeAt: how.mode === 'shared' ? 0 : at, resumeTried: false };
             if (kind === 'episode') { // its series, for the details over the paused picture
                 var listed = from === 'episodes' && episodes ? episodes.series : null;
                 file.series = info.series || (listed ? listed.id : 0);
@@ -3249,10 +5023,34 @@
             var st = final || statusOf(f) || {};
             var pos = st.position || f.status.position;
             var dur = st.duration || f.status.duration;
-            if (pos > 0) {
+            if (pos > 0 && !(f.resumeAt && pos < f.resumeAt - RESUME_NEAR_S)) { // short of where it resumed: the old place stays
                 api.vodProgress(f.kind, f.id, pos, dur).then(null, noop);
             }
             return f;
+        }
+
+        // resumeMissed(f, st): f should have started further on (resumed) and is not there:
+        // its place is not saved; the first time, the file jumps there once more and the Logs
+        // page hears of it. Once there, every place counts.
+        var RESUME_NEAR_S = 30;
+        function resumeMissed(f, st) {
+            if (!f.resumeAt) {
+                return false;
+            }
+            if (st.position >= f.resumeAt - RESUME_NEAR_S) {
+                f.resumeAt = 0;
+                return false;
+            }
+            if (!f.resumeTried && st.position > 0) {
+                f.resumeTried = true;
+                api.log('resume missed on ' + f.kind + ' ' + f.name + ': asked ' + Math.round(f.resumeAt) + ' s, at ' +
+                    Math.round(st.position) + ' s', 'warn').then(null, noop);
+                var moved = player.fileSeekBy(f.resumeAt - st.position);
+                if (moved) {
+                    f.status = moved;
+                }
+            }
+            return true;
         }
 
         function progressLoop(id) {
@@ -3265,7 +5063,7 @@
                     player.pauseStream();
                 }
                 var st = statusOf(file);
-                if (st && st.position > 0) {
+                if (st && st.position > 0 && !resumeMissed(file, st)) {
                     file.status = st;
                     api.vodProgress(file.kind, file.id, st.position, st.duration).then(null, noop);
                 }
@@ -3344,6 +5142,7 @@
                 return;
             }
             if (!file.shared) {
+                file.resumeAt = 0; // the viewer moves it: wherever it goes counts
                 var st = player.fileSeekBy(delta);
                 if (st) {
                     file.status = st;
@@ -3406,7 +5205,8 @@
                 f.subs.langs = (r.langs || []).filter(function (l) { return SUB_LANGS.indexOf(l) >= 0; });
                 var wanted = '';
                 try { wanted = deps.storage.getItem(SUB_KEY) || ''; } catch (e) { /* none */ }
-                if (wanted && f.subs.langs.indexOf(wanted) >= 0) {
+                // A subtitled file ("[L]": its subtitles are in the picture) keeps ours off unless asked.
+                if (wanted && f.subs.langs.indexOf(wanted) >= 0 && !(f.info && f.info.subtitled)) {
                     useSubtitle(f, wanted, false);
                 }
             }, noop);
@@ -3600,6 +5400,7 @@
                 moveSharedTo(target);
                 return;
             }
+            file.resumeAt = 0; // the viewer (or a skip button) moves it: wherever it goes counts
             var st = statusOf(file) || file.status;
             var moved = player.fileSeekBy(target - st.position);
             if (moved) {
@@ -3764,6 +5565,10 @@
             }
             if (name === 'Play' || name === 'Pause') {
                 pauseFile(name === 'Pause');
+                return true;
+            }
+            if (deps.homeFirst && (name === 'Guide' || name === 'ChannelList')) {
+                showBar(); // home first: no list over the movie: where it is
                 return true;
             }
             if (name === 'Back' || name === 'Guide' || name === 'ChannelList') {
@@ -4040,7 +5845,8 @@
                 hideBar();
                 openList();
             }
-            openTitle('series', { id: f.series, number: null, name: f.seriesName || f.name }, f.id);
+            // Home first: Back from the episodes returns to the episode, never to the list.
+            openTitle('series', { id: f.series, number: null, name: f.seriesName || f.name }, f.id, deps.homeFirst ? { file: true } : undefined);
         }
 
         function drawPauseInfo(f) {
@@ -4108,6 +5914,10 @@
         // The file reached its end: saved as watched; an episode goes on to the next one,
         // else its list shows.
         function fileEnded() {
+            if (preview) {
+                stopPreview(); // the background trailer ended: the picture is back
+                return;
+            }
             if (trailer && trailer.mode === 'file') {
                 stopTrailer();
                 return;
@@ -4135,12 +5945,29 @@
             tell(0);
             fileBack = true;
             var where = fileMenu(f);
-            openListOn(where.mode, where.number);
+            // A title the PIN opened: the unlock ended with it (the server refuses its page
+            // now), so no page: the list (the home, home first) stays.
+            var unlocked = pinTitle && (f.kind === 'movie' ? pinTitle.kind === 'movie' && (pinTitle.id === f.id || pinTitle.id === f.film) :
+                pinTitle.kind === 'series' && pinTitle.id === f.series);
+            pinTitle = null;
+            var back = null;
+            if (deps.homeFirst) { // home first: its page over the home, Back returns to the home
+                openHome(homeReturn);
+                if (unlocked) {
+                    return;
+                }
+                back = { shelf: true }; // the home stays until the page draws
+            } else {
+                openListOn(where.mode, where.number);
+                if (unlocked) {
+                    return;
+                }
+            }
             // Its page over the list, as if picked there: watch it again, another episode…
             if (f.kind === 'movie') {
-                openTitle('movie', { id: f.film || f.id, number: where.number, name: f.name });
+                openTitle('movie', { id: f.film || f.id, number: where.number, name: f.name }, null, back);
             } else if (f.series) {
-                openTitle('series', { id: f.series, number: where.number, name: f.seriesName || '' });
+                openTitle('series', { id: f.series, number: where.number, name: f.seriesName || '' }, null, back);
             }
         }
 
@@ -4300,6 +6127,9 @@
         }
 
         function key(name) {
+            if (preview && !keepsPreview(name)) {
+                stopPreview(); // the viewer acts: the background trailer goes
+            }
             // Back twice in a row: the second press comes soon after a Back that opened the
             // menu, with no other key between.
             backTwice = name === 'Back' && backOpenedAt !== null && now() - backOpenedAt < BACK_TWICE_MS;
@@ -4312,6 +6142,10 @@
             }
             if (choice) {
                 choiceKey(name);
+                return;
+            }
+            if (pinOpen) {
+                pinKey(name);
                 return;
             }
             if (exitChoice !== null) {
@@ -4328,7 +6162,7 @@
                 mediaKey(name);
                 return;
             }
-            if (about) {
+            if (about && !about.embedded) {
                 aboutKey(name);
                 return;
             }
@@ -4342,6 +6176,23 @@
             }
             if (page) {
                 titleKey(name);
+                return;
+            }
+            if (shelf && shelf.shown) {
+                shelfKey(name);
+                return;
+            }
+            if (strip) {
+                stripKey(name);
+                return;
+            }
+            if (deps.homeFirst && !file && playingUrl && !(nav && ui.isListOpen()) &&
+                (name === 'Enter' || name === 'Guide' || name === 'ChannelList')) {
+                openStrip(); // home first: the channel strip, not the old list
+                return;
+            }
+            if (deps.homeFirst && name === 'Back' && !(nav && ui.isListOpen()) && (file || playingUrl) && !(file && file.pauseInfo)) {
+                leaveToHome(); // home first: Back from the picture stops it and returns to the home
                 return;
             }
             if (file && !(nav && ui.isListOpen()) && fileKey(name)) {
@@ -4373,6 +6224,14 @@
                 if (name === 'ArrowRight' ? chs.nextGroup(sameKind()) : chs.prevGroup(sameKind())) {
                     playCurrent();
                 }
+            } else if (name === 'Enter' && deps.homeFirst) {
+                if (chs.current()) {
+                    openStrip(); // a channel still coming: its strip, as once it plays
+                } else {
+                    openHome(homeReturn);
+                }
+            } else if (name === 'Back' && deps.homeFirst) {
+                leaveToHome(); // nothing shows yet (a channel still coming): the home, never the old list
             } else if (name === 'Enter') {
                 openList();
             } else if (name === 'Back') {
@@ -4385,6 +6244,11 @@
         }
 
         function playerError(what) {
+            if (preview) {
+                previewLog((preview.live ? 'channel ' + preview.id : preview.trailer) + ': player error ' + what);
+                stopPreview();
+                return;
+            }
             if (trailer) {
                 trailerFailed();
                 return;
@@ -4431,8 +6295,28 @@
                     pair();
                 }
             },
-            key: key,
-            point: point,
+            key: function (name) {
+                key(name);
+                previewCheck();
+            },
+            holdable: holdable,
+            // touchMode(): how a finger's drag reads (the web player on a phone): 'arrows'
+            // with a screen up (the home, a page, an actor, the strip, a dialog), else
+            // 'video' (only the picture: a vertical swipe changes channel).
+            touchMode: function () {
+                var screenUp = (shelf && shelf.shown) || page || person || about || castPick || strip || choice || pinOpen ||
+                    exitChoice !== null || (nav && ui.isListOpen() && !deps.homeFirst);
+                return screenUp ? 'arrows' : 'video';
+            },
+            // backUseful(): the web player shows its Back button: anything but the home itself
+            // (a page, an actor, a picture playing, the strip, a dialog).
+            backUseful: function () {
+                return !!chs && !(shelf && shelf.shown && !choice && !pinOpen && exitChoice === null);
+            },
+            point: function (target, index, click) {
+                point(target, index, click);
+                previewCheck();
+            },
             wheel: wheel,
             searchInput: searchInput,
             searchDone: searchDone,
@@ -4441,6 +6325,10 @@
             playerError: playerError,
             // The player shows the first frame: drop the loading screen.
             playerStarted: function () {
+                if (preview) {
+                    preview.started = true; // OK on a live one keeps its picture (playCurrent)
+                    return; // the background trailer or channel: nothing else to do
+                }
                 channelStarted = true;
                 ui.hideLoading();
                 if (trailer && trailer.mode === 'file') {
@@ -4456,6 +6344,8 @@
             openSubtitles: function () { openSubtitles(); },
             // The app went to the background (another app, input change): free the decoder.
             suspend: function () {
+                stopPreview();
+                suspendedPlaying = !!(file || playingUrl);
                 endFile();
                 tuneSeq++;
                 player.stop();
@@ -4464,6 +6354,9 @@
                 }
             },
             resume: function () {
+                if ((shelf && shelf.shown) || (deps.homeFirst && !suspendedPlaying)) {
+                    return; // the home (or a page over it) was on screen: nothing plays
+                }
                 if (!resumeFile()) {
                     playCurrent();
                 }

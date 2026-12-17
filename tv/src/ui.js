@@ -98,7 +98,7 @@
             }
         }
 
-        var MENU_LABELS = { search: 'menu.search', favorites: 'menu.favorites', recent: 'menu.recent', news: 'menu.news', cameras: 'menu.cameras', radios: 'menu.radios', movies: 'menu.movies', series: 'menu.series', actors: 'menu.actors', info: 'menu.info', tvs: 'menu.tvs',
+        var MENU_LABELS = { search: 'menu.search', favorites: 'menu.favorites', recent: 'menu.recent', news: 'menu.news', trending: 'menu.trending', cameras: 'menu.cameras', radios: 'menu.radios', movies: 'menu.movies', series: 'menu.series', actors: 'menu.actors', info: 'menu.info', tvs: 'menu.tvs',
             guide: 'menu.guide', all: 'menu.all' };
 
         function groupLabel(name) { return name || t('list.otherGroup'); }
@@ -140,6 +140,83 @@
             li.childNodes[7].firstChild.style.width = Math.round(Math.min(1, row.progress || 0) * 100) + '%';
         }
 
+        // Em alta's sizes on screen (ui.css): a row with its name, and a poster with its gap.
+        var SHELF_ROW_PX = 260;
+        var SHELF_POSTER_PX = 344;
+
+        // slide(node, transform): moves node (the older TVs' WebKit needs its prefix).
+        function slide(node, transform) {
+            node.style.webkitTransform = transform;
+            node.style.transform = transform;
+        }
+
+        // drawBar(bar): the home's tabs (the selected one white; focus: the cursor is in the
+        // bar), Sobre as ⚙, the clock at the right.
+        function drawBar(bar) {
+            show(el('home-bar'), !!(bar.tabs && bar.tabs.length));
+            fill(el('home-tabs'), bar.tabs || [], function (li, tab) {
+                li.textContent = tab.label; // Sobre in words: some TVs' fonts have no ⚙ (it showed as □)
+                li.className = [tab.selected ? 'selected' : '', tab.selected && bar.focus ? 'focus' : '', tab.icon ? 'icon' : '']
+                    .filter(function (x) { return !!x; }).join(' ');
+            });
+            text(el('home-clock'), bar.clock || '');
+        }
+
+        // A row of Em alta: its name over its posters, slid to the first one on screen.
+        function drawShelfRow(li, row) {
+            li.className = row.selected ? 'selected' : '';
+            if (!li.firstChild) {
+                var name = doc.createElement('div');
+                name.className = 'name';
+                li.appendChild(name);
+                var posters = doc.createElement('ul');
+                posters.className = 'shelf-posters';
+                li.appendChild(posters);
+            }
+            li.childNodes[0].textContent = row.name;
+            fill(li.childNodes[1], row.items || [], drawPoster);
+            // Only the cards near the cursor are drawn: the first one sits where it belongs.
+            li.childNodes[1].style.paddingLeft = (row.first || 0) * SHELF_POSTER_PX + 'px';
+            slide(li.childNodes[1], 'translateX(-' + (row.start || 0) * SHELF_POSTER_PX + 'px)');
+        }
+
+        // A card of Em alta: the title's backdrop (tall: its poster inside the card; a plain card
+        // without either), ▶ (the playlist has it) or PIN (blocked here), the title over its foot.
+        function drawPoster(li, item) {
+            var shape = { logo: 'logo', tall: 'poster-card', wide: 'wide', round: 'round' }[item.shape] || '';
+            li.className = [item.selected ? 'selected' : '', shape, item.tall ? 'tall' : ''].filter(function (x) { return !!x; }).join(' ');
+            if (!li.firstChild) {
+                var img = doc.createElement('img');
+                img.className = 'poster';
+                img.onerror = function () { this.style.visibility = 'hidden'; }; // a broken picture: the plain card and its title
+                li.appendChild(img);
+                var parts = ['mark', 'title', 'sub', 'progress'];
+                for (var i = 0; i < parts.length; i++) {
+                    var span = doc.createElement('span');
+                    span.className = parts[i];
+                    li.appendChild(span);
+                }
+                li.childNodes[4].appendChild(doc.createElement('span')); // the watched part
+            }
+            li.childNodes[3].textContent = item.sub || '';
+            li.childNodes[4].style.display = item.progress > 0 ? '' : 'none';
+            li.childNodes[4].firstChild.style.width = Math.round(Math.min(1, item.progress || 0) * 100) + '%';
+            var img2 = li.childNodes[0];
+            if (!item.image) {
+                img2.removeAttribute('src');
+                img2.style.visibility = 'hidden';
+            } else if (item.lazy && img2.getAttribute('src') !== item.image) {
+                img2.style.visibility = 'hidden'; // far away: loaded once it comes close
+            } else {
+                if (img2.getAttribute('src') !== item.image) {
+                    img2.setAttribute('src', item.image);
+                }
+                img2.style.visibility = 'visible';
+            }
+            li.childNodes[1].textContent = item.mark === 'play' ? '\u25B6' : item.mark === 'lock' ? 'PIN' : '';
+            li.childNodes[2].textContent = item.title;
+        }
+
         // An actor on the pause screen: round photo (its place kept when none), name, role.
         // scrollNotes(dir): Sobre's notes NOTES_STEP further down (1) or up (-1), within
         // them; 0 only redraws the ▲ ▼ marks (more that way).
@@ -147,9 +224,11 @@
         function scrollNotes(dir) {
             var box = el('about-notes-box');
             var end = Math.max(0, (box.scrollHeight || 0) - (box.clientHeight || 0));
-            box.scrollTop = Math.max(0, Math.min(end, (box.scrollTop || 0) + dir * NOTES_STEP));
+            var before = box.scrollTop || 0;
+            box.scrollTop = Math.max(0, Math.min(end, before + dir * NOTES_STEP));
             el('about-notes-up').style.visibility = box.scrollTop > 0 ? 'visible' : 'hidden';
             el('about-notes-down').style.visibility = box.scrollTop < end ? 'visible' : 'hidden';
+            return box.scrollTop !== before;
         }
 
         function drawPerson(li, p) {
@@ -479,16 +558,124 @@
                 show(el('choice'), true);
             },
             hideChoice: function () { show(el('choice'), false); },
+            // showPin({title, name, filled, pad: [label], at, error}): the admin PIN dialog: a
+            // dot per digit (● typed, ○ to go), the on-screen pad with its cursor, the error.
+            showPin: function (v) {
+                text(el('pin-title'), v.title);
+                text(el('pin-name'), v.name || '');
+                var dots = [];
+                for (var i = 0; i < 4; i++) {
+                    dots.push(i < v.filled ? '\u25CF' : '\u25CB');
+                }
+                text(el('pin-dots'), dots.join(' '));
+                var keys = [];
+                for (var k = 0; k < v.pad.length; k++) {
+                    keys.push({ label: v.pad[k], selected: k === v.at });
+                }
+                fill(el('pin-pad'), keys, function (li, key) {
+                    li.textContent = key.label;
+                    li.className = key.selected ? 'selected' : '';
+                });
+                text(el('pin-error'), v.error || '');
+                show(el('pin'), true);
+            },
+            hidePin: function () { show(el('pin'), false); },
+            // showShelf({title, loading, message, details: {name, meta, synopsis, backdrop},
+            // rows: [{name, selected, start, items: [{title, poster, mark: 'play'|'lock'|'',
+            // selected, lazy}]}], top}): Em alta's screen, every row slid up to row top and
+            // each row left to its poster start (ui.css animates the slides).
+            showShelf: function (v) {
+                var d = v.details || {};
+                text(el('shelf-title'), v.title || '');
+                el('shelf-title').style.visibility = v.title ? 'visible' : 'hidden'; // the home: its bar instead
+                text(el('shelf-name'), d.name || '');
+                text(el('shelf-meta'), d.meta || '');
+                text(el('shelf-synopsis'), d.loading ? t('epg.loading') : d.synopsis || '');
+                text(el('shelf-people'), d.people || '');
+                text(el('shelf-after'), d.after || ''); // a channel: what comes next, under its programme
+                var back = el('shelf-backdrop');
+                if (!d.backdrop) {
+                    back.removeAttribute('src');
+                    back.style.visibility = 'hidden';
+                } else {
+                    if (back.getAttribute('src') !== d.backdrop) {
+                        back.setAttribute('src', d.backdrop);
+                    }
+                    // A trailer or channel playing behind the top (preview): the picture
+                    // steps aside here (its own style beats the stylesheet's).
+                    back.style.visibility = v.preview ? 'hidden' : 'visible';
+                }
+                // A channel has no picture: its logo, large, on the right.
+                var logo = el('shelf-logo');
+                if (!d.backdrop && d.logo) {
+                    if (logo.getAttribute('src') !== d.logo) {
+                        logo.setAttribute('src', d.logo);
+                    }
+                    show(logo, true);
+                    logo.style.visibility = v.preview ? 'hidden' : 'visible';
+                } else {
+                    show(logo, false);
+                }
+                var message = v.loading ? t('list.loading') : v.message || '';
+                text(el('shelf-message'), message);
+                show(el('shelf-message'), !!message);
+                var rows = el('shelf-rows');
+                fill(rows, v.rows || [], drawShelfRow);
+                slide(rows, 'translateY(-' + (v.top || 0) * SHELF_ROW_PX + 'px)');
+                show(el('shelf'), true);
+            },
+            hideShelf: function () { show(el('shelf'), false); },
+            // showHome(view): the home: the bar ({tabs: [{id, label, selected, icon}], focus,
+            // clock}) over Em alta's screen (showShelf's view).
+            showHome: function (v) {
+                drawBar(v.bar || { tabs: [] });
+                // Atores: no top area; ⚙: Sobre under the bar (the home keeps only its bar).
+                el('shelf').className = [v.compact ? 'compact' : v.about ? 'about' : '', v.preview ? 'preview' : '']
+                    .filter(function (x) { return !!x; }).join(' '); // preview: a trailer plays behind the top
+                this.showShelf(v);
+            },
+            hideHome: function () { show(el('shelf'), false); },
+            // showStrip({name, start, items: [card]}): the channel strip over the picture: the
+            // group's name over its channel cards (as the home's), slid to start.
+            showStrip: function (v) {
+                // The guide panel of the highlighted channel, and its buttons (★, quality).
+                var info = v.info || {};
+                text(el('strip-title'), info.title || '');
+                text(el('strip-now'), info.now || '');
+                show(el('strip-progress'), !!info.now);
+                var bar = el('strip-progress');
+                if (!bar.firstChild) {
+                    bar.appendChild(doc.createElement('span'));
+                }
+                bar.firstChild.style.width = Math.round(Math.min(1, info.progress || 0) * 100) + '%';
+                text(el('strip-desc'), info.desc || '');
+                text(el('strip-next'), info.next || '');
+                fill(el('strip-actions'), v.actions || [], function (li, a) {
+                    li.textContent = a.label;
+                    li.className = a.selected ? 'selected' : '';
+                });
+                text(el('strip-hint'), v.hint || '');
+                show(el('strip-hint'), v.focus !== 'actions' && !!(v.actions && v.actions.length));
+                text(el('strip-name'), v.name || '');
+                var cards = el('strip-cards');
+                fill(cards, v.items || [], drawPoster);
+                slide(cards, 'translateX(-' + (v.start || 0) * SHELF_POSTER_PX + 'px)');
+                show(el('strip'), true);
+            },
+            hideStrip: function () { show(el('strip'), false); },
             // showTitle({name, meta, synopsis, cast, image, loading, buttons: [label]}, index):
             // the title page, with one button highlighted.
             showTitle: function (v, index) {
                 show(el('title-eps'), false);
                 show(el('title-text'), true);
-                // TMDB's wide picture behind the page, dimmed on the text's side.
-                el('title').style.backgroundImage = v.backdrop ?
+                // TMDB's wide picture behind the page, dimmed on the text's side; with a
+                // trailer playing behind the page (preview), only the shade: the video shows.
+                el('title').className = v.preview ? 'preview' : '';
+                el('title').style.backgroundImage = v.preview ?
+                    'linear-gradient(90deg, rgba(11,15,20,.92) 0%, rgba(11,15,20,.6) 45%, rgba(11,15,20,0) 75%)' : v.backdrop ?
                     'linear-gradient(90deg, rgba(11,15,20,.97) 30%, rgba(11,15,20,.55) 100%), url("' + v.backdrop + '")' : '';
                 var poster = el('title-poster');
-                poster.style.display = v.image ? '' : 'none';
+                poster.style.display = v.image && !v.preview ? '' : 'none'; // the trailer has the room
                 if (v.image && poster.getAttribute('src') !== v.image) {
                     poster.src = v.image;
                 }
@@ -586,6 +773,7 @@
             // showAbout({title, rows: [{label, value}], qr, hint, url, credit, button, status}):
             // the Sobre screen over the menu.
             showAbout: function (v) {
+                el('about').className = v.embedded ? 'embedded' : ''; // in the home, under its bar
                 text(el('about-title'), v.title || '');
                 fill(el('about-rows'), v.rows || [], function (li, r) {
                     if (!li.firstChild) {
@@ -610,6 +798,7 @@
                 text(el('about-url'), v.url || '');
                 text(el('about-credit'), v.credit || '');
                 text(el('about-check'), v.button || '');
+                el('about-check').className = v.focus ? 'focus' : '';
                 text(el('about-status'), v.status || '');
                 // What changed in the newest versions: "0.46.0 · 10/12/2026", then its lines.
                 var notes = v.notes || [];
@@ -647,7 +836,8 @@
                 show(el('busy'), false);
             },
             // scrollAboutNotes(dir): Sobre's notes down (1) or up (-1).
-            scrollAboutNotes: function (dir) { scrollNotes(dir); },
+            // True when they moved (false: already at that end).
+            scrollAboutNotes: function (dir) { return scrollNotes(dir); },
             hidePauseInfo: function () {
                 show(el('pauseinfo'), false);
                 markPage('paused-info', false);
@@ -748,8 +938,9 @@
     // 'cast-more' (the cast's ‹ -1 or › 1); 'panel' (a panel, not a
     // row: nothing to do); else 'screen'.
     var ROW_LISTS = { 'list-menu': 'menu', 'list-items': 'channels', 'list-groups': 'groups', 'choice-options': 'choice',
-        'title-buttons': 'title', 'title-seasons': 'title-season', 'title-episodes': 'title-episode', 'person-credits': 'person-credit' };
-    var PANELS = { list: 1, choice: 1, exit: 1, info: 1, stats: 1, 'search-input': 1, vodbar: 1, title: 1, person: 1, about: 1 };
+        'title-buttons': 'title', 'title-seasons': 'title-season', 'title-episodes': 'title-episode', 'person-credits': 'person-credit',
+        'pin-pad': 'pin', 'home-tabs': 'home-tab', 'strip-actions': 'strip-action' };
+    var PANELS = { list: 1, choice: 1, pin: 1, shelf: 1, exit: 1, info: 1, stats: 1, 'search-input': 1, vodbar: 1, title: 1, person: 1, about: 1 };
 
     function pointerTarget(node) {
         var part = null; // 'star' or 'quality': the part of a channel row it is on
@@ -760,6 +951,9 @@
             if (node.id === 'skip') {
                 return { target: 'skip', index: 0 };
             }
+            if (node.id === 'about-check') {
+                return { target: 'about-check', index: 0 };
+            }
             if (node.id === 'cast-left' || node.id === 'cast-right') {
                 return { target: 'cast-more', index: node.id === 'cast-left' ? -1 : 1 };
             }
@@ -768,6 +962,13 @@
                 part = m[2];
             }
             var parent = node.parentNode;
+            // Em alta: a poster, as its row × 100000 + its place in the row.
+            if (node.tagName === 'LI' && parent && /(^|\s)shelf-posters(\s|$)/.test(parent.className || '') && parent.parentNode &&
+                parent.parentNode.parentNode) {
+                var rowLi = parent.parentNode;
+                return { target: 'shelf', index: Array.prototype.indexOf.call(rowLi.parentNode.children, rowLi) * 100000 +
+                    Array.prototype.indexOf.call(parent.children, node) };
+            }
             var list = node.tagName === 'LI' && parent && ROW_LISTS[parent.id];
             if (list) {
                 var index = Array.prototype.indexOf.call(parent.children, node);

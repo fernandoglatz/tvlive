@@ -11,25 +11,27 @@ channel switching, favorites, a program guide (XMLTV) and an admin page to organ
   the browser's video element on LG).
 - `deploy/`: Docker Compose examples (standalone, or behind Traefik with an OAuth proxy).
 
-![The channel list on the TV: menu, channels, groups and the program guide](docs/images/tv-list.jpg)
+![The TV app's home: tabs on top, the highlighted title's picture and details, rows of cards below](docs/images/tv-home.jpg)
 
 ## Screenshots
 
-All channels, programmes, TVs and accounts below are made up.
+All channels, programmes, titles, people, TVs and accounts below are made up.
 
 **On the TV** (1920×1080):
 
-| Changing channel | Câmeras: the cameras in their own list | Outras TVs: what each other TV watches (channels, radios, cameras, movies, series) |
+| Canais: a row per group, what is on now | OK while a channel plays: the channel strip | Changing channel |
 | --- | --- | --- |
-| ![The channel banner over the picture](docs/images/tv-banner.jpg) | ![The cameras' list, opened from the menu](docs/images/tv-cameras.jpg) | ![The list of other TVs, each tagged with its name, with the movie one of them watches](docs/images/tv-other-tvs.jpg) |
+| ![The Canais tab: channel cards by group with what is on now, the highlighted channel's guide on top](docs/images/tv-channels.jpg) | ![The channel strip over the picture: the group's channels and what is on](docs/images/tv-strip.jpg) | ![The channel banner over the picture](docs/images/tv-banner.jpg) |
+| **Câmeras:** a frame of each camera | **Outras TVs:** what each other TV watches | **Skip buttons:** intro, recap, credits, next episode |
+| ![The Câmeras tab with a frame of each camera](docs/images/tv-cameras.jpg) | ![The Outras TVs tab: each other TV with what it plays, online or not](docs/images/tv-other-tvs.jpg) | ![The Next episode button over the picture, above the timeline](docs/images/tv-skip.jpg) |
 
 **Movies and series** (details, cast and pictures from TMDB):
 
-| Filmes: by category, the highlighted one's details | A series' page: continue, episodes, cast | Its episodes by season, with what was watched |
+| Filmes: a row per category, the highlighted one's details | A series' page: continue, episodes, cast, favorite | Its episodes by season, with what was watched |
 | --- | --- | --- |
-| ![The movies list with the highlighted movie's poster, synopsis and cast](docs/images/tv-movies.jpg) | ![A series' page with its poster, synopsis and buttons](docs/images/tv-title.jpg) | ![A series' episodes by season, with stills and progress](docs/images/tv-episodes.jpg) |
-| **Atores:** the actors of the titles opened so far | **An actor's page:** ▶ on what the playlist has | **Skip buttons:** intro, recap, credits, next episode |
-| ![The actors list, by first letter, with the highlighted actor's photo](docs/images/tv-actors.jpg) | ![An actor's page with photo, biography and filmography](docs/images/tv-actor.jpg) | ![The Next episode button over the picture, above the timeline](docs/images/tv-skip.jpg) |
+| ![The Filmes tab: posters by category, the highlighted movie's backdrop and synopsis on top](docs/images/tv-movies.jpg) | ![A series' page with its poster, synopsis and buttons](docs/images/tv-title.jpg) | ![A series' episodes by season, with stills and progress](docs/images/tv-episodes.jpg) |
+| **Atores:** the actors of the titles opened so far | **An actor's page:** ▶ on what the playlist has | |
+| ![The Atores tab: actors by first letter, with their photos](docs/images/tv-actors.jpg) | ![An actor's page with photo, biography and filmography](docs/images/tv-actor.jpg) | |
 
 **The admin** (`/`, behind sign-in):
 
@@ -100,37 +102,54 @@ a TV can talk to tvlive straight over HTTP on the LAN: publish tvlive's port (e.
 LG's developer session expires unless it is extended (the Developer Mode app shows the time
 left); apps installed this way go away with it.
 
-On the TV:
+On the TV, the app opens on its **home**, like Google TV's: a bar of tabs on top (Buscar,
+Início, Canais, Filmes, Séries, Rádios, Câmeras, Atores, Outras TVs, ⚙ Sobre), the highlighted
+card's picture and details filling the screen, and rows of cards below. ↑ on the first row
+reaches the bar (←/→ there change tab, ↓ comes back); Back on the home goes to the bar, then
+asks to leave the app.
 
-- **CH+/CH−, ↑/↓:** change channel. On a camera they step through the cameras; on a channel
-  they skip them. **Digits:** go to any number, cameras included (LG remotes without digits:
-  the list).
-- **OK:** the list (menu, channels, groups, guide). **←** on a channel reaches its ☆:
-  OK there adds or removes the favorite.
-- **Quality:** a channel listed in several qualities (a playlist with "Best quality only" on)
-  shows the one that plays, e.g. `HD ▾`, between its ☆ and its number. **←** on the channel
-  reaches it; OK lists the copies (best first) and picks another, for example when the best
-  one is offline or stutters. The pick is saved for the account, like favorites.
-- **Recentes** (in the list's menu): the last 10 channels this TV played, newest first (channels
-  zapped past in under 10 s are left out).
-- **Câmeras** (in the list's menu): every camera, in one list; Todos os canais lists the rest. The
-  list opens on Câmeras while a camera plays.
-- **Rádios** (in the list's menu): the playlist channels whose group says radio (e.g. `RADIOS`),
-  out of Todos os canais; they play audio only, with their logo and name on screen. Like every
-  playlist channel they arrive hidden: show them on the Channels page.
-- **Filmes / Séries** (in the list's menu): the playlist's movies and series, by category, with
-  their details (synopsis, genre, cast…; from TMDB with `TVLIVE_TMDB_KEY`, else the content
-  guide) next to the highlighted one and a
-  red bar under what was started. OK on a series lists its episodes by season; OK on a movie or
-  episode plays it, asking "Continuar de 41:10" or "Do início" when it was started before
-  (where it stopped is kept per account). While it plays: **←/→** 10 s, **↑/↓** show the bar,
-  **OK** pause, **Back** the menu over it (it goes on; Back again closes the menu; choose
-  something else to stop it); the next episode follows on its own. In the web player, a click on
-  the timeline jumps there; → at the live point of a shared movie jumps to the next minute.
+- **Início:** **Continuar assistindo** (the last 40 channels, movies and series, with how far
+  each got), **Favoritos**, **Novidades** (what the playlists added in the last days) and, with
+  TMDB, **Filmes em alta** and **Séries em alta** (TMDB's trending of the week; movies only once
+  released), **Nos cinemas** (Brazil) and one row per streaming service picked on the Sources page.
+  ▶ marks what the playlist has, PIN what is blocked on that TV. OK on a channel card plays it, on
+  a movie or series opens its page; Back while something plays stops it and returns to its card
+  (a movie keeps where it stopped).
+- **In the background:** resting 5 s on a movie or series plays its trailer behind the top, with
+  sound (also behind the title's page, opened with OK or from anywhere else). Resting on a
+  channel, radio or camera previews it the same way, only when its playlist has a free place
+  ("Channels at once"); a preview never stops anyone from watching (it gives way at once), ends
+  after 3 minutes, and OK on its card goes on with the same stream, full screen. Previews are not
+  history and other TVs do not see them.
+- **Canais, Rádios, Câmeras:** a row of channel cards per group, with what is on now and how far
+  it is (cameras show a frame); the top shows the highlighted one's guide. Channels with a guide
+  come first. A playlist with "Group channels by category" on (Sources page) is grouped by what
+  its channels are (Esportes, Abertos, Notícias…), from their names and the guide. Rádios play
+  audio only, with their logo and name on screen. Like every playlist channel, they arrive hidden:
+  show them on the Channels page.
+- **While a channel plays:** **CH+/CH−, ↑/↓** change channel (on a camera they step through the
+  cameras; on a channel they skip them); **digits** go to any number; **OK** shows the **channel
+  strip**: the group's channels at the bottom with what is on, ←/→ along it, ↑/↓ other groups,
+  OK switches (it stays while you move along it). **←/→** rewind or go forward 10 s, up to about
+  5 minutes back (less on high-bitrate streams: the TV keeps them in memory); this works for
+  cameras, and for channels when go2rtc is configured (below).
+- **Hold OK on a card** (right-click in the browser) for its menu: ★ favorite and, for a channel
+  listed in several qualities (a playlist with "Best quality only" on), its quality: the copies,
+  best first, to pick another when the best one is offline or stutters. The pick is saved for the
+  account, like favorites.
+- **Filmes / Séries:** the playlist's movies and series, a row per category, with their details
+  (synopsis, genre, cast…; from TMDB with `TVLIVE_TMDB_KEY`, else the content guide) and a red
+  bar under what was started. A title's page has Assistir (or Continuar), Trailer, Episódios,
+  Elenco, Coleção, ★ Favoritar and, for a title the playlist has in a dubbed and a subtitled
+  ([L]) version, Versão. OK on a movie or episode plays it, asking "Continuar de 41:10" or "Do
+  início" when it was started before (where it stopped is kept per account); the quality picker
+  lists the subtitled copies too. While it plays: **←/→** 10 s, **↑/↓** show the bar, **OK**
+  pause; the next episode follows on its own. In the web player, a click on the timeline jumps
+  there; → at the live point of a shared movie jumps to the next minute.
   **↓** with the bar up (or its **▼ Legendas** button) picks subtitles: Desligadas, Português or
   Inglês, found on SubDL (`TVLIVE_SUBDL_KEY`), kept on the server once downloaded; the language
-  chosen loads by itself on the next movies.
-  A movie takes the playlist's place like a channel. In the web player a tap pauses.
+  chosen loads by itself on the next movies, except on subtitled ([L]) copies, whose own subtitles
+  are in the picture. A movie takes the playlist's place like a channel.
   **Skip buttons:** while the picture is in a movie's or episode's intro, recap or credits, a
   button shows at the bottom right: **Pular abertura**, **Pular resumo**, and from the credits
   **Próximo episódio** (or **Pular créditos** on a movie or the last episode). OK (or a click)
@@ -138,25 +157,19 @@ On the TV:
   the title's TMDB id, else from the title's subtitle (credits after the last spoken line; an
   episode's opening as its longest early stretch without dialogue), worked out by the server
   and kept for a week (a day when nothing was found).
-  When a movie or a series' last episode ends, its page shows over its list with nothing
-  playing; the list stays open until something is picked (Back on it asks to leave the app).
-- **Atores** (in the list's menu, after Séries; needs TMDB): the actors of the casts kept so far,
-  by first letter, with their photo and how many of the playlist's titles they are in. A title's
-  cast is kept the first time its page is opened, so the list grows as movies and series are
-  opened. OK opens the actor's page, as from a title's Elenco; Back returns to the list.
+- **Atores** (needs TMDB): the actors of the casts kept so far, by first letter, with their photo
+  and how many of the playlist's titles they are in. A title's cast is kept the first time its
+  page is opened, so the list grows as movies and series are opened. OK opens the actor's page.
   **Buscar** also asks TMDB for actors by name: they come after Filmes and Séries, the ones in
-  the playlist first.
-- **Outras TVs** (in the list's menu): every other TV with what it is watching (a channel, radio,
-  camera, movie or series), or watched last when it is off. OK on a channel watches the same; on
-  a movie or series, opens its page (titles blocked on this TV are left out).
-- **Back:** opens the menu (like OK); Back again closes it. Back on the menu's left column
-  (Buscar, Favoritos…) asks to exit. The channel before is the first in Recentes.
-- **LG Magic Remote pointer:** pointing at a row highlights it, a click acts like OK (on a row, a
-  ☆, a quality, a dialog button), the wheel scrolls the list; a click elsewhere opens or closes the list.
-- **←/→ (list closed):** rewind or go forward 10 s, up to about 5 minutes back (less on
-  high-bitrate streams: the TV keeps them in memory). Rewound to the oldest point with the
-  TV's memory full, the kept part plays on and the picture goes back to live when it ends. Works for cameras, and for channels
-  when go2rtc is configured (below); otherwise ←/→ switch groups.
+  the playlist first. A title from TMDB the playlist does not have (Em alta, an actor's or a film
+  series' titles) opens an info page (synopsis, Trailer, Coleção, Elenco) without Assistir.
+- **Outras TVs:** every other TV with what it is watching (a channel, radio, camera, movie or
+  series), or watched last when it is off. OK on a channel watches the same; on a movie or
+  series, opens its page (titles blocked on this TV are left out).
+- **⚙ Sobre:** the app's and server's versions, what changed in each version, and the playlist's
+  counts.
+- **LG Magic Remote pointer:** pointing at a card highlights it, a click acts like OK, the wheel
+  scrolls.
 
 ### The TVs page
 
@@ -172,9 +185,15 @@ IP and MAC address, connection (Wi-Fi network), gateway, DNS and DUID.
   on that TV's channel (a playlist channel shares the TV's connection, so it takes no extra place).
 - **🔒 What this TV may see:** tick channel groups (or single channels, radios and cameras
   inside them) and movie or series categories this TV must not have. They vanish from that TV
-  entirely: its lists, numbers, search, Recentes and Outras TVs; the server also refuses to play
+  entirely: its lists, numbers, search, Continuar assistindo and Outras TVs; the server also refuses to play
   them there (a title listed in several categories is hidden when any of them is ticked).
   Other TVs are not affected.
+- **Admin PIN** (4 digits, one per account, stored hashed): with it set, a title blocked on a TV
+  that shows up in Em alta, on an actor's page or in a film series is listed there with
+  "com PIN" instead of being left out, and plays on that TV after the PIN, until it stops
+  playing (another channel or title, the end, or 10 minutes without playing). Five wrong tries
+  make that TV wait 15 minutes. Each unlock and each wrong PIN is in the Logs. Filmes, Séries,
+  Buscar and Novidades keep hiding blocked titles.
 - **Remove** (revoked TVs): deletes the TV and its history; a TV removed by mistake links again
   with a new code.
 - **History:** what the TV played, when and for how long, and the time per channel, for the
@@ -256,20 +275,22 @@ frame), `-stale 5s` (wait for later frames), `-ffmpeg ffmpeg`. Nine 704x480 HEVC
 
 ## The web player
 
-**Watch** in the admin's top bar (`/watch/`) opens the TV app in the browser: the same list,
-groups, favorites, guide, Recentes, Câmeras, Rádios, Filmes, Séries, Atores, Outras TVs and rewind. The first visit links the browser to
-your account as one more TV (no code to type): it shows on the TVs page, where it can be
-renamed or revoked, and takes a playlist's "channels at once" place like a TV.
+**Watch** in the admin's top bar (`/watch/`) opens the TV app in the browser: the same home,
+tabs, favorites, guide, channel strip, movies, series and rewind. The first visit links the
+browser to your account as one more TV (no code to type): it shows on the TVs page, where it can
+be renamed or revoked, and takes a playlist's "channels at once" place like a TV.
 
 - **Keys:** arrows, Enter (OK), Esc or Backspace (Back), PageUp/PageDown (CH+/CH−), digits,
-  G (guide), F (full screen). **Mouse:** as the LG pointer: hover, click, wheel.
-- **Touch:** tap opens or closes the list and picks; swipe over the list scrolls it; swipe up or
-  down on the picture changes channel; double-tap goes full screen (landscape on Android).
+  G (guide), F (full screen). **Mouse:** as the LG pointer: hover, click, wheel; right-click on a
+  card for its menu.
+- **Touch:** a tap picks; a drag on any screen moves like the arrows (rows sideways, between
+  rows up and down); a **Back** button shows top left once you are past the home; double-tap
+  goes full screen (landscape on Android).
 - **Full screen:** the button in the picture's corner (it fades after a few seconds; any touch,
   mouse move or key brings it back), F or a double-tap. Added to a phone's home screen, the
   player opens full screen.
-- **Phones:** sideways, the picture fills the screen; upright, the picture sits on top and the
-  list stays open under it, with the guide below; the menu is a row that scrolls sideways.
+- **Phones:** sideways, the picture fills the screen; upright, the home's tabs are a row that
+  scrolls sideways, with the cards under the highlighted title.
 - **Browsers:** Chrome, Edge and Firefox on computers, Chrome on Android, Safari on iPhone and
   iPad from iOS 17.1.
 - Everything plays through go2rtc, so **playlist channels need `GO2RTC_URL`**: browsers cannot
@@ -278,7 +299,7 @@ renamed or revoked, and takes a playlist's "channels at once" place like a TV.
 - Browsers block sound until you click or tap the page: the picture then plays muted with a
   **Click for sound** button.
 
-<img src="docs/images/web-phone.jpg" alt="The web player on a phone, upright: the picture on top, the list and the guide under it" width="300">
+<img src="docs/images/web-phone.jpg" alt="The web player on a phone, upright: the tabs, the highlighted title and the rows of cards" width="300">
 
 The Docker image includes the player. Running the binary yourself, point `TVLIVE_WATCH_DIR` at the
 repository's `tv/` folder.

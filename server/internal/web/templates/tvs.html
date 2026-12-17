@@ -87,6 +87,19 @@ dialog.history{max-width:640px}
   {{if .BadCode}}<div class="err small"><span class="icon">error</span>{{t .Lang "tvs.badCode"}}</div>{{end}}
 </section>
 
+<section class="card pin" id="pin" style="margin-top:16px">
+  <h2 style="margin:0">{{t .Lang "tvs.pin"}}</h2>
+  <p class="muted small" style="margin:4px 0 0">{{t .Lang "tvs.pinHelp"}}</p>
+  <form method="post" action="/tvs/pin">
+    <label class="field"><span>{{if .HasPin}}{{t .Lang "tvs.pinChange"}}{{else}}{{t .Lang "tvs.pinNew"}}{{end}}</span>
+      <input type="password" name="pin" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{4}" maxlength="4" placeholder="••••" required></label>
+    <button class="filled"><span class="icon">lock</span>{{t .Lang "tvs.pinSave"}}</button>
+  </form>
+  {{if .HasPin}}<form method="post" action="/tvs/pin"><input type="hidden" name="remove" value="1">
+    <span class="small"><span class="icon">check_circle</span>{{t .Lang "tvs.pinIsSet"}}</span>
+    <button class="text"><span class="icon">lock_open</span>{{t .Lang "tvs.pinRemove"}}</button></form>{{end}}
+</section>
+
 <h2 style="margin-top:24px">{{t .Lang "tvs.waiting"}}</h2>
 {{if .Pending}}
 <div class="pending">

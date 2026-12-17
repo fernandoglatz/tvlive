@@ -1192,3 +1192,86 @@ test('jumps while a stream starts (its first 10 s) are not a stall', () => {
     }
     assert.deepEqual(errors, ['stalled: the picture does not move']);
 });
+
+// --- A start point that did not take (2026-12-14: resumed movies started from 0) ---
+
+// stubbornVideo(ignored): a file video that drops its first `ignored` jumps (the TV's player
+// not ready for them yet).
+function stubbornVideo(ignored) {
+    const v = fakeFileVideo();
+    let at = 0;
+    v.sets = 0;
+    Object.defineProperty(v, 'currentTime', {
+        get: () => at,
+        set: (x) => { v.sets++; if (v.sets > ignored) at = x; }
+    });
+    return v;
+}
+
+test('video element: a start point the TV dropped is set again when it can play, then left alone', () => {
+    const v = stubbornVideo(1);
+    const p = HtmlPlayer.create(v, () => 0);
+    p.playFile('/f/1.mp4', 2470);
+    v.duration = 6000;
+    v.fire('loadedmetadata');
+    assert.equal(v.currentTime, 0, 'dropped');
+    v.fire('canplay');
+    assert.equal(v.currentTime, 2470, 'set again');
+    const sets = v.sets;
+    v.fire('playing');
+    v.fire('canplay');
+    assert.equal(v.sets, sets, 'there: no more jumps');
+});
+
+test('video element: a start point that never takes is tried a few times, not forever', () => {
+    const v = stubbornVideo(1000);
+    const p = HtmlPlayer.create(v, () => 0);
+    p.playFile('/f/1.mp4', 2470);
+    v.duration = 6000;
+    v.fire('loadedmetadata');
+    for (let i = 0; i < 10; i++) {
+        v.fire('canplay');
+        v.fire('playing');
+    }
+    assert.ok(v.sets <= 4, 'at most a few tries: ' + v.sets);
+});
+
+test('video element: a file from the start is never moved', () => {
+    const v = stubbornVideo(0);
+    const p = HtmlPlayer.create(v, () => 0);
+    p.playFile('/f/1.mp4', 0);
+    v.fire('loadedmetadata');
+    v.fire('canplay');
+    assert.equal(v.sets, 0);
+});
+
+test('avplay: a start point the seek refused before playing is asked again once it plays', () => {
+    const av = fakeFileAvplay();
+    let refused = 0;
+    av.seekTo = (ms, ok, fail) => {
+        av.calls.push('seekTo ' + ms);
+        if (!refused++) { if (fail) fail(); return; }
+        av.time = ms;
+        if (ok) ok();
+    };
+    const p = AvPlayer.create(av, { width: 1920, height: 1080 });
+    p.playFile('http://h/movie/1.mp4', 2470);
+    av.ok();
+    assert.deepEqual(av.calls.slice(-3), ['seekTo 2470000', 'play', 'seekTo 2470000'], 'plays, then tries again');
+    assert.equal(p.position(), 2470);
+});
+
+test('avplay: a seek that throws before playing is asked again once it plays', () => {
+    const av = fakeFileAvplay();
+    let thrown = 0;
+    av.seekTo = (ms, ok) => {
+        av.calls.push('seekTo ' + ms);
+        if (!thrown++) throw new Error('not now');
+        av.time = ms;
+        if (ok) ok();
+    };
+    const p = AvPlayer.create(av, { width: 1920, height: 1080 });
+    p.playFile('http://h/movie/1.mp4', 2470);
+    av.ok();
+    assert.deepEqual(av.calls.slice(-3), ['seekTo 2470000', 'play', 'seekTo 2470000']);
+});

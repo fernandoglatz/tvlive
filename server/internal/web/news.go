@@ -103,10 +103,22 @@ func (s *Server) tvNews(c *gin.Context) {
 		fail(err)
 		return
 	}
+	twins, err := s.seriesTwins()
+	if err != nil {
+		fail(err)
+		return
+	}
+	isNew := make(map[int64]bool, len(newSeries))
+	for _, n := range newSeries {
+		isNew[n.ID] = !s.titleBlocked(tv, "series", n.ID)
+	}
 	series := []newsSeriesJSON{}
 	for _, n := range newSeries {
 		if s.titleBlocked(tv, "series", n.ID) {
 			continue
+		}
+		if hiddenTwin(twins, store.VODTitle{ID: n.ID, Name: n.Name}, func(id int64) bool { return isNew[id] }) {
+			continue // its dubbed twin is new too: the pair once
 		}
 		j := newsSeriesJSON{newsTitleJSON: newsTitle(n.NewTitle, fraction(watched[n.ID])), NewEpisodes: n.NewEpisodes}
 		j.Latest.Season, j.Latest.Episode = n.Season, n.Episode

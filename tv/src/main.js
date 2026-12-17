@@ -16,8 +16,12 @@
     var CANDIDATE_CODECS = ['hvc1.1.6.L153.B0', 'hev1.1.6.L153.B0', 'avc1.640029', 'avc1.4D401F', 'mp4a.40.2'];
 
     platform.setup();
+    // The app opens on the home (Início); Back from the picture returns to it (the TVs and
+    // the web player alike).
+    var HOME_FIRST = true;
     // Per-platform styles (ui.css): e.g. webOS hides the video under the loading screen.
-    root.document.documentElement.className += ' ' + platform.name;
+    // home-first: the app opens on the home; the old list under it is never seen (ui.css).
+    root.document.documentElement.className += ' ' + platform.name + (HOME_FIRST ? ' home-first' : '');
     // The web player (a browser): screen fitting, touch, no direct playback (web.js).
     var web = platform.name === 'browser' ? root.TvLive.Web : null;
     // MediaSource on a blob URL; in a browser without it, iPhone's ManagedMediaSource.
@@ -167,8 +171,33 @@
         if (name) {
             ev.preventDefault();
             if (app) {
+                if (holdOk().down(name)) {
+                    return; // OK on a home card: acts when let go, or held: the card's menu
+                }
                 app.key(name);
             }
+        }
+    });
+    // OK held on a home card (Google TV's options): main.js holds OK back until it is let go.
+    var hold = null;
+    function holdOk() {
+        if (!hold) {
+            hold = root.TvLive.Home.holdKeys(function () { return !!(app && app.holdable && app.holdable()); },
+                function (k) { if (app) { app.key(k); } }, function () { return new Date().getTime(); }, timeout);
+        }
+        return hold;
+    }
+    doc.addEventListener('keyup', function (ev) {
+        var name = keyName(ev.keyCode);
+        if (name && app && holdOk().up(name)) {
+            ev.preventDefault();
+        }
+    });
+    // A right-click (the web player, the Magic Remote's) on a home card: its menu.
+    doc.addEventListener('contextmenu', function (ev) {
+        if (app && app.holdable && app.holdable()) {
+            ev.preventDefault();
+            app.key('EnterHold');
         }
     });
     // Key diagnostic: every key this TV supports is logged once, the safe ones are
@@ -289,6 +318,7 @@
             numberEntry: root.TvLive.NumberEntry,
             storage: root.localStorage,
             linkOnly: !!web, // a browser is linked by the page, never with a code
+            homeFirst: HOME_FIRST,
             startChannelId: startChannelId,
             setTimeout: timeout,
             clearTimeout: clear,
@@ -452,13 +482,39 @@
             fsButton.addEventListener('touchend', mine, { passive: true });
         }
 
+        // The Back button (a phone has no remote): past the home (a page, an actor, a picture
+        // playing, the strip, a dialog), it does what the remote's Back does.
+        var backButton = doc.getElementById('back');
+        backButton.title = t('back');
+        backButton.setAttribute('aria-label', backButton.title);
+        backButton.addEventListener('click', function (ev) {
+            ev.stopPropagation(); // the click is for the button, not what is under it
+            if (app) {
+                app.key('Back');
+            }
+        });
+        var stopHere = function (ev) { ev.stopPropagation(); };
+        backButton.addEventListener('touchstart', stopHere, { passive: true });
+        backButton.addEventListener('touchend', stopHere, { passive: true });
+        root.setInterval(function () {
+            var on = !!(app && app.backUseful && app.backUseful());
+            if ((backButton.style.display !== 'none') !== on) {
+                backButton.style.display = on ? '' : 'none';
+            }
+        }, 300);
+
         var listEl = doc.getElementById('list');
+        var arrows = function () { return !!(app && app.touchMode && app.touchMode() === 'arrows'); };
         var touch = web.gestures({
             tap: function () { /* the click that follows acts */ },
             doubleTap: toggleFullscreen,
             swipe: function (dy) { if (app) { app.key(dy < 0 ? 'ChannelUp' : 'ChannelDown'); } },
             scroll: function (dy) { if (app) { app.wheel(-dy); } },
-            listOpen: function () { return listEl.style.display !== 'none'; }
+            // home first: the old list is never seen (its drags would scroll nothing visible)
+            listOpen: function () { return !HOME_FIRST && listEl.style.display !== 'none'; },
+            // a screen up (the home, a page): drags are arrow keys, as the remote's
+            arrows: arrows,
+            arrow: function (name) { if (app) { app.key(name); } }
         }, function () { return new Date().getTime(); });
         function one(ev) { return ev.touches && ev.touches.length === 1 ? ev.touches[0] : null; }
         var tracking = false;
@@ -466,6 +522,12 @@
             var p = one(ev);
             tracking = !!p;
             if (p) {
+                if (arrows()) { // a drag moves the row it starts on: that card first
+                    var at = root.TvLive.Ui.pointerTarget(ev.target);
+                    if (at.target === 'shelf') {
+                        app.point('shelf', at.index, false);
+                    }
+                }
                 touch.start(p.clientX, p.clientY);
             }
         }, { passive: true });

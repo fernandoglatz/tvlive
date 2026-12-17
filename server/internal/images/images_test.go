@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -181,5 +182,35 @@ func TestAStalledFetchGivesUpAndIsAskedAgain(t *testing.T) {
 	stalling.Store(false)
 	if _, err := c.Get(context.Background(), "w185", "abc.jpg"); err != nil {
 		t.Errorf("asked again after the stall: %v", err)
+	}
+}
+
+// Every picture size the TMDB client asks for must be one tvlive serves: TVs that cannot fetch
+// image.tmdb.org themselves (LG webOS 4.7) load them all through /api/tv/img (2026-12-13: Em
+// alta's w342 posters were 404 there).
+func TestEverySizeTheTMDBClientAsksForIsServed(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "tmdb", "*.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("tmdb sources: %v %v", files, err)
+	}
+	re := regexp.MustCompile(`c\.image\("(w\d+)"`)
+	seen := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range re.FindAllStringSubmatch(string(src), -1) {
+			seen++
+			if !ValidSize(m[1]) {
+				t.Errorf("%s asks TMDB for %s, which /api/tv/img refuses", filepath.Base(f), m[1])
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no c.image sizes found: the pattern no longer matches the client")
 	}
 }

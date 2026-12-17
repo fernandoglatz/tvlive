@@ -51,6 +51,39 @@ func (s *Server) films() (map[int64]string, map[string][]store.VODTitle, error) 
 	return idx.keyOf, idx.copies, nil
 }
 
+// twinIndex is the series listed in a dubbed and an [L] version (films.SeriesTwins), built
+// again when the catalog changes.
+type twinIndex struct {
+	mu      sync.Mutex
+	built   bool
+	version uint64
+	twins   map[int64]int64
+}
+
+// seriesTwins is each series' other version (dubbed ↔ [L]; series id → twin id).
+func (s *Server) seriesTwins() (map[int64]int64, error) {
+	idx := &s.twinIdx
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	v := s.Store.VODVersion()
+	if idx.built && idx.version == v {
+		return idx.twins, nil
+	}
+	titles, _, err := s.Store.VODCatalog("series")
+	if err != nil {
+		return nil, err
+	}
+	idx.twins, idx.version, idx.built = films.SeriesTwins(titles), v, true
+	return idx.twins, nil
+}
+
+// hiddenTwin tells a series the lists leave out: an [L] version whose dubbed twin is
+// listed too (shown says which are).
+func hiddenTwin(twins map[int64]int64, t store.VODTitle, shown func(int64) bool) bool {
+	twin := twins[t.ID]
+	return twin != 0 && films.Parse(t.Name).Subtitled && shown(twin)
+}
+
 // filmView answers, for one answer's allowed movies, a movie's film: its row (the best
 // allowed copy), the film's progress (the copy updated last) and its allowed copies.
 type filmView struct {
@@ -123,6 +156,9 @@ type copyJSON struct {
 	HDR       bool    `json:"hdr,omitempty"`
 	Subtitled bool    `json:"subtitled,omitempty"`
 	Progress  float64 `json:"progress,omitempty"`
+	// Older: an earlier upload of a kind already listed (a film uploaded again, or a remake
+	// sharing its name): the TV says "outra versão".
+	Older bool `json:"older,omitempty"`
 }
 
 // tvVODCopies answers a movie's film: its copies best first ({id, uhd, hdr, subtitled,
@@ -153,10 +189,13 @@ func (s *Server) tvVODCopies(c *gin.Context) {
 		Copy   int64      `json:"copy"`
 	}{Copies: []copyJSON{}, Copy: cs[0].ID}
 	var watching store.VODProgress
+	listed := map[films.Copy]bool{}
 	for _, t := range cs {
 		p := films.Parse(t.Name)
 		frac := fraction(f.progress[t.ID])
-		out.Copies = append(out.Copies, copyJSON{ID: t.ID, UHD: p.UHD, HDR: p.HDR, Subtitled: p.Subtitled, Progress: frac})
+		kind := films.Copy{UHD: p.UHD, Subtitled: p.Subtitled}
+		out.Copies = append(out.Copies, copyJSON{ID: t.ID, UHD: p.UHD, HDR: p.HDR, Subtitled: p.Subtitled, Progress: frac, Older: listed[kind]})
+		listed[kind] = true
 		if pr, ok := f.progress[t.ID]; ok && frac > 0 && frac < 0.95 && pr.Updated.After(watching.Updated) {
 			watching = pr
 			out.Copy = t.ID
@@ -215,7 +254,7 @@ func (s *Server) copiesFor(c *gin.Context, tv store.TV, id int64) (filmView, str
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return filmView{}, "", nil, false
 	}
-	f, err := s.filmView(func(id int64) bool { return !blocked[id] }, progress)
+	f, err := s.filmView(func(id int64) bool { return !blocked[id] || s.unlocked(tv, "movie", id) }, progress)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return filmView{}, "", nil, false

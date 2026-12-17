@@ -69,6 +69,10 @@ func (s *Server) sourcesSave(c *gin.Context) {
 			return
 		}
 	}
+	if err := s.saveTrendingProviders(c); err != nil {
+		c.String(http.StatusInternalServerError, err.Error())
+		return
+	}
 	if guideURL != before {
 		s.reloadGuide()
 	}

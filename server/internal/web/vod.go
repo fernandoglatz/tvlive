@@ -2,6 +2,7 @@ package web
 
 import (
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 
 	"fernandoglatz/tvlive/internal/auth"
 	"fernandoglatz/tvlive/internal/channels"
+	"fernandoglatz/tvlive/internal/films"
 	"fernandoglatz/tvlive/internal/logs"
 	"fernandoglatz/tvlive/internal/presence"
 	"fernandoglatz/tvlive/internal/store"
@@ -120,6 +122,24 @@ func (s *Server) tvVODCatalog(c *gin.Context) {
 		return
 	}
 	titles, cats = withoutBlockedTitles(titles, cats, blocked)
+	if kind == "series" { // an [L] version with its dubbed twin listed: reached from the twin's page
+		twins, err := s.seriesTwins()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		listed := make(map[int64]bool, len(titles))
+		for _, t := range titles {
+			listed[t.ID] = true
+		}
+		hidden := map[int64]bool{}
+		for _, t := range titles {
+			if hiddenTwin(twins, t, func(id int64) bool { return listed[id] }) {
+				hidden[t.ID] = true
+			}
+		}
+		titles, cats = withoutBlockedTitles(titles, cats, hidden)
+	}
 	var progress map[int64]store.VODProgress
 	if kind == "movie" {
 		progress, err = s.Store.VODProgressOf(tv.Owner, "movie")
@@ -213,7 +233,7 @@ func (s *Server) tvVODSeries(c *gin.Context) {
 		return
 	}
 	t, err := s.Store.VODTitle(id)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && (t.Kind != "series" || s.titleBlocked(tv, "series", id))) {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && (t.Kind != "series" || s.titleRefused(tv, "series", id))) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "no such series"})
 		return
 	}
@@ -247,7 +267,16 @@ func (s *Server) tvVODSeries(c *gin.Context) {
 		last.Episodes = append(last.Episodes, vodEpisodeJSON{ID: e.ID, Episode: e.Episode, Name: e.Title, Logo: e.Logo,
 			Progress: fraction(progress[e.ID]), Duration: guide.Episodes[fmt.Sprintf("S%02dE%02d", e.Season, e.Episode)]})
 	}
-	c.JSON(http.StatusOK, gin.H{"id": t.ID, "name": t.Name, "logo": t.Logo, "seasons": seasons})
+	// Its other version (dubbed ↔ [L]), for the page's Versão button.
+	versions := []gin.H{}
+	if twins, err := s.seriesTwins(); err == nil {
+		if twin := twins[t.ID]; twin != 0 && !s.titleRefused(tv, "series", twin) {
+			if o, err := s.Store.VODTitle(twin); err == nil {
+				versions = append(versions, gin.H{"id": o.ID, "subtitled": films.Parse(o.Name).Subtitled})
+			}
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"id": t.ID, "name": t.Name, "logo": t.Logo, "seasons": seasons, "versions": versions})
 }
 
 // vodItem is a playable file: a movie or an episode.
@@ -360,6 +389,8 @@ func (s *Server) tvVODPlay(c *gin.Context) {
 	answer := gin.H{
 		"url": it.URL, "name": it.Name, "position": p.Position, "duration": p.Duration, "next": next,
 		"proxy": "/api/tv/vod/stream/" + kind + "/" + itoa(it.ID) + "?token=" + url.QueryEscape(token),
+		// "[L]": its subtitles are in the picture; the TV keeps its own off unless asked.
+		"subtitled": films.Parse(it.Name).Subtitled || (it.Kind == "episode" && films.Parse(it.SeriesName).Subtitled),
 	}
 	if it.Kind == "episode" {
 		// The TV shows the series' details over a paused episode, however it started.
@@ -391,7 +422,7 @@ func (s *Server) tvVODDetails(c *gin.Context) {
 		return
 	}
 	t, err := s.Store.VODTitle(id)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && (t.Kind != kind || s.titleBlocked(tv, kind, id))) {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && (t.Kind != kind || s.titleRefused(tv, kind, id))) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not in the catalog"})
 		return
 	}
@@ -408,10 +439,21 @@ func (s *Server) tvVODDetails(c *gin.Context) {
 		vodinfo.RepairMap(d) // the guide lost the accents of some titles: kept as it came, served repaired
 		c.JSON(http.StatusOK, d)
 	}
-	data, fetched, kept, err := s.Store.VODDetails(id)
+	data, err := s.titleDetails(c.Request.Context(), kind, t, true)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
+	}
+	answer(data)
+}
+
+// titleDetails is a title's details as kept (JSON; "" when nobody knows it), asked again
+// (lookup) when there are none yet or they are from before what tvlive keeps now; a
+// lookup that fails answers what was kept.
+func (s *Server) titleDetails(ctx context.Context, kind string, t store.VODTitle, lookup bool) (string, error) {
+	data, fetched, kept, err := s.Store.VODDetails(t.ID)
+	if err != nil {
+		return "", err
 	}
 	age := s.now().Sub(fetched)
 	// Kept from before TMDB (no "source"), from TMDB before the cast was kept (no
@@ -424,30 +466,23 @@ func (s *Server) tvVODDetails(c *gin.Context) {
 		(fromTMDB && strings.Contains(data, `"people":[{"name"`)) || // a cast without the actors' ids
 		(fromTMDB && !strings.Contains(data, `"trailers":`)) || // from before the trailers (and their alternatives)
 		(fromTMDB && !strings.Contains(data, `"collection":`))) // from before the film series
-	if kept && !beforeTMDB && ((data != "" && age < detailsKeep) || (data == "" && age < missKeep)) {
-		answer(data)
-		return
+	if (kept && !beforeTMDB && ((data != "" && age < detailsKeep) || (data == "" && age < missKeep))) || !lookup || s.VODInfo == nil {
+		return data, nil
 	}
-	if s.VODInfo == nil {
-		answer(data)
-		return
-	}
-	d, found, err := s.VODInfo.Lookup(c.Request.Context(), kind, t.Name, t.Logo, t.URL)
+	d, found, err := s.VODInfo.Lookup(ctx, kind, t.Name, t.Logo, t.URL)
 	if err != nil {
 		s.Logs.Add(logs.Warn, "", fmt.Sprintf("content guide: %q: %v", t.Name, err))
-		answer(data) // what was kept, if anything
-		return
+		return data, nil // what was kept, if anything
 	}
 	data = ""
 	if found {
 		raw, _ := json.Marshal(d)
 		data = string(raw)
 	}
-	if err := s.Store.SetVODDetails(id, found, data, s.now()); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
+	if err := s.Store.SetVODDetails(t.ID, found, data, s.now()); err != nil {
+		return "", err
 	}
-	answer(data)
+	return data, nil
 }
 
 // searchLimit is how many movies (and series) a search answers at most.
@@ -592,6 +627,7 @@ func (s *Server) tvVODProgress(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "want {kind: movie|episode, id, position, duration}"})
 		return
 	}
+	s.sawItem(tv, body.Kind, body.ID, false)
 	if _, err := s.vodItemFor(tv, body.Kind, body.ID); err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, store.ErrNotFound) {

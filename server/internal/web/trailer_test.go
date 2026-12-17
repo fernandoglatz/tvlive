@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"fernandoglatz/tvlive/internal/trailers"
 )
@@ -57,5 +58,73 @@ func TestTVTrailerFailuresAndNoCache(t *testing.T) {
 	e.srv.Trailers = &trailers.Cache{Dir: t.TempDir(), MaxBytes: 1 << 20, Fetcher: &fakeTrailerFetch{err: errors.New("unavailable")}}
 	if rec := e.tvGet(ana, "/api/tv/trailer/dQw4w9WgXcQ.mp4", nil); rec.Code != http.StatusBadGateway {
 		t.Errorf("a failed fetch = %d", rec.Code)
+	}
+}
+
+// gatedFetch blocks each fetch until released (a fetch in progress).
+type gatedFetch struct {
+	entered chan string
+	release chan struct{}
+}
+
+func (g *gatedFetch) Fetch(_ context.Context, key, dst string) error {
+	g.entered <- key
+	<-g.release
+	return os.WriteFile(dst, []byte("MP4:"+key), 0o644)
+}
+
+// trailer-ready (the home's background trailers): kept → ready at once; else fetched and
+// ready when done, one such fetch at a time (another key meanwhile: 429).
+func TestTVTrailerReady(t *testing.T) {
+	e := newEnv(t)
+	g := &gatedFetch{entered: make(chan string, 4), release: make(chan struct{})}
+	e.srv.Trailers = &trailers.Cache{Dir: t.TempDir(), MaxBytes: 1 << 20, Fetcher: g}
+	ana := e.pairTVAs("ana@example.com", "Sala")
+	if rec := e.do(http.MethodGet, "/api/tv/trailer-ready/dQw4w9WgXcQ", "", nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("no token = %d", rec.Code)
+	}
+	if rec := e.tvGet(ana, "/api/tv/trailer-ready/bad", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad key = %d", rec.Code)
+	}
+	first := make(chan int, 1)
+	go func() { first <- e.tvGet(ana, "/api/tv/trailer-ready/dQw4w9WgXcQ", nil).Code }()
+	select {
+	case key := <-g.entered:
+		if key != "dQw4w9WgXcQ" {
+			t.Fatalf("fetching %q", key)
+		}
+	case code := <-first:
+		t.Fatalf("answered %d without fetching", code)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no fetch started")
+	}
+	if rec := e.tvGet(ana, "/api/tv/trailer-ready/aaaaaaaaaaa", nil); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("another preview while one is fetched = %d, want 429", rec.Code)
+	}
+	close(g.release)
+	if code := <-first; code != http.StatusOK {
+		t.Fatalf("ready = %d", code)
+	}
+	rec := e.tvGet(ana, "/api/tv/trailer-ready/dQw4w9WgXcQ", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ready":true`) {
+		t.Errorf("kept = %d %s", rec.Code, rec.Body)
+	}
+	if len(g.entered) != 0 {
+		t.Error("a kept trailer is not fetched again")
+	}
+	if rec := e.tvGet(ana, "/api/tv/trailer-ready/aaaaaaaaaaa", nil); rec.Code != http.StatusOK {
+		t.Errorf("after the first, the next one may be fetched: %d", rec.Code)
+	}
+}
+
+func TestTVTrailerReadyFailsAndNoCache(t *testing.T) {
+	e := newEnv(t)
+	ana := e.pairTVAs("ana@example.com", "Sala")
+	if rec := e.tvGet(ana, "/api/tv/trailer-ready/dQw4w9WgXcQ", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("no trailers here = %d", rec.Code)
+	}
+	e.srv.Trailers = &trailers.Cache{Dir: t.TempDir(), MaxBytes: 1 << 20, Fetcher: &fakeTrailerFetch{err: errors.New("blocked")}}
+	if rec := e.tvGet(ana, "/api/tv/trailer-ready/dQw4w9WgXcQ", nil); rec.Code != http.StatusBadGateway {
+		t.Errorf("a fetch that fails = %d", rec.Code)
 	}
 }

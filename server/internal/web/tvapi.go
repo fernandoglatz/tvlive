@@ -109,8 +109,10 @@ func (s *Server) tvChannels(c *gin.Context) {
 		return
 	}
 	names := make(map[int64]string, len(srcs))
+	smart := map[int64]bool{} // playlists whose channels the TVs see by category
 	for _, src := range srcs {
 		names[src.ID] = src.Name
+		smart[src.ID] = src.SmartGroups
 	}
 	favs, err := s.Store.Favorites(tv.Owner)
 	if err != nil {
@@ -130,12 +132,16 @@ func (s *Server) tvChannels(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	list := s.tvList(withoutBlocked(blocks, chs, names), base, token, names)
+	guide, now := s.EPG.Guide(), s.now()
+	// Restrictions name the playlist's groups: they apply first, then the categories.
+	shown := channels.SmartGroups(withoutBlocked(blocks, chs, names), func(c store.Channel) bool { return smart[c.SourceID] },
+		func(c store.Channel) map[string]int { return guide.Categories(c.Key, c.Name) },
+		func(c store.Channel) bool { return guide.Knows(c.Key, c.Name) })
+	list := s.tvList(shown, base, token, names)
 	byID := make(map[int64]store.Channel, len(chs))
 	for _, ch := range chs {
 		byID[ch.ID] = ch
 	}
-	guide, now := s.EPG.Guide(), s.now()
 	lan := base
 	for i := range list {
 		list[i].Favorite = favs[list[i].ID]
@@ -235,7 +241,8 @@ func (s *Server) tvChanges(c *gin.Context) {
 // nothing. A channel of a playlist whose limit of channels at once is used by other TVs
 // answers 409 with them ({"conflict": [{tv, channelId, channel}]}); force takes the
 // place: those TVs are told to stop and the answer waits (a few seconds at most) until
-// they did, so the provider's connection is free.
+// they did, so the provider's connection is free. With "preview": a channel playing
+// behind the TV's home (see tunePreview); {"channelId": 0, "preview": true} ends it.
 func (s *Server) tvTune(c *gin.Context) {
 	tv, _, ok := s.tvFromRequest(c)
 	if !ok {
@@ -253,12 +260,23 @@ func (s *Server) tvTune(c *gin.Context) {
 			Kind string `json:"kind"`
 			ID   int64  `json:"id"`
 		} `json:"vod"`
+		Preview bool `json:"preview"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "expected JSON {channelId, force} or {vod: {kind, id}, force}"})
 		return
 	}
+	if body.Preview && body.VOD != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "only channels preview"})
+		return
+	}
+	if body.Preview && body.ChannelID == 0 {
+		s.Presence.EndPreview(tv.ID) // a stop that comes after real viewing leaves it alone
+		c.Status(http.StatusNoContent)
+		return
+	}
 	if body.VOD != nil {
+		s.sawItem(tv, body.VOD.Kind, body.VOD.ID, true)
 		it, err := s.vodItemFor(tv, body.VOD.Kind, body.VOD.ID)
 		if err != nil {
 			status := http.StatusInternalServerError
@@ -270,6 +288,9 @@ func (s *Server) tvTune(c *gin.Context) {
 		}
 		s.tunePlaying(c, tv, s.vodPresence(tv, it), body.Force)
 		return
+	}
+	if !body.Preview {
+		s.sawPlaying(tv, "", 0, true) // a channel, or nothing: an unlocked title stopped
 	}
 	if body.ChannelID == 0 {
 		s.played(tv, presence.Playing{}) // stopped: closes its history session too
@@ -292,10 +313,10 @@ func (s *Server) tvTune(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "no such channel"})
 		return
 	}
-	p := presence.Playing{ChannelID: ch.ID, SourceID: ch.SourceID, Kind: ch.Kind, Name: ch.Name}
+	p := presence.Playing{ChannelID: ch.ID, SourceID: ch.SourceID, Kind: ch.Kind, Name: ch.Name, Preview: body.Preview}
 	if ch.Kind == "stream" {
 		p.StreamID = s.playingCopy(tv.Owner, *ch, chs)
-		if body.CopyID != 0 {
+		if body.CopyID != 0 && !body.Preview {
 			if body.CopyID != ch.ID && !isQuality(chs, ch.ID, body.CopyID) {
 				c.JSON(http.StatusNotFound, gin.H{"error": "no such quality of the channel"})
 				return
@@ -303,23 +324,61 @@ func (s *Server) tvTune(c *gin.Context) {
 			p.StreamID = body.CopyID
 		}
 	}
+	if body.Preview {
+		s.tunePreview(c, tv, p)
+		return
+	}
 	s.tunePlaying(c, tv, p, body.Force)
+}
+
+// sourceLimit is how many streams of p's playlist may play at once (0: no limit).
+func (s *Server) sourceLimit(p presence.Playing) int {
+	if p.Kind != "stream" {
+		return 0
+	}
+	if src, err := s.Store.GetSource(p.SourceID); err == nil {
+		return src.MaxStreams
+	}
+	return 0
+}
+
+// tunePreview records that a TV plays p behind its home (p.Preview) when its playlist
+// has a free place, counting the other previews (or another TV already plays that
+// stream): 200; else 409 {"busy": true}. Nothing is asked of other TVs, nothing goes to
+// the history or the TV's last channel.
+func (s *Server) tunePreview(c *gin.Context, tv store.TV, p presence.Playing) {
+	if s.Presence.Conflict(tv.ID, p, s.sourceLimit(p)) != nil {
+		c.JSON(http.StatusConflict, gin.H{"busy": true})
+		return
+	}
+	s.Presence.Play(tv.ID, tv.Name, p)
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// makeRoom stops the previews that would put p's playlist over its limit once TV tv
+// plays p (previews never keep anyone from watching), waiting a few seconds at most
+// for them to stop.
+func (s *Server) makeRoom(c *gin.Context, tv store.TV, p presence.Playing, limit int) {
+	crowd := s.Presence.Crowding(tv.ID, p, limit)
+	if crowd == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), s.takeOverWait())
+	s.Presence.EndPreviews(ctx, crowd)
+	cancel()
+	s.Logs.Add(logs.Info, "", fmt.Sprintf("%q plays %s: the preview on %s stopped", tv.Name, p.Name, tvNames(crowd)))
 }
 
 // tunePlaying records that a TV is about to play p (a channel or a file), unless the
 // playlist's places are used by other TVs: then 409 with them, or, with force, take a
 // place (see tvTune).
 func (s *Server) tunePlaying(c *gin.Context, tv store.TV, p presence.Playing, force bool) {
-	limit := 0
-	if p.Kind == "stream" {
-		if src, err := s.Store.GetSource(p.SourceID); err == nil {
-			limit = src.MaxStreams
-		}
-	}
+	limit := s.sourceLimit(p)
 	if conflict := s.Presence.Conflict(tv.ID, p, limit); conflict != nil {
 		// TVs sharing this TV's channel change with it (they are told why), rather
 		// than this TV being asked to take the place from them.
 		if followers := s.Presence.Followers(tv.ID, p, limit); followers != nil {
+			s.makeRoom(c, tv, p, limit)
 			s.played(tv, p) // so the followers join this channel
 			ctx, cancel := context.WithTimeout(c.Request.Context(), s.takeOverWait())
 			s.Presence.Follow(ctx, tv.Name, p, followers)
@@ -337,6 +396,7 @@ func (s *Server) tunePlaying(c *gin.Context, tv store.TV, p presence.Playing, fo
 		cancel()
 		s.Logs.Add(logs.Info, "", fmt.Sprintf("%q took the playlist's place from %s to play %s", tv.Name, tvNames(conflict), p.Name))
 	}
+	s.makeRoom(c, tv, p, limit)
 	s.played(tv, p)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -400,6 +460,10 @@ type otherTV struct {
 	// VOD: the movie or series (a movie or an episode playing) instead of a channel, for the
 	// TV to open; Channel is then its name (an episode's own).
 	VOD *otherVOD `json:"vod,omitempty"`
+	// Since: when it began what it plays (unix seconds; 0 when it plays nothing now);
+	// LastSeen: its last request the server kept (unix seconds; 0: never).
+	Since    int64 `json:"since"`
+	LastSeen int64 `json:"lastSeen"`
 }
 
 type otherVOD struct {
@@ -466,8 +530,14 @@ func (s *Server) tvOthers(c *gin.Context) {
 		}
 		st := states[o.ID]
 		x := otherTV{TV: o.Name, Online: st.Online, ChannelID: o.LastChannelID}
+		if seen := latest(o.LastSeen, st.LastSeen); !seen.IsZero() {
+			x.LastSeen = seen.Unix() // the server's memory, else what was stored before a restart
+		}
 		if st.Online && st.Playing.ChannelID != 0 {
 			x.Playing, x.ChannelID = true, st.Playing.ChannelID
+			if !st.Playing.Since.IsZero() {
+				x.Since = st.Playing.Since.Unix()
+			}
 		}
 		if x.ChannelID < 0 { // a movie or an episode
 			x.VOD, x.Channel = s.otherVODOf(tv, x.ChannelID)
@@ -487,6 +557,14 @@ func (s *Server) tvOthers(c *gin.Context) {
 		return out[i].TV < out[j].TV
 	})
 	c.JSON(http.StatusOK, out)
+}
+
+// latest is the later of a and b.
+func latest(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 func (s *Server) takeOverWait() time.Duration {
@@ -764,4 +842,63 @@ func (s *Server) tvEPG(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusNotFound, gin.H{"error": "no such channel"})
+}
+
+// tvEPGNow is what is on now on every channel this TV may see that the guide covers, and
+// the next two: {"<id>": {now: {title, start, stop}, next: [{title, start, stop}]}} (the
+// home's channel cards; without descriptions, which for ~8,700 channels would be megabytes).
+func (s *Server) tvEPGNow(c *gin.Context) {
+	tv, _, ok := s.tvFromRequest(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unpaired"})
+		return
+	}
+	chs, err := s.Store.ListChannels(true)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	blocks, err := s.Store.TVBlocks(tv.ID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	_, names := s.sourceNames()
+	type programme struct {
+		Title string `json:"title"`
+		Start int64  `json:"start"`
+		Stop  int64  `json:"stop"`
+		Desc  string `json:"desc,omitempty"`
+	}
+	type entry struct {
+		Now  *programme  `json:"now"`
+		Next []programme `json:"next"`
+	}
+	now := s.now()
+	g := s.EPG.Guide()
+	out := map[string]entry{}
+	for _, ch := range chs {
+		if ch.Hidden || channelBlocked(blocks, ch, names) {
+			continue
+		}
+		gid := g.Match(ch.Key, ch.Name)
+		if gid == "" {
+			continue
+		}
+		e := entry{Next: []programme{}}
+		for _, p := range g.Upcoming(gid, now, 3) {
+			pr := programme{Title: p.Title, Start: p.Start.Unix(), Stop: p.Stop.Unix()}
+			if e.Now == nil && !p.Start.After(now) && p.Stop.After(now) {
+				e.Now = &pr // no description: the card shown asks /epg?id= for it
+				continue
+			}
+			if len(e.Next) < 2 {
+				e.Next = append(e.Next, pr)
+			}
+		}
+		if e.Now != nil || len(e.Next) > 0 {
+			out[itoa(ch.ID)] = e
+		}
+	}
+	c.JSON(http.StatusOK, out)
 }

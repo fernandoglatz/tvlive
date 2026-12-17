@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -183,6 +184,21 @@ func TestCollectionMatchesByNameOnlyTitlesThatCanBeThatFilm(t *testing.T) {
 	for _, f := range got.Films {
 		if f.Play == nil || f.Play.ID != want[f.Year] {
 			t.Errorf("%d plays %+v, want title %d", f.Year, f.Play, want[f.Year])
+		}
+	}
+}
+
+func TestCreditsCarryTheirTMDBID(t *testing.T) {
+	e := newEnv(t)
+	e.vodCatalog("http://files")
+	e.srv.VODInfo = &fakeInfo{tmdbOn: true, actor: tmdb.Actor{ID: 7, Name: "A", Credits: []tmdb.Credit{
+		{Kind: "movie", TMDBID: 693134, Title: "Duna: Parte Dois", Year: 2024}}},
+		collection: tmdb.Collection{ID: 9, Name: "C", Parts: []tmdb.Credit{{Kind: "movie", TMDBID: 693134, Title: "Duna: Parte Dois", Year: 2024}}}}
+	ana := e.pairTVAs("ana@example.com", "Sala")
+	for _, path := range []string{"/api/tv/person?id=7", "/api/tv/collection?id=9"} {
+		rec := e.tvGet(ana, path, nil)
+		if !strings.Contains(rec.Body.String(), `"tmdbId":693134`) {
+			t.Errorf("%s = %s; each credit carries its TMDB id (for its info page)", path, rec.Body)
 		}
 	}
 }

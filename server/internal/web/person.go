@@ -23,10 +23,13 @@ type PersonLookup interface {
 type playJSON struct {
 	Kind string `json:"kind"`
 	ID   int64  `json:"id"`
+	// Locked: blocked for this TV; it plays after the account's PIN (see unlock.go).
+	Locked bool `json:"locked,omitempty"`
 }
 
 type creditJSON struct {
 	Kind      string    `json:"kind"`
+	TMDBID    int64     `json:"tmdbId,omitempty"`
 	Title     string    `json:"title"`
 	Year      int       `json:"year"`
 	Character string    `json:"character,omitempty"`
@@ -69,7 +72,7 @@ func (s *Server) tvPerson(c *gin.Context) {
 	}
 	credits := make([]creditJSON, 0, len(a.Credits))
 	for _, cr := range a.Credits {
-		credits = append(credits, creditJSON{Kind: cr.Kind, Title: cr.Title, Year: cr.Year, Character: cr.Character,
+		credits = append(credits, creditJSON{Kind: cr.Kind, TMDBID: cr.TMDBID, Title: cr.Title, Year: cr.Year, Character: cr.Character,
 			Poster: cr.Poster, Play: match(cr)})
 	}
 	c.JSON(http.StatusOK, gin.H{"name": a.Name, "photo": a.Photo, "place": a.Place, "bio": a.Bio,
@@ -120,6 +123,7 @@ func (s *Server) playlistMatcher(tv store.TV) (func(tmdb.Credit) *playJSON, erro
 		id   int64
 		year int
 	}
+	pin := s.hasPin(tv.Owner) // a blocked title is offered locked (it plays after the PIN)
 	byName := map[string]map[string][]named{}
 	tmdbOf := map[string]map[int64]int64{}
 	blocked := map[string]map[int64]bool{}
@@ -168,8 +172,14 @@ func (s *Server) playlistMatcher(tv store.TV) (func(tmdb.Credit) *playJSON, erro
 		if tid == 0 && cr.Original != "" {
 			tid = byTitle(cr, cr.Original)
 		}
-		if tid == 0 || blocked[cr.Kind][tid] {
+		if tid == 0 {
 			return nil
+		}
+		if blocked[cr.Kind][tid] && !s.unlocked(tv, cr.Kind, tid) {
+			if !pin {
+				return nil
+			}
+			return &playJSON{Kind: cr.Kind, ID: tid, Locked: true}
 		}
 		return &playJSON{Kind: cr.Kind, ID: tid}
 	}, nil
@@ -214,7 +224,7 @@ func (s *Server) tvCollection(c *gin.Context) {
 	}
 	films := make([]creditJSON, 0, len(col.Parts))
 	for _, p := range col.Parts {
-		films = append(films, creditJSON{Kind: p.Kind, Title: p.Title, Year: p.Year, Poster: p.Poster, Play: match(p)})
+		films = append(films, creditJSON{Kind: p.Kind, TMDBID: p.TMDBID, Title: p.Title, Year: p.Year, Poster: p.Poster, Play: match(p)})
 	}
 	c.JSON(http.StatusOK, gin.H{"name": col.Name, "overview": col.Overview, "poster": col.Poster, "films": films})
 }

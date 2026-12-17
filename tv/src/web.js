@@ -10,6 +10,8 @@
     var DOUBLE_TAP_MS = 300;   // a second tap within this is a double tap
     var SWIPE_MIN = 60;        // px of vertical travel for a swipe
     var SCROLL_STEP = 40;      // px of travel per list row scrolled
+    var ARROW_STEP_X = 90;     // px of sideways travel per card (a screen: the home, a page)
+    var ARROW_STEP_Y = 110;    // px of upward or downward travel per row
 
     var PORTRAIT_WIDTH = 1080; // the canvas width in portrait (ui.css: html.portrait)
     var PORTRAIT_RATIO = 1.25; // a window this much taller than wide is portrait
@@ -64,8 +66,11 @@
 
     // gestures(h, now): one finger's touches as taps, double taps, swipes (list closed:
     // vertical travel ≥ SWIPE_MIN, h.swipe(dy), negative = up) and list scrolling (list
-    // open: h.scroll(±SCROLL_STEP) per step while moving). h: {tap, doubleTap, swipe,
-    // scroll, listOpen}. Returns {start(x, y), move(x, y), end(x, y)}.
+    // open: h.scroll(±SCROLL_STEP) per step while moving). With a screen up (h.arrows()
+    // true: the home, a page) a drag is arrow keys instead, h.arrow(name), one per step of
+    // travel the way content follows the finger, on the first clear direction only.
+    // h: {tap, doubleTap, swipe, scroll, listOpen, arrows, arrow}. Returns {start(x, y),
+    // move(x, y), end(x, y)}.
     function gestures(h, now) {
         var sx = 0;
         var sy = 0;
@@ -73,6 +78,30 @@
         var moved = false;
         var scrolled = false;
         var lastTap = null;
+        var axis = '';     // arrows: 'x' or 'y', once the drag is clear
+        var stepped = 0;   // arrows: keys sent this drag
+
+        function arrowsOn() {
+            return !!(h.arrows && h.arrows());
+        }
+
+        function arrowsTo(x, y) {
+            var dx = x - sx;
+            var dy = y - sy;
+            if (!axis) {
+                if (!far(x, y)) {
+                    return;
+                }
+                axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+            }
+            var d = axis === 'x' ? dx : dy;
+            var n = Math.floor(Math.abs(d) / (axis === 'x' ? ARROW_STEP_X : ARROW_STEP_Y));
+            var name = axis === 'x' ? (d < 0 ? 'ArrowRight' : 'ArrowLeft') : (d < 0 ? 'ArrowDown' : 'ArrowUp');
+            while (stepped < n) {
+                stepped++;
+                h.arrow(name);
+            }
+        }
 
         function far(x, y) {
             return Math.abs(x - sx) > TAP_MOVE || Math.abs(y - sy) > TAP_MOVE;
@@ -85,10 +114,16 @@
                 ly = y;
                 moved = false;
                 scrolled = false;
+                axis = '';
+                stepped = 0;
             },
             move: function (x, y) {
                 if (far(x, y)) {
                     moved = true;
+                }
+                if (arrowsOn()) {
+                    arrowsTo(x, y);
+                    return;
                 }
                 if (!h.listOpen() || Math.abs(y - sy) <= Math.abs(x - sx)) {
                     return;
@@ -112,6 +147,10 @@
                     } else {
                         lastTap = t;
                     }
+                    return;
+                }
+                if (arrowsOn()) {
+                    arrowsTo(x, y); // the last bit of travel
                     return;
                 }
                 if (!scrolled && !h.listOpen() && Math.abs(dy) >= SWIPE_MIN && Math.abs(dy) > Math.abs(dx)) {

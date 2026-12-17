@@ -204,7 +204,7 @@ test('view marks the playing channel', () => {
 test('the menu column: up/down pick an item, enter returns it (the user\'s order)', () => {
     const nav = ListNav.create(list({ Cams: 3 }), 0);
     nav.focusMenu();
-    const order = ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'recent', 'tvs', 'info'];
+    const order = ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'trending', 'recent', 'tvs', 'info'];
     let v = plain(nav.view(10));
     assert.deepEqual(v.menu.items.map((m) => m.id), order);
     assert.equal(v.menu.items[0].selected, true);
@@ -247,7 +247,7 @@ test('the menu cursor can be carried over to a rebuilt list', () => {
     b.focusMenu();
     assert.deepEqual(plain(b.enter()), { type: 'menu', id: 'all' });
     b.setMenu(-1);
-    assert.equal(b.menuIndex(), 11, 'wraps');
+    assert.equal(b.menuIndex(), 12, 'wraps');
 });
 
 test('channel rows say whether they are favorites', () => {

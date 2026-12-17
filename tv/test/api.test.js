@@ -402,6 +402,16 @@ test('tune sends copyId when the TV plays another quality than the pick', async 
     assert.deepEqual(JSON.parse(seen[1].body), { channelId: 14, force: true });
 });
 
+test('tune with preview asks for a channel behind the home and reports a full playlist as busy', async () => {
+    const seen = [];
+    const api = Api.create('https://srv.test', fakeXhr({ 'POST /api/tv/tune': [409, { busy: true }] }, seen), memoryStorage({ 'tvlive.token': 'tok' }));
+    assert.deepEqual(plain(await api.tune(14, false, 0, true)), { busy: true });
+    assert.deepEqual(JSON.parse(seen[0].body), { channelId: 14, force: false, preview: true });
+    const ok = Api.create('https://srv.test', fakeXhr({ 'POST /api/tv/tune': [204, null] }, seen), memoryStorage({ 'tvlive.token': 'tok' }));
+    assert.deepEqual(plain(await ok.tune(0, false, 0, true)), { ok: true });
+    assert.deepEqual(JSON.parse(seen[1].body), { channelId: 0, force: false, preview: true });
+});
+
 test('vodCopies asks a film\'s copies; vodCopy saves the pick', async () => {
     const seen = [];
     const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/vod/copies?id=2': [200, { copy: 21, copies: [{ id: 21 }] }],
@@ -438,4 +448,43 @@ test('vodSkips asks where a movie\'s or episode\'s intro, recap and credits are'
     assert.equal(seen[0].headers.Authorization, 'Bearer tok');
     const down = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/vod/skips?kind=movie&id=2': [500, {}] }, []), memoryStorage({ 'tvlive.token': 't' }));
     await assert.rejects(down.vodSkips('movie', 2));
+});
+
+test('trending asks Em alta with the token', async () => {
+    const seen = [];
+    const groups = [{ id: 'movies', name: 'Filmes em alta', rows: [] }];
+    const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/trending': [200, { groups }] }, seen), memoryStorage({ 'tvlive.token': 'tok' }));
+    assert.deepEqual(plain(await api.trending()), { groups });
+    assert.equal(seen[0].headers.Authorization, 'Bearer tok');
+    const off = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/trending': [404, { error: 'no TMDB' }] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    await assert.rejects(off.trending(), (e) => e.code === 'server');
+});
+
+test('tmdbDetails asks a title by its TMDB id with the name and year it was listed with', async () => {
+    const seen = [];
+    const path = '/api/tv/tmdb/details?kind=movie&id=438631&title=Duna%3A%20Parte%20Dois&year=2024';
+    const api = Api.create('https://srv.test', fakeXhr({ ['GET ' + path]: [200, { found: true, synopsis: 'x', play: null }] }, seen), memoryStorage({ 'tvlive.token': 't' }));
+    assert.deepEqual(plain(await api.tmdbDetails('movie', 438631, 'Duna: Parte Dois', 2024)), { found: true, synopsis: 'x', play: null });
+});
+
+test('unlock posts the PIN and says how it went', async () => {
+    const seen = [];
+    const ok = Api.create('https://srv.test', fakeXhr({ 'POST /api/tv/unlock': [200, { ok: true }] }, seen), memoryStorage({ 'tvlive.token': 't' }));
+    assert.deepEqual(plain(await ok.unlock('movie', 9, '4321')), { ok: true });
+    assert.deepEqual(JSON.parse(seen[0].body), { kind: 'movie', id: 9, pin: '4321' });
+    const wrong = Api.create('https://srv.test', fakeXhr({ 'POST /api/tv/unlock': [403, { error: 'wrong pin', left: 3 }] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    assert.deepEqual(plain(await wrong.unlock('movie', 9, '1111')), { wrong: true, left: 3 });
+    const wait = Api.create('https://srv.test', fakeXhr({ 'POST /api/tv/unlock': [429, { error: 'too many tries', wait: 840 }] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    assert.deepEqual(plain(await wait.unlock('movie', 9, '1111')), { wait: 840 });
+    const gone = Api.create('https://srv.test', fakeXhr({ 'POST /api/tv/unlock': [404, { error: 'no PIN' }] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    await assert.rejects(gone.unlock('movie', 9, '1111'), (e) => e.code === 'server');
+});
+
+test('trailerReady asks whether a trailer can play on the home (fetched first when needed)', async () => {
+    const seen = [];
+    const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/trailer-ready/dQw4w9WgXcQ': [200, { ready: true }] }, seen), memoryStorage({ 'tvlive.token': 'tok' }));
+    assert.deepEqual(plain(await api.trailerReady('dQw4w9WgXcQ')), { ready: true });
+    assert.equal(seen[0].headers.Authorization, 'Bearer tok');
+    const busy = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/trailer-ready/x': [429, { error: 'busy' }] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    await assert.rejects(busy.trailerReady('x'), (e) => e.code === 'server');
 });

@@ -237,3 +237,50 @@ func TestCoversNeedsSomethingOnOrComingUp(t *testing.T) {
 		t.Error("no guide covers nothing")
 	}
 }
+
+// A guide channel's programme categories (XMLTV <category>, the first of each programme),
+// counted, for the playlists that group their channels by what they are.
+func TestGuideCategoriesOfAChannel(t *testing.T) {
+	g, err := Parse(strings.NewReader(`<tv>
+  <channel id="Cartoon.br"><display-name>Cartoon Network</display-name></channel>
+  <programme start="20261126100000 +0000" stop="20261126110000 +0000" channel="Cartoon.br"><title>A</title><category lang="pt">Desenho</category><category lang="en">Kids</category></programme>
+  <programme start="20261126110000 +0000" stop="20261126120000 +0000" channel="Cartoon.br"><title>B</title><category lang="pt">Desenho</category></programme>
+  <programme start="20261126120000 +0000" stop="20261126130000 +0000" channel="Cartoon.br"><title>C</title><category>Diversos</category></programme>
+  <programme start="20261126130000 +0000" stop="20261126140000 +0000" channel="Cartoon.br"><title>D</title></programme>
+</tv>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := g.Categories("", "Cartoon Network HD")
+	if len(got) != 2 || got["Desenho"] != 2 || got["Diversos"] != 1 {
+		t.Errorf("categories = %v", got)
+	}
+	if got := g.Categories("", "Canal Desconhecido"); len(got) != 0 {
+		t.Errorf("a channel the guide lacks = %v", got)
+	}
+	var none *Guide
+	if got := none.Categories("", "Cartoon Network"); len(got) != 0 {
+		t.Errorf("no guide = %v", got)
+	}
+}
+
+// Knows: the guide has programmes for the channel (by its key or name), at any time.
+func TestGuideKnowsAChannel(t *testing.T) {
+	g, err := Parse(strings.NewReader(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !g.Knows("", "GLOBO SP FHD") || !g.Knows("", "CNN Brasil") {
+		t.Error("channels with programmes are known")
+	}
+	if g.Knows("", "SporTV") {
+		t.Error("a guide channel without programmes is not")
+	}
+	if g.Knows("", "Canal Desconhecido") {
+		t.Error("a channel the guide lacks is not")
+	}
+	var none *Guide
+	if none.Knows("", "Globo") {
+		t.Error("no guide knows nothing")
+	}
+}

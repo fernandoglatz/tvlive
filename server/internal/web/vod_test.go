@@ -760,3 +760,123 @@ func TestMovieDetailsFromTMDBWithoutTheirCollectionAreAskedAgainOnce(t *testing.
 		t.Errorf("lookups = %d, want 1 (then kept)", len(info.calls))
 	}
 }
+
+// A title the playlist marks subtitled ("[L]": subtitles in the picture) says so in its
+// play answer, so the TV does not turn its own subtitles on over them by itself.
+func TestVODPlaySaysWhenTheFileIsSubtitled(t *testing.T) {
+	e := newEnv(t)
+	src, _ := e.s.CreateSource(store.Source{Kind: "m3u", Name: "iptv", URL: "http://x"})
+	err := e.s.UpsertVOD(src.ID, []store.VODEntry{
+		{Kind: "movie", Key: "1", Name: "Opus [L]", Group: "Filmes | Drama", URL: "http://f/1.mp4"},
+		{Kind: "movie", Key: "2", Name: "Duna", Group: "Filmes | Ação", URL: "http://f/2.mp4"},
+		{Kind: "series", Key: "10", Name: "Dreamland (2026) [L] S01E01", Group: "Series | Novas", URL: "http://f/10.mp4",
+			Series: "Dreamland (2026) [L]", Season: 1, Episode: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ana := e.pairTVAs("ana@example.com", "Sala")
+	var movies, series catalogJSON
+	decodeJSON(t, e.tvGet(ana, "/api/tv/vod/catalog?kind=movie", nil), &movies)
+	decodeJSON(t, e.tvGet(ana, "/api/tv/vod/catalog?kind=series", nil), &series)
+	var s seriesJSON
+	decodeJSON(t, e.tvGet(ana, "/api/tv/vod/series/"+itoa(series.Titles[0].ID), nil), &s)
+	ids := map[string]string{}
+	for _, m := range movies.Titles {
+		ids[m.Name] = "movie&id=" + itoa(m.ID)
+	}
+	ids["episode"] = "episode&id=" + itoa(s.Seasons[0].Episodes[0].ID)
+	for name, want := range map[string]bool{"Opus": true, "Duna": false, "episode": true} {
+		q, ok := ids[name]
+		if !ok {
+			t.Fatalf("no %s in %+v", name, movies.Titles)
+		}
+		var play struct{ Subtitled bool }
+		decodeJSON(t, e.tvGet(ana, "/api/tv/vod/play?kind="+q, nil), &play)
+		if play.Subtitled != want {
+			t.Errorf("%s: subtitled = %v, want %v", name, play.Subtitled, want)
+		}
+	}
+}
+
+// A series in a dubbed and an [L] version: the lists show the dubbed one (the [L] one is
+// reached from its page's Versão button), each page names the other version, Novidades
+// shows the pair once.
+func TestSeriesVersions(t *testing.T) {
+	e := newEnv(t)
+	src, _ := e.s.CreateSource(store.Source{Kind: "m3u", Name: "iptv", URL: "http://x"})
+	err := e.s.UpsertVOD(src.ID, []store.VODEntry{
+		{Kind: "series", Key: "d1", Name: "Dreamland (2026) S01E01", Group: "Series | Novas", URL: "http://f/d1.mp4", Series: "Dreamland (2026)", Season: 1, Episode: 1},
+		{Kind: "series", Key: "l1", Name: "Dreamland (2026) [L] S01E01", Group: "Series | Legendadas", URL: "http://f/l1.mp4", Series: "Dreamland (2026) [L]", Season: 1, Episode: 1},
+		{Kind: "series", Key: "p1", Name: "Percy [L] S01E01", Group: "Series | Legendadas", URL: "http://f/p1.mp4", Series: "Percy [L]", Season: 1, Episode: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ana := e.pairTVAs("ana@example.com", "Sala")
+	var cat catalogJSON
+	decodeJSON(t, e.tvGet(ana, "/api/tv/vod/catalog?kind=series", nil), &cat)
+	var names []string
+	ids := map[string]int64{}
+	for _, ti := range cat.Titles {
+		names = append(names, ti.Name)
+		ids[ti.Name] = ti.ID
+	}
+	if strings.Join(names, ",") != "Dreamland (2026),Percy [L]" {
+		t.Fatalf("series = %v (the [L] twin left out; an [L] series alone stays)", names)
+	}
+	for _, c := range cat.Categories {
+		for _, id := range c.IDs {
+			if _, ok := ids[nameOf(cat, id)]; !ok {
+				t.Errorf("category %q lists a hidden series %d", c.Name, id)
+			}
+		}
+	}
+	all, _, _ := e.s.VODCatalog("series")
+	var leg int64
+	for _, ti := range all {
+		if ti.Name == "Dreamland (2026) [L]" {
+			leg = ti.ID
+		}
+	}
+	var page struct {
+		Versions []struct {
+			ID        int64
+			Subtitled bool
+		}
+	}
+	decodeJSON(t, e.tvGet(ana, "/api/tv/vod/series/"+itoa(ids["Dreamland (2026)"]), nil), &page)
+	if len(page.Versions) != 1 || page.Versions[0].ID != leg || !page.Versions[0].Subtitled {
+		t.Errorf("dubbed page versions = %+v, want the [L] one %d", page.Versions, leg)
+	}
+	page.Versions = nil
+	decodeJSON(t, e.tvGet(ana, "/api/tv/vod/series/"+itoa(leg), nil), &page)
+	if len(page.Versions) != 1 || page.Versions[0].ID != ids["Dreamland (2026)"] || page.Versions[0].Subtitled {
+		t.Errorf("[L] page versions = %+v", page.Versions)
+	}
+	page.Versions = nil
+	decodeJSON(t, e.tvGet(ana, "/api/tv/vod/series/"+itoa(ids["Percy [L]"]), nil), &page)
+	if len(page.Versions) != 0 {
+		t.Errorf("no twin: no versions, got %+v", page.Versions)
+	}
+	var news struct {
+		Series []struct{ Name string }
+	}
+	decodeJSON(t, e.tvGet(ana, "/api/tv/news", nil), &news)
+	var newNames []string
+	for _, n := range news.Series {
+		newNames = append(newNames, n.Name)
+	}
+	if strings.Join(newNames, ",") != "Dreamland (2026),Percy [L]" && strings.Join(newNames, ",") != "Percy [L],Dreamland (2026)" {
+		t.Errorf("news series = %v (the pair once)", newNames)
+	}
+}
+
+func nameOf(cat catalogJSON, id int64) string {
+	for _, t := range cat.Titles {
+		if t.ID == id {
+			return t.Name
+		}
+	}
+	return ""
+}

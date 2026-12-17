@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { load, memoryStorage } = require('./helpers');
 
-const W = load(['i18n.js', 'channels.js', 'vod.js', 'app.js']);
+const W = load(['i18n.js', 'channels.js', 'vod.js', 'home.js', 'app.js']);
 const App = W.TvLive.App;
 
 const LIST = [
@@ -190,8 +190,8 @@ function harness(opts) {
         // tune answers at once (a synchronous thenable), so tunes stay in step with keys.
         tuneCalls: [],
         tuneAnswers: [],
-        tune: (id, force, copyId) => {
-            api.tuneCalls.push(copyId ? [id, !!force, copyId] : [id, !!force]);
+        tune: (id, force, copyId, preview) => {
+            api.tuneCalls.push(preview ? [id, !!force, 'preview'] : copyId ? [id, !!force, copyId] : [id, !!force]);
             const a = api.tuneAnswers.length ? api.tuneAnswers.shift() : { ok: true };
             return { then: (ok, fail) => (a instanceof Error ? fail && fail(a) : ok && ok(a)) };
         },
@@ -314,6 +314,7 @@ function harness(opts) {
         reload: () => log.push('reload'),
         linkOnly: !!opts.linkOnly,
         startChannelId: opts.startChannelId || null,
+        homeFirst: !!opts.homeFirst,
         label: 'Samsung TV',
         now: () => clock.t,
         appVersion: opts.appVersion || '0.5.0-tv',
@@ -1009,7 +1010,7 @@ const menuAt = (h) => (h.ui.view.menu.items.find((m) => m.selected) || {}).id;
 
 // menuTo(h, id): down the menu until the entry id ('movies', 'favorites', ...) is under the cursor.
 function menuTo(h, id) {
-    for (let i = 0; i < 12 && menuAt(h) !== id; i++) h.app.key('ArrowDown');
+    for (let i = 0; i < 14 && menuAt(h) !== id; i++) h.app.key('ArrowDown');
     assert.equal(menuAt(h), id, 'the menu reaches ' + id);
 }
 
@@ -1125,9 +1126,9 @@ test('hovering an entry of the menu switches the list without OK; the order is t
     press(h, 'Enter');
     toMenu(h); // menu, on Buscar
     assert.deepEqual(h.ui.view.menu.items.map((m) => m.id),
-        ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'recent', 'tvs', 'info'], 'no star item');
-    for (const mode of ['cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'recent', 'tvs']) {
-        h.app.key('ArrowDown');
+        ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'trending', 'recent', 'tvs', 'info'], 'no star item');
+    for (const mode of ['cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'news', 'recent', 'tvs']) {
+        h.app.key('ArrowDown'); // Em alta (after Novidades) is a screen, like Sobre: the list stays on Novidades
         assert.equal(h.ui.view.mode, mode, 'hovering ' + mode);
         assert.equal(h.ui.view.focus, 'menu', 'the cursor stays in the menu');
     }
@@ -1675,8 +1676,8 @@ test('Recentes asks the server again each time it is shown', async () => {
     await toRecent(h);
     assert.deepEqual(h.ui.view.channels.items.map((c) => c.number), [3]);
     h.api.recentAnswer = [12, 13];
-    h.app.key('ArrowUp'); // Favoritos
-    h.app.key('ArrowDown'); // Recentes again
+    menuTo(h, 'favorites');
+    menuTo(h, 'recent'); // Recentes again
     await tick();
     assert.equal(h.api.recentCalls, 2);
     assert.deepEqual(h.ui.view.channels.items.map((c) => c.number), [2, 3]);
@@ -1949,7 +1950,7 @@ test('the menu has Câmeras after Recentes', async () => {
     h.app.start();
     await tick();
     press(h, 'Enter');
-    assert.deepEqual(h.ui.view.menu.items.map((m) => m.id), ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'recent', 'tvs', 'info']);
+    assert.deepEqual(h.ui.view.menu.items.map((m) => m.id), ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'trending', 'recent', 'tvs', 'info']);
 });
 
 test('Todos os canais leaves the cameras out', async () => {
@@ -2210,12 +2211,12 @@ async function toVod(h, id) {
 const toMovies = (h) => toVod(h, 'movies');
 const toSeries = (h) => toVod(h, 'series');
 
-test('the menu has Filmes and Séries after Rádios', async () => {
+test('the menu has Filmes and Séries after Rádios, Em alta after Novidades', async () => {
     const h = vodHarness();
     h.app.start();
     await tick();
     press(h, 'Enter');
-    assert.deepEqual(h.ui.view.menu.items.map((m) => m.id), ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'recent', 'tvs', 'info']);
+    assert.deepEqual(h.ui.view.menu.items.map((m) => m.id), ['search', 'cameras', 'all', 'movies', 'series', 'actors', 'radios', 'favorites', 'news', 'trending', 'recent', 'tvs', 'info']);
 });
 
 test('Filmes lists the movies by category, with progress and stars; the panel shows the details', async () => {
@@ -3231,7 +3232,7 @@ test('OK on a movie opens its page; Assistir plays it from the start', async () 
     press(h, 'Enter');
     await tick();
     assert.deepEqual(h.player.files, [], 'nothing plays yet');
-    assert.deepEqual([h.ui.title.name, h.ui.title.buttons, h.ui.title.index], ['Duna', ['Assistir', 'Voltar'], 0]);
+    assert.deepEqual([h.ui.title.name, h.ui.title.buttons, h.ui.title.index], ['Duna', ['Assistir', '★ Favoritar', 'Voltar'], 0]);
     press(h, 'Enter');
     assert.equal(h.ui.title, null, 'the page goes');
     await tick();
@@ -3243,7 +3244,7 @@ test('a started movie\'s page offers Continuar de 41:10 and Do início', async (
     const h = await moviesOpen();
     press(h, 'Enter'); // Terra Revolta, 41:10 in
     await tick();
-    assert.deepEqual(h.ui.title.buttons, ['Continuar de 41:10', 'Do início', 'Voltar']);
+    assert.deepEqual(h.ui.title.buttons, ['Continuar de 41:10', 'Do início', '★ Favoritar', 'Voltar']);
     assert.equal(h.ui.choice, null, 'no dialog: the page asks');
     h.app.key('ArrowRight');
     assert.equal(h.ui.title.index, 1);
@@ -3274,7 +3275,7 @@ test('Back (or Voltar) on the page returns to the list on the same row', async (
     await tick();
     assert.equal(h.ui.title.name, 'Duna', 'on the same row');
     h.app.key('ArrowLeft'); // wraps to Voltar
-    assert.equal(h.ui.title.index, 1);
+    assert.equal(h.ui.title.index, 2);
     press(h, 'Enter');
     assert.equal(h.ui.title, null);
     assert.equal(h.ui.isListOpen(), true);
@@ -3379,7 +3380,7 @@ test('OK on a series opens its page; Continuar plays the episode being watched w
     const h = await seriesOpen((x) => { x.api.playAnswers['episode 32'].position = 600; x.api.playAnswers['episode 32'].duration = 3000; });
     press(h, 'Enter'); // Dark: E1 watched, E2 half
     await tick();
-    assert.deepEqual([h.ui.title.name, h.ui.title.buttons], ['Dark', ['Continuar T1 E2', 'Episódios', 'Voltar']]);
+    assert.deepEqual([h.ui.title.name, h.ui.title.buttons], ['Dark', ['Continuar T1 E2', 'Episódios', '★ Favoritar', 'Voltar']]);
     press(h, 'Enter');
     assert.equal(h.ui.title, null);
     await tick();
@@ -3400,7 +3401,7 @@ test('a series never watched offers Assistir T1 E1', async () => {
     });
     press(h, 'Enter');
     await tick();
-    assert.deepEqual(h.ui.title.buttons, ['Assistir T1 E1', 'Episódios', 'Voltar']);
+    assert.deepEqual(h.ui.title.buttons, ['Assistir T1 E1', 'Episódios', '★ Favoritar', 'Voltar']);
     press(h, 'Enter');
     await tick();
     await tick();
@@ -3412,7 +3413,7 @@ test('a series without episodes offers only Episódios and Voltar', async () => 
     const h = await seriesOpen((x) => { x.api.vodSeriesAnswer = { id: 7, name: 'Dark', seasons: [] }; });
     press(h, 'Enter');
     await tick();
-    assert.deepEqual(h.ui.title.buttons, ['Episódios', 'Voltar']);
+    assert.deepEqual(h.ui.title.buttons, ['Episódios', '★ Favoritar', 'Voltar']);
 });
 
 test('a series whose episodes cannot be read says so and opens no page', async () => {
@@ -3909,7 +3910,7 @@ test('Back in the episodes returns to the page; Back again to the list', async (
     const h = await episodesOpen();
     press(h, 'Back');
     assert.equal(h.ui.titleEps, null);
-    assert.deepEqual(h.ui.title.buttons, ['Continuar T1 E2', 'Episódios', 'Voltar']);
+    assert.deepEqual(h.ui.title.buttons, ['Continuar T1 E2', 'Episódios', '★ Favoritar', 'Voltar']);
     assert.equal(h.ui.title.index, 1, 'on Episódios');
     press(h, 'Back');
     assert.equal(h.ui.title, null);
@@ -4658,7 +4659,7 @@ test('Elenco on a page shows the cast as photos (as when paused); ←/→ choose
     press(h, 'Enter');
     await tick();
     await tick();
-    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Elenco', 'Voltar']);
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Elenco', '★ Favoritar', 'Voltar']);
     h.app.key('ArrowRight'); // Elenco
     press(h, 'Enter');
     assert.equal(h.ui.choice, null, 'not a list of names');
@@ -4677,7 +4678,7 @@ test('Elenco on a page shows the cast as photos (as when paused); ←/→ choose
     assert.equal(h.ui.person, null);
     await tick();
     await tick();
-    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Elenco', 'Voltar'], 'back on the page');
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Elenco', '★ Favoritar', 'Voltar'], 'back on the page');
     h.app.key('ArrowRight');
     press(h, 'Enter'); // Elenco again
     press(h, 'Back'); // the photos → the page
@@ -4716,11 +4717,11 @@ const TRAILERS = { trailer: 'dublado0001', trailers: ['dublado0001', 'legendado0
 
 test('a page has a Trailer button when TMDB knows one; none without', async () => {
     const h = await dunaPage(TRAILERS);
-    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Trailer', 'Voltar']);
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Trailer', '★ Favoritar', 'Voltar']);
     const none = await dunaPage({ trailer: '', trailers: [] });
-    assert.deepEqual(none.ui.title.buttons, ['Assistir', 'Voltar']);
+    assert.deepEqual(none.ui.title.buttons, ['Assistir', '★ Favoritar', 'Voltar']);
     const old = await dunaPage({ trailer: 'only000001' }); // details from before the alternatives
-    assert.deepEqual(old.ui.title.buttons, ['Assistir', 'Trailer', 'Voltar']);
+    assert.deepEqual(old.ui.title.buttons, ['Assistir', 'Trailer', '★ Favoritar', 'Voltar']);
 });
 
 test('on a TV, Trailer plays the server\'s copy in the TV\'s player, with the timeline bar', async () => {
@@ -4903,7 +4904,7 @@ test('actor → title → its cast → another actor → title: each Back goes o
     press(h, 'Enter'); // Duna's page
     await tick();
     await tick();
-    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Elenco', 'Voltar']);
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Elenco', '★ Favoritar', 'Voltar']);
     h.app.key('ArrowRight'); // Elenco
     press(h, 'Enter');
     h.app.key('ArrowRight'); // Rebecca
@@ -5051,7 +5052,7 @@ test('playing with the details up: Back hides them (the menu does not open); OK 
 
 test('a movie in a film series has a Coleção button: its films newest first, ▶ on what plays; Back the page', async () => {
     const h = await dunaPage({ collection: { id: 726871, name: 'Duna: Coleção' }, people: CAST });
-    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Coleção', 'Elenco', 'Voltar']);
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Coleção', 'Elenco', '★ Favoritar', 'Voltar']);
     h.app.key('ArrowRight'); // Coleção
     press(h, 'Enter');
     assert.equal(h.ui.busy, true);
@@ -5069,7 +5070,7 @@ test('a movie in a film series has a Coleção button: its films newest first, �
     assert.equal(h.ui.person, null);
     await tick();
     await tick();
-    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Coleção', 'Elenco', 'Voltar'], 'back on the page');
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Coleção', 'Elenco', '★ Favoritar', 'Voltar'], 'back on the page');
 });
 
 test('a film opened from its series: Back returns to the series', async () => {
@@ -5087,7 +5088,7 @@ test('a film opened from its series: Back returns to the series', async () => {
 
 test('a movie in no film series: no Coleção button', async () => {
     const h = await dunaPage({ collection: null });
-    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Voltar']);
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', '★ Favoritar', 'Voltar']);
 });
 
 test('a trailer seen while a movie played: after it, that movie goes on where it was (no channel tunes), under the page', async () => {
@@ -5751,7 +5752,7 @@ async function dunaPageWithCopies(setup) {
 
 test('a film in several copies: its page plays the best one and offers Qualidade', async () => {
     const h = await dunaPageWithCopies();
-    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Qualidade: 4K HDR · Dublado', 'Voltar']);
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Qualidade: 4K HDR · Dublado', '★ Favoritar', 'Voltar']);
     press(h, 'Enter'); // Assistir
     await tick();
     await tick();
@@ -5775,7 +5776,7 @@ test('Qualidade lists the copies best first; a pick is saved and the page plays 
     await tick();
     await tick();
     await tick();
-    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Qualidade: HD · Legendado', 'Voltar'], 'the page again, on that copy');
+    assert.deepEqual(h.ui.title.buttons, ['Assistir', 'Qualidade: HD · Legendado', '★ Favoritar', 'Voltar'], 'the page again, on that copy');
     press(h, 'Enter');
     await tick();
     await tick();
@@ -6015,3 +6016,2315 @@ test('Outras TVs shows the movie or series another TV watches (or watched last);
     await tick();
     assert.equal(h.ui.title.name, 'Dark (2017)', 'the series\' page');
 });
+
+// --- Em alta: a screen like a streaming app's home (TMDB), ▶ on what the playlist has ---
+
+const TRENDING = () => ({ groups: [
+    { id: 'movies', name: 'Filmes em alta', rows: [
+        { kind: 'movie', tmdbId: 438631, title: 'Duna', year: 2021, poster: 'http://img/duna.jpg', card: 'http://img/w300/duna.jpg',
+            backdrop: 'http://img/w1280/duna.jpg', overview: 'Paul…', play: { kind: 'movie', id: 2 } },
+        { kind: 'movie', tmdbId: 1, title: 'Outro', year: 2026, poster: 'http://img/1.jpg', overview: 'Um filme.', play: null },
+        { kind: 'movie', tmdbId: 5, title: 'Proibido', year: 2025, poster: '', overview: '', play: { kind: 'movie', id: 9, locked: true } }] },
+    { id: 'series', name: 'Séries em alta', rows: [
+        { kind: 'series', tmdbId: 70523, title: 'Dark', year: 2017, poster: '', overview: '', play: { kind: 'series', id: 7 } }] },
+    { id: 'cinema', name: 'Nos cinemas', rows: [
+        { kind: 'movie', tmdbId: 9, title: 'No Cinema', year: 2026, poster: '', overview: '', play: null }] },
+    { id: 'provider-8', name: 'Netflix', rows: [
+        { kind: 'series', tmdbId: 30, title: 'Série Netflix', year: 0, poster: '', overview: '', play: null }] }] });
+
+function trendingHarness(opts) {
+    const h = vodHarness(opts);
+    h.ui.shelf = null;
+    h.ui.showShelf = (v) => { h.ui.shelf = JSON.parse(JSON.stringify(v)); };
+    h.ui.hideShelf = () => { h.ui.shelf = null; };
+    h.ui.showHome = h.ui.showShelf;
+    h.ui.hideHome = h.ui.hideShelf;
+    h.api.trendingCalls = 0;
+    h.api.trendingAnswer = TRENDING();
+    h.api.trending = () => { h.api.trendingCalls++; return h.api.trendingAnswer instanceof Error ? Promise.reject(h.api.trendingAnswer) : Promise.resolve(JSON.parse(JSON.stringify(h.api.trendingAnswer))); };
+    h.api.tmdbDetailsCalls = [];
+    h.api.tmdbDetailsAnswers = {};
+    h.api.tmdbDetails = (kind, id, title, year) => {
+        h.api.tmdbDetailsCalls.push([kind, id, title, year]);
+        const a = h.api.tmdbDetailsAnswers[kind + ' ' + id];
+        return a ? Promise.resolve(JSON.parse(JSON.stringify(a))) : Promise.resolve({ found: true, synopsis: 'TMDB ' + id, genre: 'Drama', play: null });
+    };
+    return h;
+}
+
+// toTrending: the menu, Em alta, OK: the screen.
+async function toTrending(h) {
+    press(h, 'Enter');
+    toMenu(h);
+    menuTo(h, 'trending');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    await tick();
+}
+
+// shelfAt(h): [row name, poster title] under the cursor.
+function shelfAt(h) {
+    const row = h.ui.shelf.rows.find((r) => r.selected);
+    const item = row && row.items.find((i) => i.selected);
+    return [row && row.name, item && item.title];
+}
+
+test('Em alta is a screen opened by OK, like Sobre: hovering it leaves the list as it is', async () => {
+    const h = trendingHarness();
+    h.app.start();
+    await tick();
+    press(h, 'Enter');
+    toMenu(h);
+    menuTo(h, 'news');
+    const before = h.ui.view.mode;
+    menuTo(h, 'trending');
+    assert.equal(h.ui.view.mode, before, 'hovering does not switch the list');
+    assert.equal(h.ui.shelf, null);
+    assert.equal(h.api.trendingCalls, 0, 'nothing asked yet');
+    press(h, 'Enter');
+    assert.equal(h.ui.shelf.loading, true, 'Carregando… at once');
+    await tick();
+    await tick();
+    assert.equal(h.api.trendingCalls, 1);
+    assert.equal(h.ui.shelf.loading, false);
+    assert.equal(h.ui.shelf.bar.tabs.find((x) => x.selected).id, 'home', 'the home, on Início (the bar instead of a title)');
+});
+
+test('Em alta: one row of cards per group, in the server\'s order, the fixed ones translated', async () => {
+    const h = trendingHarness({ lang: 'en' });
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    assert.deepEqual(h.ui.shelf.rows.map((r) => r.name), ['Trending movies', 'Trending series', 'In cinemas', 'Netflix'], 'every row (they scroll)');
+    assert.equal(h.ui.shelf.top, 0, 'the first row at the top');
+    assert.deepEqual(h.ui.shelf.rows[0].items.map((i) => [i.title, i.mark, i.image, !!i.tall]),
+        [['Duna', 'play', 'http://img/w300/duna.jpg', false], ['Outro', '', 'http://img/1.jpg', true], ['Proibido', 'lock', '', false]],
+        'the backdrop as a wide card; without one, the poster inside it');
+    assert.deepEqual(shelfAt(h), ['Trending movies', 'Duna'], 'on the first poster');
+});
+
+test('Em alta scrolls like a streaming home: the cursor\'s row slides to the top, each row keeping its place', async () => {
+    const h = trendingHarness();
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight');
+    assert.deepEqual(shelfAt(h), ['Filmes em alta', 'Proibido']);
+    h.app.key('ArrowRight'); // the last: stays
+    assert.deepEqual(shelfAt(h), ['Filmes em alta', 'Proibido']);
+    h.app.key('ArrowDown');
+    assert.deepEqual(shelfAt(h), ['Séries em alta', 'Dark']);
+    assert.equal(h.ui.shelf.top, 1, 'its row slid to the top');
+    h.app.key('ArrowUp');
+    assert.deepEqual(shelfAt(h), ['Filmes em alta', 'Proibido'], 'the row kept its place');
+    h.app.key('ArrowDown');
+    h.app.key('ArrowDown');
+    h.app.key('ArrowDown'); // Netflix
+    assert.deepEqual(shelfAt(h), ['Netflix', 'Série Netflix']);
+    assert.equal(h.ui.shelf.top, 3);
+    h.app.key('ArrowDown'); // the last row: stays
+    assert.deepEqual(shelfAt(h), ['Netflix', 'Série Netflix']);
+});
+
+test('Em alta: a long row slides with the cursor, the one before it still in sight; far posters load later', async () => {
+    const h = trendingHarness();
+    const many = [];
+    for (let i = 0; i < 20; i++) many.push({ kind: 'movie', tmdbId: 100 + i, title: 'F' + i, year: 2026, poster: '', play: null });
+    h.api.trendingAnswer = { groups: [{ id: 'movies', name: 'Filmes em alta', rows: many }] };
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    assert.equal(h.ui.shelf.rows[0].items.length, 7, 'the cards near the cursor (5 on screen and 2 more)');
+    assert.equal(h.ui.shelf.rows[0].start, 0);
+    h.app.key('ArrowRight');
+    assert.equal(h.ui.shelf.rows[0].start, 0, 'the second card: no slide yet');
+    h.app.key('ArrowRight');
+    assert.equal(h.ui.shelf.rows[0].start, 1, 'the third: the row slides, the one before stays in sight');
+    for (let i = 0; i < 17; i++) h.app.key('ArrowRight');
+    assert.deepEqual(shelfAt(h), ['Filmes em alta', 'F19']);
+    assert.equal(h.ui.shelf.rows[0].start, 15, 'the end of the row: the last 5 on screen, no gap after them');
+});
+
+test('Em alta: the highlighted title fills the screen, its details from TMDB when the playlist lacks it', async () => {
+    const h = trendingHarness();
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    assert.equal(h.ui.shelf.details.backdrop, 'http://img/w1280/duna.jpg', 'its picture at once, from the list');
+    await h.runTimers(300);
+    await tick();
+    assert.ok(h.api.detailsCalls.indexOf('movie 2') >= 0, 'Duna: the playlist\'s details');
+    assert.equal(h.ui.shelf.details.synopsis, 'Sinopse 2');
+    h.app.key('ArrowRight'); // Outro
+    assert.equal(h.ui.shelf.details.name, 'Outro');
+    await h.runTimers(300);
+    await tick();
+    assert.deepEqual(h.api.tmdbDetailsCalls, [['movie', 1, 'Outro', 2026]]);
+    assert.equal(h.ui.shelf.details.synopsis, 'TMDB 1');
+    assert.equal(h.ui.shelf.details.meta, 'Drama');
+});
+
+test('Em alta: "Com" the first two actors under the title, as Google TV', async () => {
+    const h = trendingHarness();
+    h.api.tmdbDetailsAnswers['movie 1'] = { found: true, synopsis: 's', cast: 'Selena Gomez, Leighton Meester, Katie Cassidy', play: null };
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    h.app.key('ArrowRight'); // Outro
+    await h.runTimers(300);
+    await tick();
+    assert.equal(h.ui.shelf.details.people, 'Com Selena Gomez e Leighton Meester');
+});
+
+test('Em alta without TMDB says it needs the key; failing says so; empty says so', async () => {
+    const off = trendingHarness({ infoAnswer: { serverVersion: '0.5.0', tmdb: false } });
+    off.api.trendingAnswer = err('server');
+    off.app.start();
+    await tick();
+    await toTrending(off);
+    assert.equal(off.ui.shelf.message, 'Em alta precisa da chave do TMDB no servidor');
+    const failing = trendingHarness({ infoAnswer: { serverVersion: '0.5.0', tmdb: true } });
+    failing.api.trendingAnswer = err('server');
+    failing.app.start();
+    await tick();
+    await toTrending(failing);
+    assert.equal(failing.ui.shelf.message, 'Não foi possível carregar Em alta');
+    const empty = trendingHarness();
+    empty.api.trendingAnswer = { groups: [] };
+    empty.app.start();
+    await tick();
+    await toTrending(empty);
+    assert.equal(empty.ui.shelf.message, 'Nada em alta agora');
+});
+
+test('Back on Em alta returns to the menu, on Em alta, the list as it was', async () => {
+    const h = trendingHarness();
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    press(h, 'Back');
+    assert.equal(h.ui.shelf, null);
+    assert.equal(h.ui.isListOpen(), true);
+    assert.equal(menuAt(h), 'trending');
+    assert.equal(h.ui.view.focus, 'menu');
+});
+
+test('Em alta takes the pointer: a poster under it is highlighted, a click opens it', async () => {
+    const h = trendingHarness();
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    h.app.point('shelf', 1 * 100000 + 0, false); // row 2, first poster
+    assert.deepEqual(shelfAt(h), ['Séries em alta', 'Dark']);
+    h.app.point('shelf', 0 * 100000 + 1, true); // Outro
+    await tick();
+    await tick();
+    await tick();
+    assert.equal(h.ui.title.name, 'Outro');
+});
+
+// --- From Em alta: the playlist's page, the info page, actors, collections ---
+
+const OUTRO_INFO = { found: true, synopsis: 'Um filme.', genre: 'Drama', trailers: ['trailer0001'],
+    people: [{ id: 1190668, name: 'Timothée Chalamet', character: 'X', photo: '' }], collection: { id: 726871, name: 'Coleção' }, play: null };
+const PAUL_WITH_IDS = () => {
+    const p = PAUL();
+    p.credits[0].tmdbId = 787699; // Wonka: not in the playlist
+    p.credits[3].tmdbId = 157336; // Interestelar
+    return p;
+};
+
+async function outroPage(prep) {
+    const h = trendingHarness();
+    h.api.tmdbDetailsAnswers['movie 1'] = OUTRO_INFO;
+    if (prep) prep(h);
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    h.app.key('ArrowRight'); // Outro
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    await tick();
+    return h;
+}
+
+test('OK on a ▶ poster opens the playlist page over Em alta; Back returns to the same poster', async () => {
+    const h = trendingHarness();
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    press(h, 'Enter'); // Duna
+    await tick();
+    await tick();
+    assert.equal(h.ui.title.name, 'Duna');
+    assert.equal(h.ui.title.buttons[0], 'Assistir');
+    assert.equal(h.ui.shelf, null, 'the page in front');
+    press(h, 'Back');
+    assert.equal(h.ui.title, null);
+    assert.deepEqual(shelfAt(h), ['Filmes em alta', 'Duna'], 'Em alta again, on Duna');
+});
+
+test('OK on a poster the playlist lacks opens its page, without Assistir', async () => {
+    const h = await outroPage();
+    assert.equal(h.ui.title.name, 'Outro');
+    assert.equal(h.ui.title.synopsis, 'Um filme.');
+    assert.deepEqual(h.ui.title.buttons, ['Trailer', 'Coleção', 'Elenco', 'Voltar'], 'what TMDB has; nothing to play');
+    press(h, 'Back');
+    assert.equal(h.ui.title, null);
+    assert.deepEqual(shelfAt(h), ['Filmes em alta', 'Outro']);
+});
+
+test('Assistir from Em alta closes the screen and plays', async () => {
+    const h = trendingHarness();
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    press(h, 'Enter'); // Duna
+    await tick();
+    await tick();
+    press(h, 'Enter'); // Assistir
+    await tick();
+    await tick();
+    await tick();
+    assert.equal(h.ui.shelf, null);
+    assert.ok(h.player.files.length > 0, 'it plays');
+});
+
+test('OK on an actor\'s film without ▶ opens its info page; Back unwinds to Em alta', async () => {
+    const h = await outroPage((x) => { x.api.personAnswer = PAUL_WITH_IDS(); });
+    press(h, 'ArrowRight');
+    press(h, 'ArrowRight'); // Elenco
+    press(h, 'Enter');
+    press(h, 'Enter'); // Timothée
+    await tick();
+    assert.equal(h.ui.person.name, 'Timothée Chalamet');
+    h.app.key('ArrowUp'); // Wonka (no ▶)
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    await tick();
+    assert.equal(h.ui.title.name, 'Wonka');
+    assert.ok(h.ui.title.buttons.indexOf('Assistir') < 0, 'nothing to play');
+    assert.deepEqual(h.api.tmdbDetailsCalls.slice(-1)[0], ['movie', 787699, 'Wonka', 2023]);
+    press(h, 'Back'); // → the actor
+    assert.equal(h.ui.person.name, 'Timothée Chalamet');
+    press(h, 'Back'); // → Outro's page
+    await tick();
+    await tick();
+    assert.equal(h.ui.title.name, 'Outro');
+    press(h, 'Back'); // → Em alta, on Outro
+    assert.equal(h.ui.title, null);
+    assert.deepEqual(shelfAt(h), ['Filmes em alta', 'Outro']);
+});
+
+test('OK on a film of a collection without ▶ opens its info page too', async () => {
+    const h = await outroPage((x) => {
+        x.api.collection = () => Promise.resolve({ name: 'Coleção', overview: '', poster: '', films: [
+            { kind: 'movie', title: 'Parte Dois', year: 2024, tmdbId: 693134, play: null }] });
+    });
+    press(h, 'ArrowRight'); // Coleção
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.equal(h.ui.person.name, 'Coleção');
+    press(h, 'Enter'); // Parte Dois
+    await tick();
+    await tick();
+    await tick();
+    assert.equal(h.ui.title.name, 'Parte Dois');
+    assert.deepEqual(h.api.tmdbDetailsCalls.slice(-1)[0], ['movie', 693134, 'Parte Dois', 2024]);
+});
+
+test('an info page whose details say the playlist has it turns into the playable page', async () => {
+    const h = await outroPage((x) => { x.api.tmdbDetailsAnswers['movie 1'] = Object.assign({}, OUTRO_INFO, { play: { kind: 'movie', id: 2 } }); });
+    await tick();
+    await tick();
+    assert.equal(h.ui.title.buttons[0], 'Assistir', "Duna's own page: it plays");
+    assert.equal(h.ui.title.name, 'Outro');
+});
+
+// --- The admin PIN: a blocked title from Em alta, an actor or a collection ---
+
+function pinHarness() {
+    const h = trendingHarness();
+    h.ui.pin = null;
+    h.ui.showPin = (v) => { h.ui.pin = JSON.parse(JSON.stringify(v)); };
+    h.ui.hidePin = () => { h.ui.pin = null; };
+    h.api.unlockCalls = [];
+    h.api.unlockAnswers = [];
+    h.api.unlock = (kind, id, pin) => {
+        h.api.unlockCalls.push([kind, id, pin]);
+        const a = h.api.unlockAnswers.length ? h.api.unlockAnswers.shift() : { ok: true };
+        return a instanceof Error ? Promise.reject(a) : Promise.resolve(a);
+    };
+    h.api.playAnswers['movie 9'] = { url: 'http://h/9.mp4', proxy: '/p/9', name: 'Proibido', position: 0, duration: 0, next: 0 };
+    return h;
+}
+
+async function onProibido(h) {
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight'); // Proibido (locked)
+}
+
+const typePin = (h, pin) => pin.split('').forEach((d) => h.app.key(d));
+
+test('a locked poster asks for the PIN before its page; the right one opens it', async () => {
+    const h = pinHarness();
+    await onProibido(h);
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.ui.title, null, 'no page yet');
+    assert.equal(h.ui.pin.title, 'PIN do administrador');
+    assert.equal(h.ui.pin.name, 'Proibido');
+    typePin(h, '432');
+    assert.equal(h.ui.pin.filled, 3);
+    assert.deepEqual(h.api.unlockCalls, [], 'not sent before 4 digits');
+    h.app.key('1');
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.api.unlockCalls, [['movie', 9, '4321']]);
+    assert.equal(h.ui.pin, null);
+    assert.equal(h.ui.title.name, 'Proibido');
+    assert.equal(h.ui.title.buttons[0], 'Assistir');
+});
+
+test('number keys type into the PIN, not a channel number', async () => {
+    const h = pinHarness();
+    await onProibido(h);
+    press(h, 'Enter');
+    await tick();
+    const before = h.log.filter((l) => l.indexOf('digits') === 0).length;
+    typePin(h, '12');
+    assert.equal(h.log.filter((l) => l.indexOf('digits') === 0).length, before, 'no channel digits');
+    assert.equal(h.ui.pin.filled, 2);
+});
+
+test('a wrong PIN says how many tries are left and clears what was typed', async () => {
+    const h = pinHarness();
+    h.api.unlockAnswers = [{ wrong: true, left: 3 }];
+    await onProibido(h);
+    press(h, 'Enter');
+    await tick();
+    typePin(h, '1111');
+    await tick();
+    await tick();
+    assert.equal(h.ui.pin.error, 'PIN errado · 3 tentativas');
+    assert.equal(h.ui.pin.filled, 0);
+    assert.equal(h.ui.title, null);
+});
+
+test('too many tries says how long to wait', async () => {
+    const h = pinHarness();
+    h.api.unlockAnswers = [{ wait: 840 }];
+    await onProibido(h);
+    press(h, 'Enter');
+    await tick();
+    typePin(h, '1111');
+    await tick();
+    await tick();
+    assert.equal(h.ui.pin.error, 'Tente de novo em 14 min');
+});
+
+test('Back cancels the PIN and stays on the poster', async () => {
+    const h = pinHarness();
+    await onProibido(h);
+    press(h, 'Enter');
+    await tick();
+    assert.ok(h.ui.pin);
+    h.app.key('4');
+    press(h, 'Back');
+    assert.equal(h.ui.pin, null);
+    assert.equal(h.ui.title, null);
+    assert.deepEqual(shelfAt(h), ['Filmes em alta', 'Proibido']);
+});
+
+test('the on-screen pad types with ←/→ and OK, and erases', async () => {
+    const h = pinHarness();
+    await onProibido(h);
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.ui.pin.pad.length, 11);
+    assert.equal(h.ui.pin.at, 0);
+    press(h, 'Enter'); // 1
+    h.app.key('ArrowRight');
+    press(h, 'Enter'); // 2
+    assert.equal(h.ui.pin.filled, 2);
+    h.app.key('ArrowLeft');
+    h.app.key('ArrowLeft'); // wraps to ⌫
+    assert.equal(h.ui.pin.at, 10);
+    press(h, 'Enter'); // erase
+    assert.equal(h.ui.pin.filled, 1);
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight'); // 3
+    press(h, 'Enter');
+    press(h, 'Enter');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.deepEqual(h.api.unlockCalls, [['movie', 9, '1333']]);
+});
+
+test('the PIN pad takes the pointer: hovering moves its cursor, a click (a tap) types', async () => {
+    const h = pinHarness();
+    await onProibido(h);
+    press(h, 'Enter');
+    await tick();
+    h.app.point('pin', 3, false);
+    assert.equal(h.ui.pin.at, 3);
+    assert.equal(h.ui.pin.filled, 0);
+    h.app.point('pin', 3, true); // 4
+    h.app.point('pin', 2, true); // 3
+    h.app.point('pin', 1, true); // 2
+    h.app.point('screen', 0, true); // outside: nothing
+    assert.equal(h.ui.pin.filled, 3);
+    h.app.point('pin', 0, true); // 1
+    await tick();
+    await tick();
+    assert.deepEqual(h.api.unlockCalls, [['movie', 9, '4321']]);
+});
+
+test("a locked film on an actor's page asks for the PIN too", async () => {
+    const h = pinHarness();
+    const paul = PAUL_WITH_IDS();
+    paul.credits[1].play.locked = true; // Duna: blocked here
+    h.api.personAnswer = paul;
+    h.api.tmdbDetailsAnswers['movie 1'] = OUTRO_INFO;
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    h.app.key('ArrowRight'); // Outro
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    await tick();
+    press(h, 'ArrowRight');
+    press(h, 'ArrowRight'); // Elenco
+    press(h, 'Enter');
+    press(h, 'Enter'); // Timothée
+    await tick();
+    press(h, 'Enter'); // Duna (the cursor starts on the first that plays)
+    await tick();
+    assert.ok(h.ui.pin, 'the PIN first');
+    typePin(h, '4321');
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.api.unlockCalls, [['movie', 2, '4321']]);
+    assert.equal(h.ui.title.name, 'Duna: Parte Um');
+});
+
+test('an info page that is a blocked playlist title offers Assistir, which asks for the PIN first', async () => {
+    const h = pinHarness();
+    h.api.tmdbDetailsAnswers['movie 1'] = Object.assign({}, OUTRO_INFO, { play: { kind: 'movie', id: 9, locked: true } });
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    h.app.key('ArrowRight'); // Outro
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    await tick();
+    assert.equal(h.ui.title.buttons[0], 'Assistir');
+    press(h, 'Enter');
+    assert.ok(h.ui.pin, 'the PIN first');
+    typePin(h, '4321');
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.api.unlockCalls, [['movie', 9, '4321']]);
+    assert.ok(h.api.detailsCalls.indexOf('movie 9') >= 0, "its playlist details asked: the playlist title's page");
+});
+
+// 2026-12-13 review: the unlock ends with the title; its page cannot open again then (the
+// server refuses it), so no page that fails, no error.
+test('a title played after the PIN that ends does not reopen a page that fails', async () => {
+    const h = pinHarness();
+    await onProibido(h);
+    press(h, 'Enter');
+    await tick();
+    typePin(h, '4321');
+    await tick();
+    await tick();
+    await tick();
+    press(h, 'Enter'); // Assistir
+    await tick();
+    await tick();
+    await tick();
+    assert.ok(h.player.files.length > 0, 'it plays');
+    h.api.playAnswers['movie 9'] = undefined; // the unlock is over: the server refuses it now
+    h.app.fileEnded();
+    await tick();
+    await tick();
+    assert.equal(h.ui.title, null, 'no page');
+    assert.equal(h.ui.isListOpen(), true);
+    assert.deepEqual(h.log.filter((l) => l.indexOf('message ') === 0 && l.indexOf('abrir') >= 0), [], 'no error');
+});
+
+test('Em alta: only the cards near the cursor are drawn, the window following it', async () => {
+    const h = trendingHarness();
+    const many = [];
+    for (let i = 0; i < 30; i++) many.push({ kind: 'movie', tmdbId: 100 + i, title: 'F' + i, year: 2026, poster: 'http://img/' + i + '.jpg', play: null });
+    h.api.trendingAnswer = { groups: [{ id: 'movies', name: 'Filmes em alta', rows: many }] };
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    assert.deepEqual(h.ui.shelf.rows[0].items.map((i) => i.title), ['F0', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6']);
+    for (let i = 0; i < 15; i++) h.app.key('ArrowRight');
+    assert.equal(h.ui.shelf.rows[0].first, 12);
+    assert.deepEqual(h.ui.shelf.rows[0].items.map((i) => i.title)[0], 'F12');
+});
+
+// --- The home (step 1): the top bar and Início ---
+
+function homeHarness(opts) {
+    const h = trendingHarness(opts);
+    h.api.recentAnswer = [{ id: 7, vod: 'series', name: 'Dark', logo: 'http://p/dark', progress: 0.3 }, 22,
+        { id: 1, vod: 'movie', name: 'Terra Revolta', logo: '' }];
+    h.api.newsAnswer = { days: 14, channels: [], movies: [{ id: 2, name: 'Duna', added: 5 }], series: [] };
+    return h;
+}
+
+const tabsOf = (h) => h.ui.shelf.bar.tabs.map((t) => t.label);
+const tabAt = (h) => (h.ui.shelf.bar.tabs.find((t) => t.selected) || {}).id;
+
+test('the home: the top bar with the tabs, Início selected; its rows: Continuar assistindo, Novidades, then Em alta', async () => {
+    const h = homeHarness();
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    assert.deepEqual(tabsOf(h), ['Buscar', 'Início', 'Canais', 'Filmes', 'Séries', 'Rádios', 'Câmeras', 'Atores', 'Outras TVs', 'Sobre']);
+    assert.equal(tabAt(h), 'home');
+    assert.equal(h.ui.shelf.bar.focus, false);
+    assert.deepEqual(h.ui.shelf.rows.map((r) => r.name), ['Continuar assistindo', 'Novidades', 'Filmes em alta', 'Séries em alta',
+        'Nos cinemas', 'Netflix']);
+    assert.deepEqual(h.ui.shelf.rows[0].items.map((i) => [i.title, i.shape]), [['Dark', 'tall'], ['SBT', 'logo'], ['Terra Revolta', 'tall']]);
+    assert.equal(h.ui.shelf.rows[0].items[0].progress, 0.3);
+});
+
+test('↑ from the first row reaches the bar; ←/→ there change tab; ↓ comes back', async () => {
+    const h = homeHarness();
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    h.app.key('ArrowRight'); // SBT
+    h.app.key('ArrowUp');
+    assert.equal(h.ui.shelf.bar.focus, true);
+    h.app.key('ArrowRight');
+    assert.equal(tabAt(h), 'channels');
+    h.app.key('ArrowLeft');
+    assert.equal(tabAt(h), 'home');
+    h.app.key('ArrowDown');
+    assert.equal(h.ui.shelf.bar.focus, false);
+    assert.deepEqual(shelfAt(h), ['Continuar assistindo', 'SBT']);
+});
+
+test('OK on a tab goes into its rows (never the old list); ⚙ opens Sobre, Back returns to the home', async () => {
+    const h = homeHarness();
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    h.app.key('ArrowUp');
+    h.app.key('ArrowRight'); // Canais
+    press(h, 'Enter');
+    assert.ok(h.ui.shelf, 'still the home');
+    assert.equal(h.ui.shelf.bar.focus, false, 'in its rows');
+    assert.deepEqual(shelfAt(h), ['Abertos', 'Globo']);
+    h.app.key('ArrowUp');
+    for (let i = 0; i < 7; i++) h.app.key('ArrowRight'); // ⚙
+    assert.equal(tabAt(h), 'info');
+    assert.ok(h.ui.about && h.ui.about.embedded, 'Sobre under the bar, at once');
+    press(h, 'Enter');
+    assert.ok(h.ui.shelf, 'still the home');
+    assert.equal(h.ui.shelf.bar.focus, false, 'into Sobre');
+    press(h, 'Back');
+    assert.equal(h.ui.shelf.bar.focus, true, 'Back: the bar');
+    assert.ok(h.ui.about, 'Sobre still under it');
+});
+
+test('a channel card plays the channel full screen', async () => {
+    const h = homeHarness();
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    h.app.key('ArrowRight'); // SBT
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.ui.shelf, null, 'the home goes');
+    assert.equal(h.ui.isListOpen(), false);
+    assert.deepEqual(h.player.played.slice(-1), [2]);
+});
+
+test('a movie card from Continuar assistindo opens its page over the home; Back returns to the card', async () => {
+    const h = homeHarness();
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight'); // Terra Revolta
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.equal(h.ui.title.name, 'Terra Revolta');
+    press(h, 'Back');
+    assert.equal(h.ui.title, null);
+    assert.deepEqual(shelfAt(h), ['Continuar assistindo', 'Terra Revolta']);
+});
+
+test('the pointer on the home\'s bar: a tab under it is highlighted, a click opens it', async () => {
+    const h = homeHarness();
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    h.app.point('home-tab', 3, false); // Filmes
+    assert.equal(h.ui.shelf.bar.focus, true);
+    assert.equal(tabAt(h), 'movies');
+    h.app.point('home-tab', 9, true); // ⚙
+    assert.ok(h.ui.about && h.ui.about.embedded, 'Sobre, under the bar');
+    assert.ok(h.ui.shelf, 'the home stays');
+});
+
+// --- Home first: the app opens on the home; Back from the picture returns to it ---
+
+async function homeStart(opts) {
+    const h = homeHarness(Object.assign({ homeFirst: true }, opts || {}));
+    h.api.playAnswers['movie 1'] = { url: 'http://h/1.mp4', proxy: '/p/1', name: 'Terra Revolta', position: 0, duration: 6000, next: 0 };
+    h.app.start();
+    await tick();
+    await tick();
+    await tick();
+    await tick();
+    if (!(opts && (opts.stayInBar || opts.startChannelId))) h.app.key('ArrowDown'); // from the bar (the first focus) to the cards
+    return h;
+}
+
+test('homeFirst: the app opens on Início and nothing plays', async () => {
+    const h = await homeStart();
+    assert.deepEqual(h.player.played, []);
+    assert.equal(h.player.files.length, 0);
+    assert.ok(h.ui.shelf, 'the home');
+    assert.equal(tabAt(h), 'home');
+    assert.equal(h.ui.shelf.rows[0].name, 'Continuar assistindo');
+});
+
+test('homeFirst: the web player\'s ?channel= link still plays it at once', async () => {
+    const h = await homeStart({ startChannelId: 22 });
+    assert.deepEqual(h.player.played, [2]);
+    assert.equal(h.ui.shelf, null);
+});
+
+test('homeFirst: Back on a channel stops it and returns to its card', async () => {
+    const h = await homeStart();
+    h.app.key('ArrowRight'); // SBT
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.player.played, [2]);
+    press(h, 'Back');
+    await tick();
+    await tick();
+    await tick();
+    await tick();
+    assert.ok(h.log.indexOf('player stop') >= 0, 'the picture stops');
+    assert.ok(h.ui.shelf, 'the home again');
+    assert.deepEqual(shelfAt(h), ['Continuar assistindo', 'SBT']);
+});
+
+test('homeFirst: Back on a movie saves where it stopped and returns to the home', async () => {
+    const h = await homeStart();
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight'); // Terra Revolta
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    press(h, 'Enter'); // Assistir
+    await tick();
+    await tick();
+    await tick();
+    assert.equal(h.player.files.length, 1);
+    h.player.status = { position: 600, duration: 6000 };
+    press(h, 'Back');
+    await tick();
+    await tick();
+    await tick();
+    await tick();
+    assert.deepEqual(h.api.progressCalls.slice(-1)[0].slice(0, 3), ['movie', 1, 600], 'where it stopped is saved');
+    assert.ok(h.ui.shelf, 'the home again');
+    assert.deepEqual(shelfAt(h), ['Continuar assistindo', 'Terra Revolta']);
+});
+
+test('homeFirst: Back on the home goes to the bar, Back in the bar asks to leave', async () => {
+    const h = await homeStart();
+    press(h, 'Back');
+    assert.equal(h.ui.shelf.bar.focus, true);
+    assert.equal(h.ui.exit, null);
+    press(h, 'Back');
+    assert.equal(h.ui.exit, 'no', 'leave the app?');
+    press(h, 'Enter'); // No
+    assert.equal(h.ui.exit, null);
+    assert.ok(h.ui.shelf, 'still the home');
+});
+
+test('homeFirst: number keys on the home play that channel', async () => {
+    const h = await homeStart();
+    h.app.key('2');
+    await h.runTimers(1500);
+    await tick();
+    assert.deepEqual(h.player.played, [2]);
+    assert.equal(h.ui.shelf, null);
+});
+
+test('homeFirst: back from the background on the home shows the home, nothing plays', async () => {
+    const h = await homeStart();
+    h.app.suspend();
+    h.app.resume();
+    await tick();
+    assert.deepEqual(h.player.played, []);
+    assert.ok(h.ui.shelf);
+});
+
+test('without homeFirst the app starts on the last channel, as before', async () => {
+    const h = homeHarness();
+    h.app.start();
+    await tick();
+    assert.deepEqual(h.player.played, [1]);
+    assert.equal(h.ui.shelf, null);
+});
+
+// --- Home first: the review's findings (2026-12-14) ---
+
+const OUTRO_TRAILER = { found: true, synopsis: 'Um filme.', trailers: ['trailer0001'], people: [], play: null };
+
+async function homeOnTerra(prep) {
+    const h = await homeStart(prep);
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight'); // Terra Revolta
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    return h;
+}
+
+test('homeFirst: a trailer opened from the home starts no channel when it ends', async () => {
+    const h = await homeStart();
+    h.api.tmdbDetailsAnswers['movie 1'] = OUTRO_TRAILER;
+    h.app.key('ArrowDown');
+    h.app.key('ArrowDown'); // Filmes em alta
+    h.app.key('ArrowRight'); // Outro
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    await tick();
+    assert.equal(h.ui.title.buttons[0], 'Trailer');
+    press(h, 'Enter'); // the trailer
+    await tick();
+    await tick();
+    h.app.fileEnded(); // the trailer ends
+    await tick();
+    await h.runTimers(0);
+    await tick();
+    assert.deepEqual(h.player.played.filter((n) => typeof n === 'number'), [], 'no channel started');
+});
+
+test('homeFirst: a movie from the home that cannot start returns to the home, never a dead screen', async () => {
+    const h = await homeOnTerra();
+    h.api.startAnswers['movie 1'] = undefined;
+    h.api.vodStart = () => Promise.reject(err('server'));
+    press(h, 'Enter'); // Assistir
+    await tick();
+    await tick();
+    await tick();
+    await h.runTimers(10000);
+    assert.ok(h.ui.shelf || h.ui.title, 'the home (or its page) is up');
+});
+
+test('homeFirst: a movie that ends shows its page over the home; Back returns to the home', async () => {
+    const h = await homeOnTerra();
+    press(h, 'Enter'); // Assistir
+    await tick();
+    await tick();
+    await tick();
+    h.app.fileEnded();
+    await tick();
+    await tick();
+    await tick();
+    assert.equal(h.ui.title.name, 'Terra Revolta');
+    press(h, 'Back');
+    await tick();
+    assert.ok(h.ui.shelf, 'the home');
+});
+
+test('homeFirst: Back while the details are over a movie hides them; the movie goes on', async () => {
+    const h = await homeOnTerra();
+    press(h, 'Enter'); // Assistir
+    await tick();
+    await tick();
+    await tick();
+    h.app.key('ArrowUp'); // the details
+    press(h, 'Back');
+    assert.equal(h.ui.shelf, null, 'still the movie');
+    assert.ok(h.log.indexOf('player stop') < 0, 'it goes on');
+});
+
+test('homeFirst: back from the background with a page over the home starts nothing', async () => {
+    const h = await homeOnTerra();
+    h.app.suspend();
+    h.app.resume();
+    await tick();
+    assert.deepEqual(h.player.played, []);
+    assert.equal(h.player.files.length, 0);
+});
+
+test('homeFirst: the pointer answers the leave dialog, never the cards under it', async () => {
+    const h = await homeStart();
+    press(h, 'Back');
+    press(h, 'Back'); // leave?
+    h.app.point('shelf', 1, true); // SBT, under the dialog
+    assert.deepEqual(h.player.played, [], 'no card under the dialog opens');
+    assert.equal(h.ui.title, null);
+    assert.equal(h.ui.exit, 'no');
+});
+
+test('homeFirst: a new version is offered on the home, nothing playing', async () => {
+    const h = homeHarness({ homeFirst: true, offerUpdates: true });
+    h.api.manifestAnswer = { version: '0.6.0', shell: 1 };
+    h.app.start();
+    for (let i = 0; i < 5; i++) await tick();
+    await h.runTimers(0);
+    assert.ok(h.ui.shelf, 'the home');
+    assert.equal(h.ui.choice && h.ui.choice.title, 'Nova versão do tvlive disponível (0.6.0)', 'offered over the home');
+    h.app.key('ArrowDown');
+    press(h, 'Enter'); // Depois
+    assert.equal(h.ui.choice, null);
+    assert.ok(h.ui.shelf, 'the home is still there under it');
+});
+
+test('homeFirst: a channel card whose channel is gone says so and keeps the home', async () => {
+    const h = await homeStart();
+    h.app.key('ArrowRight'); // SBT
+    await h.app.refresh(); // the list changes: no SBT any more
+    h.api.channelAnswers = [RADIOS().filter((c) => c.number !== 2)];
+    await h.app.refresh();
+    press(h, 'Enter');
+    await tick();
+    assert.ok(h.ui.shelf, 'the home stays');
+    assert.ok(h.log.some((l) => /message .*2/.test(l)), 'says the channel is gone');
+});
+
+// --- Home first: a quick home, the first focus in the bar, the last place kept (2026-12-14) ---
+
+test('homeFirst: the first focus is the top bar, on Início', async () => {
+    const h = await homeStart({ stayInBar: true });
+    assert.equal(h.ui.shelf.bar.focus, true);
+    assert.equal(tabAt(h), 'home');
+    h.app.key('ArrowDown');
+    assert.equal(h.ui.shelf.bar.focus, false);
+    assert.deepEqual(shelfAt(h), ['Continuar assistindo', 'Dark']);
+});
+
+test('homeFirst: the home remembers the last card, also after a restart', async () => {
+    const h = await homeStart();
+    h.app.key('ArrowRight'); // SBT
+    const kept = h.storageData['tvlive.homePlace'];
+    assert.ok(kept, 'the place is kept on the TV');
+    const again = homeHarness({ homeFirst: true, storage: { 'tvlive.homePlace': kept } });
+    again.app.start();
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(again.ui.shelf.bar.focus, true, 'the bar first');
+    again.app.key('ArrowDown');
+    assert.deepEqual(shelfAt(again), ['Continuar assistindo', 'SBT'], 'then the card it was on');
+});
+
+test('homeFirst: each row shows as its answer comes; Em alta does not hold the others back', async () => {
+    const h = homeHarness({ homeFirst: true });
+    h.api.trending = () => new Promise(() => {}); // Em alta: slow
+    h.app.start();
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(h.ui.shelf.loading, false, 'no "Carregando…" for the whole home');
+    assert.deepEqual(h.ui.shelf.rows.map((r) => r.name), ['Continuar assistindo', 'Novidades']);
+});
+
+test('homeFirst: the home opens at once with the rows of last time, then brings them up to date', async () => {
+    const h = await homeStart();
+    h.app.key('ArrowRight'); // SBT
+    press(h, 'Enter'); // plays
+    await tick();
+    h.api.trending = () => new Promise(() => {});
+    h.api.recent = () => new Promise(() => {});
+    h.api.news = () => new Promise(() => {});
+    press(h, 'Back'); // the home again, the server slow to answer
+    await tick();
+    assert.equal(h.ui.shelf.loading, false);
+    assert.equal(h.ui.shelf.rows.length, 6, 'the rows of last time, at once');
+    assert.deepEqual(shelfAt(h), ['Continuar assistindo', 'SBT']);
+});
+
+// --- Every tab a screen (steps 2–5) ---
+
+async function homeOnTab(tab, prep) {
+    const h = await homeStart(Object.assign({ stayInBar: true }, {}));
+    if (prep) prep(h);
+    const order = ['search', 'home', 'channels', 'movies', 'series', 'radios', 'cameras', 'actors', 'tvs', 'info'];
+    const steps = order.indexOf(tab) - 1;
+    for (let i = 0; i < Math.abs(steps); i++) h.app.key(steps > 0 ? 'ArrowRight' : 'ArrowLeft');
+    for (let i = 0; i < 4; i++) await tick();
+    return h;
+}
+
+test('Canais: a row of channel cards per group (radios and cameras apart); the tab shows as the bar moves', async () => {
+    const h = await homeOnTab('channels');
+    assert.equal(tabAt(h), 'channels');
+    assert.deepEqual(h.ui.shelf.rows.map((r) => [r.name, r.items.map((i) => [i.title, i.shape])]), [['Abertos', [['Globo', 'logo'], ['SBT', 'logo']]]]);
+    h.app.key('ArrowDown');
+    h.app.key('ArrowRight'); // SBT
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.player.played, [2]);
+    assert.equal(h.ui.shelf, null);
+});
+
+test('Canais: a card says what is on now, with how far it is; the top shows it and what comes next', async () => {
+    const h = await homeOnTab('channels', (x) => {
+        x.clock.t = 1764151200000 + 30 * 60000; // 10:30 UTC
+        x.api.epgNow = () => Promise.resolve({ 21: { now: { title: 'Mais Você', start: 1764151200, stop: 1764154800 },
+            next: [{ title: 'Encontro', start: 1764154800, stop: 1764158400 }] } });
+        x.api.epgAnswer = [{ start: 1764151200, stop: 1764154800, title: 'Mais Você', desc: 'Culinária' }];
+    });
+    const globo = h.ui.shelf.rows[0].items[0];
+    assert.equal(globo.sub, 'Mais Você');
+    assert.equal(globo.progress, 0.5);
+    h.app.key('ArrowDown');
+    assert.equal(h.ui.shelf.details.name, 'Globo');
+    assert.equal(h.ui.shelf.details.synopsis, 'Mais Você', 'at once from the guide\'s now');
+    await h.runTimers(300);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.equal(h.ui.shelf.details.synopsis, 'Mais Você — Culinária', 'then what it is about');
+    assert.match(h.ui.shelf.details.after, /^A seguir: \d\d:\d\d Encontro$/);
+});
+
+test('Rádios: their own screen, a row per group', async () => {
+    const h = await homeOnTab('radios');
+    assert.deepEqual(h.ui.shelf.rows.map((r) => [r.name, r.items.map((i) => i.title)]), [['RADIOS', ['89 FM', 'CBN']]]);
+});
+
+test('Filmes and Séries: a row of posters per category; each tab keeps its place', async () => {
+    const h = await homeOnTab('movies');
+    assert.deepEqual(h.ui.shelf.rows.map((r) => [r.name, r.items.map((i) => [i.title, i.shape])]),
+        [['Drama', [['Terra Revolta', 'tall'], ['Duna', 'tall']]], ['Ação', [['Duna', 'tall']]]]);
+    h.app.key('ArrowDown');
+    h.app.key('ArrowRight'); // Duna
+    h.app.key('ArrowUp'); // the bar
+    h.app.key('ArrowRight'); // Séries
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(h.ui.shelf.rows.map((r) => r.name), ['Netflix']);
+    h.app.key('ArrowLeft'); // Filmes again
+    h.app.key('ArrowDown');
+    assert.deepEqual(shelfAt(h), ['Drama', 'Duna'], 'back on the card it was on');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.equal(h.ui.title.name, 'Duna');
+    press(h, 'Back');
+    assert.deepEqual(shelfAt(h), ['Drama', 'Duna'], 'Back from the page: the same card');
+});
+
+test('Atores: rows by letter; OK opens the actor; Back returns to the screen', async () => {
+    const h = await homeOnTab('actors', (x) => {
+        x.api.actorsAnswer = { actors: [{ id: 1190668, name: 'Timothée Chalamet', photo: 'http://p/tc', titles: 2 }] };
+    });
+    assert.deepEqual(h.ui.shelf.rows.map((r) => [r.name, r.items.map((i) => [i.title, i.shape])]), [['T', [['Timothée Chalamet', 'round']]]]);
+    h.app.key('ArrowDown');
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.ui.person.name, 'Timothée Chalamet');
+    press(h, 'Back');
+    assert.equal(h.ui.person, null);
+    assert.deepEqual(shelfAt(h), ['T', 'Timothée Chalamet']);
+});
+
+test('Buscar: OK opens the search box; what is typed shows as rows', async () => {
+    const h = await homeOnTab('search');
+    assert.equal(tabAt(h), 'search');
+    press(h, 'Enter');
+    assert.equal(h.ui.search, '', 'the search box');
+    h.api.searchAnswer = { movies: [{ id: 2, name: 'Duna', logo: '' }], series: [] };
+    h.app.searchInput('glo');
+    for (let i = 0; i < 3; i++) await tick();
+    await h.runTimers(400);
+    for (let i = 0; i < 3; i++) await tick();
+    h.app.searchDone();
+    assert.ok(h.ui.shelf.rows.some((r) => r.items.some((i) => i.title === 'Globo')), 'the channels found');
+    assert.equal(h.ui.shelf.bar.focus, false, 'the cursor on the results');
+});
+
+// --- The channel strip: OK while a channel plays (home first; no old list any more) ---
+
+const WITH_ESPN = () => RADIOS().concat([{ id: 25, number: 5, name: 'ESPN', group: 'Esportes', kind: 'stream', url: 'http://x/5.ts' }]);
+
+async function watchingSBT() {
+    const h = await homeStart({ channelAnswers: [WITH_ESPN()] });
+    h.ui.strip = null;
+    h.ui.showStrip = (v) => { h.ui.strip = JSON.parse(JSON.stringify(v)); };
+    h.ui.hideStrip = () => { h.ui.strip = null; };
+    h.app.key('ArrowRight'); // SBT
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.player.played, [2]);
+    return h;
+}
+
+const stripAt = (h) => (h.ui.strip.items.find((i) => i.selected) || {}).title;
+
+test('homeFirst: OK on a playing channel shows the channel strip on it, never the old list', async () => {
+    const h = await watchingSBT();
+    press(h, 'Enter');
+    assert.equal(h.ui.isListOpen(), false, 'no list');
+    assert.equal(h.ui.strip.name, 'Abertos');
+    assert.deepEqual(h.ui.strip.items.map((i) => i.title), ['Globo', 'SBT']);
+    assert.equal(stripAt(h), 'SBT');
+});
+
+test('homeFirst: the strip: ←/→ choose, OK tunes and the strip stays; ↓ the next group, ← on its first card the one before', async () => {
+    const h = await watchingSBT();
+    press(h, 'Enter');
+    h.app.key('ArrowLeft');
+    assert.equal(stripAt(h), 'Globo');
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.player.played, [2, 1]);
+    assert.ok(h.ui.strip, 'still up a moment');
+    h.app.key('ArrowDown');
+    assert.equal(h.ui.strip.name, 'Esportes');
+    assert.equal(stripAt(h), 'ESPN');
+    h.app.key('ArrowLeft'); // the first card: the group before, on its last card
+    assert.equal(h.ui.strip.name, 'Abertos');
+    assert.equal(stripAt(h), 'SBT');
+    h.app.key('ArrowRight'); // the last card: the next group
+    assert.equal(h.ui.strip.name, 'Esportes');
+});
+
+test('homeFirst: Back hides the strip and the channel goes on; the next Back returns to the home', async () => {
+    const h = await watchingSBT();
+    press(h, 'Guide');
+    assert.ok(h.ui.strip, 'Guide opens it too');
+    press(h, 'Back');
+    assert.equal(h.ui.strip, null);
+    assert.ok(h.log.indexOf('player stop') < 0, 'the channel goes on');
+    press(h, 'Back');
+    await tick();
+    assert.ok(h.ui.shelf, 'the home');
+});
+
+test('homeFirst: the strip hides by itself after 8 s', async () => {
+    const h = await watchingSBT();
+    press(h, 'Enter');
+    await h.runTimers(8000);
+    assert.equal(h.ui.strip, null);
+});
+
+test('homeFirst: another TV takes the channel, OK: the home, never a black screen', async () => {
+    const h = await watchingSBT();
+    h.app.notice({ by: 'Sala', channelId: 21, channel: 'Globo' });
+    assert.ok(h.ui.choice, 'what to do?');
+    h.app.key('ArrowDown');
+    press(h, 'Enter'); // OK
+    await tick();
+    assert.ok(h.ui.shelf, 'the home');
+});
+
+// --- Holding OK on a card: its menu (favorite, quality) ---
+
+test('holding OK on a channel card: its menu; Favoritar stars it and Favoritos shows it', async () => {
+    const h = await homeStart();
+    h.app.key('ArrowRight'); // SBT
+    assert.equal(h.app.holdable(), true);
+    h.app.key('EnterHold');
+    assert.deepEqual(h.ui.choice.options, ['Adicionar aos favoritos', 'Voltar']);
+    assert.equal(h.ui.choice.title, 'SBT');
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.api.favoriteCalls, [[22, true]]);
+    assert.ok(h.ui.shelf.rows.some((r) => r.name === 'Favoritos' && r.items.some((i) => i.title === 'SBT')));
+    assert.deepEqual(h.player.played, [], 'nothing plays');
+});
+
+test('holding OK on a movie card: Favoritar it too', async () => {
+    const h = await homeStart();
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight'); // Terra Revolta
+    h.app.key('EnterHold');
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.api.vodFavCalls, [['movie', 1, true]]);
+});
+
+test('nothing to hold in the bar, a page or a dialog', async () => {
+    const h = await homeStart({ stayInBar: true });
+    assert.equal(h.app.holdable(), false);
+});
+
+test('homeFirst: the web player held upright keeps the home, never a list pinned under the video', async () => {
+    const h = await homeStart();
+    h.app.pinList(true);
+    await tick();
+    assert.ok(h.ui.shelf, 'the home');
+    h.app.key('ArrowRight'); // SBT
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.player.played, [2]);
+    await h.app.refresh(); // the list reloads (as the server's changes do)
+    await tick();
+    assert.equal(h.ui.isListOpen(), false, 'the video alone, as on the TV');
+});
+
+// --- Steps 2–5 review (2026-12-14) ---
+
+test('the pointer on a tab shows that tab\'s screen, not only its name', async () => {
+    const h = await homeStart({ stayInBar: true });
+    h.app.point('home-tab', 2, false); // Canais
+    assert.equal(tabAt(h), 'channels');
+    assert.deepEqual(h.ui.shelf.rows.map((r) => r.name), ['Abertos']);
+});
+
+test('the strip: OK on the channel already playing hides it, nothing restarts; Guide again hides it too', async () => {
+    const h = await watchingSBT();
+    press(h, 'Enter'); // the strip, on SBT
+    press(h, 'Enter'); // SBT again
+    assert.equal(h.ui.strip, null);
+    assert.deepEqual(h.player.played, [2], 'not restarted');
+    press(h, 'Guide');
+    assert.ok(h.ui.strip);
+    press(h, 'Guide');
+    assert.equal(h.ui.strip, null);
+});
+
+test('the strip hides after tuning another channel', async () => {
+    const h = await watchingSBT();
+    press(h, 'Enter');
+    h.app.key('ArrowLeft'); // Globo
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.player.played, [2, 1]);
+    await h.runTimers(1500);
+    assert.equal(h.ui.strip, null);
+});
+
+test('homeFirst: Guide while a movie plays shows its bar, never the old list', async () => {
+    const h = await homeOnTerra();
+    press(h, 'Enter'); // Assistir
+    for (let i = 0; i < 3; i++) await tick();
+    press(h, 'Guide');
+    assert.equal(h.ui.isListOpen(), false);
+    assert.ok(h.ui.vodbar, 'the bar');
+});
+
+test("homeFirst: a tap on a channel's picture shows the strip (and hides it), never the old list", async () => {
+    const h = await watchingSBT();
+    h.app.point('screen', 0, true);
+    assert.equal(h.ui.isListOpen(), false);
+    assert.ok(h.ui.strip);
+    h.app.point('screen', 0, true);
+    assert.equal(h.ui.strip, null);
+});
+
+test('homeFirst: Episódios from a paused episode: its page; Back returns to the episode, never the old list', async () => {
+    const h = await homeStart();
+    press(h, 'Enter'); // Dark's page (Continuar assistindo)
+    await tick();
+    await tick();
+    press(h, 'Enter'); // Continuar: an episode plays
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(h.player.files.length, 1, 'an episode plays');
+    h.player.status = { position: 100, duration: 3000 };
+    press(h, 'Pause');
+    await h.runTimers(3000);
+    assert.ok(h.ui.pause, 'the pause screen');
+    h.app.key('ArrowUp'); // onto Episódios
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.ok(h.ui.titleEps || h.ui.title, 'the episodes');
+    press(h, 'Back'); // the episodes → the series' page
+    press(h, 'Back'); // the page → the episode
+    await tick();
+    assert.equal(h.ui.title, null);
+    assert.equal(h.ui.titleEps, null);
+    assert.equal(h.ui.isListOpen(), false, 'no old list');
+    assert.equal(h.ui.shelf, null, 'the episode, not the home');
+});
+
+test('Filmes when the catalog cannot be loaded: says so; OK tries again', async () => {
+    const h = await homeStart({ stayInBar: true });
+    h.api.vodCatalogs = {}; // the server refuses
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight'); // Filmes
+    for (let i = 0; i < 3; i++) await tick();
+    assert.equal(h.ui.shelf.loading, false);
+    assert.equal(h.ui.shelf.message, 'Não foi possível abrir agora');
+    h.api.vodCatalogs = { movie: MOVIES };
+    press(h, 'Enter'); // again
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(h.ui.shelf.rows.map((r) => r.name), ['Drama', 'Ação']);
+});
+
+test('homeFirst: Back from a channel picked in Canais returns to Canais, on its card', async () => {
+    const h = await homeOnTab('channels');
+    h.app.key('ArrowDown');
+    h.app.key('ArrowRight'); // SBT
+    press(h, 'Enter');
+    await tick();
+    press(h, 'Back');
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(tabAt(h), 'channels');
+    assert.deepEqual(shelfAt(h), ['Abertos', 'SBT']);
+});
+
+test("Canais: the highlighted channel's programme says what it is about (asked for that channel)", async () => {
+    const h = await homeOnTab('channels', (x) => {
+        x.clock.t = 1764151200000 + 30 * 60000;
+        x.api.epgNow = () => Promise.resolve({ 21: { now: { title: 'Mais Você', start: 1764151200, stop: 1764154800 }, next: [] } });
+        x.api.epgAnswer = [{ start: 1764151200, stop: 1764154800, title: 'Mais Você', desc: 'Culinária' }];
+    });
+    h.app.key('ArrowDown');
+    await h.runTimers(300);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.equal(h.ui.shelf.details.synopsis, 'Mais Você — Culinária');
+});
+
+// --- Pictures for every card (2026-12-14: "some cards don't load the images") ---
+
+test("a movie card without a backdrop gets TMDB's pictures (asked for the cards on screen) and turns wide", async () => {
+    const h = await homeStart();
+    h.api.artCalls = [];
+    h.api.vodArt = (kind, ids) => {
+        h.api.artCalls.push([kind, ids]);
+        return Promise.resolve(kind === 'movie' ? { 1: { poster: 'http://p/w185/t.jpg', card: 'http://p/w300/b.jpg', screen: 'http://p/w1280/b.jpg' } } : {});
+    };
+    h.app.key('ArrowRight'); // a redraw: the cards on screen ask for their pictures
+    await h.runTimers(300);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.ok(h.api.artCalls.some((c) => c[0] === 'movie' && c[1].indexOf(1) >= 0), 'Terra Revolta asked');
+    const terra = h.ui.shelf.rows[0].items.find((i) => i.title === 'Terra Revolta');
+    assert.deepEqual([terra.image, terra.shape], ['http://p/w300/b.jpg', 'wide']);
+});
+
+test('a camera card shows a frame of its stream', async () => {
+    const cams = RADIOS().concat([{ id: 30, number: 6, name: 'Mosaico', group: 'Câmeras', kind: 'camera', url: 'wss://g/api/ws?src=Mosaico' }]);
+    const h = await homeOnTab('cameras', (x) => { x.api.frameUrl = (id) => 'http://srv/api/tv/frame/' + id + '.jpg?token=t'; });
+    h.api.channelAnswers = [cams];
+    await h.app.refresh();
+    h.app.key('ArrowLeft');
+    h.app.key('ArrowRight'); // Câmeras again, with the camera
+    for (let i = 0; i < 3; i++) await tick();
+    const card = h.ui.shelf.rows[0].items[0];
+    assert.equal(card.title, 'Mosaico');
+    assert.match(card.image, /^http:\/\/srv\/api\/tv\/frame\/30\.jpg\?token=t&t=\d+$/);
+});
+
+// 2026-12-14: the channel's top read "A seguir" before its number and time.
+test('Canais: the top reads name, number and time, the programme, then what comes next', async () => {
+    const h = await homeOnTab('channels', (x) => {
+        x.clock.t = 1764151200000 + 30 * 60000;
+        x.api.epgNow = () => Promise.resolve({ 21: { now: { title: 'Mais Você', start: 1764151200, stop: 1764154800 },
+            next: [{ title: 'Encontro', start: 1764154800, stop: 1764158400 }] } });
+    });
+    h.app.key('ArrowDown');
+    const d = h.ui.shelf.details;
+    assert.equal(d.people, '', "no line above the number (that is the actors' line, for titles)");
+    assert.match(d.meta, /^Canal 1 · \d\d:\d\d–\d\d:\d\d$/);
+    assert.equal(d.synopsis, 'Mais Você');
+    assert.match(d.after, /^A seguir: \d\d:\d\d Encontro$/);
+});
+
+// --- Home fixes after 0.62.1 (2026-12-14) ---
+
+// oldMenu(h): the old list is what shows: open, with nothing of the home over it.
+const oldMenu = (h) => h.ui.listOpen && !h.ui.shelf && !h.ui.title && !h.ui.titleEps && !h.ui.person && !h.ui.about &&
+    !h.ui.choice && !h.ui.exit && !h.ui.strip;
+
+test('homeFirst: opening a card keeps the home up until its page draws, never the old list', async () => {
+    const h = await homeStart();
+    let answer;
+    const vodPlay = h.api.vodPlay;
+    h.api.vodPlay = (kind, id) => new Promise((r) => { answer = () => r(vodPlay(kind, id)); });
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight'); // Terra Revolta
+    press(h, 'Enter');
+    await tick();
+    assert.ok(h.ui.shelf, 'the home while its page is asked');
+    assert.equal(oldMenu(h), false);
+    answer();
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(h.ui.title.name, 'Terra Revolta');
+    assert.equal(h.ui.shelf, null, 'the page, over the hidden home');
+    press(h, 'Back');
+    assert.deepEqual(shelfAt(h), ['Continuar assistindo', 'Terra Revolta'], 'Back: the card again');
+});
+
+test('homeFirst: a page that cannot be asked leaves the home as it was', async () => {
+    const h = await homeStart();
+    h.api.vodPlay = () => Promise.reject(err('server'));
+    h.api.vodCopies = () => Promise.reject(err('server'));
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight'); // Terra Revolta
+    press(h, 'Enter');
+    for (let i = 0; i < 4; i++) await tick();
+    assert.ok(h.ui.shelf, 'the home');
+    assert.equal(h.ui.title, null);
+    assert.equal(oldMenu(h), false);
+    h.app.key('ArrowLeft');
+    assert.deepEqual(shelfAt(h), ['Continuar assistindo', 'SBT'], 'and it still answers');
+});
+
+test('homeFirst: a movie that ends keeps the home up until its page draws', async () => {
+    const h = await homeOnTerra();
+    press(h, 'Enter'); // Assistir
+    for (let i = 0; i < 3; i++) await tick();
+    h.app.fileEnded();
+    assert.equal(oldMenu(h), false, 'at once');
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(h.ui.title.name, 'Terra Revolta');
+    assert.equal(oldMenu(h), false);
+});
+
+test('homeFirst: Back or OK while a typed channel is still coming return to the home, never the old list', async () => {
+    for (const key of ['Back', 'Enter']) {
+        const h = await homeOnTerra();
+        h.ui.strip = null;
+        h.ui.showStrip = (v) => { h.ui.strip = v; };
+        h.ui.hideStrip = () => { h.ui.strip = null; };
+        press(h, 'Enter'); // Assistir
+        for (let i = 0; i < 3; i++) await tick();
+        h.api.tune = () => new Promise(() => {}); // the server slow to answer
+        h.app.key('2');
+        await h.runTimers(2000);
+        press(h, key);
+        await tick();
+        assert.equal(oldMenu(h), false, key + ': not the old list');
+        assert.ok(key === 'Back' ? h.ui.shelf : h.ui.strip, key === 'Back' ? 'Back: the home' : 'OK: the channel strip');
+    }
+});
+
+test('Atores: the home is compact (no top area); other tabs are not', async () => {
+    const h = await homeOnTab('actors', (x) => {
+        x.api.actorsAnswer = { actors: [{ id: 1190668, name: 'Timothée Chalamet', photo: 'http://p/tc', titles: 2 }] };
+    });
+    assert.equal(h.ui.shelf.compact, true);
+    h.app.key('ArrowLeft'); // Câmeras
+    assert.ok(!h.ui.shelf.compact);
+});
+
+test('subtitles: a subtitled ([L]) movie does not turn the remembered language on by itself; Legendas still can', async () => {
+    const h = vodHarness();
+    h.storageData['tvlive.subLang'] = 'pt';
+    h.api.playAnswers['movie 2'].subtitled = true; // its subtitles are in the picture
+    h.api.subsAnswer = { enabled: true, langs: ['pt', 'en'] };
+    h.api.subAnswer = DUNA_SUBS;
+    await playDuna(h);
+    await tick();
+    assert.deepEqual(h.api.subCalls, [], 'ours stay off over the picture\'s own');
+    h.player.status = { position: 2, duration: 6000 };
+    await h.runTimers(250);
+    assert.equal(h.ui.subtitle, '');
+    h.app.key('ArrowDown');
+    h.app.key('ArrowDown');
+    assert.equal(h.ui.choiceRaw.options[0].current, true, 'Desligadas in use');
+    h.app.key('ArrowDown');
+    press(h, 'Enter'); // Português, asked for
+    await tick();
+    await tick();
+    assert.deepEqual(h.api.subCalls, [['movie', 2, 'pt']]);
+    assert.equal(h.storageData['tvlive.subLang'], 'pt', 'still the language for the others');
+});
+
+// --- A resumed file that starts from 0 (the TV dropped the start point) ---
+
+async function continueTerra() {
+    const c = await moviesOpen();
+    press(c, 'Enter'); // Terra Revolta, 41:10 in
+    await tick();
+    press(c, 'Enter'); // Continuar
+    await tick();
+    await tick();
+    assert.deepEqual(c.player.files, ['http://h/1.mp4 @2470']);
+    return c;
+}
+
+test('a resumed movie that started from 0 jumps where it stopped, once, and says so in the log', async () => {
+    const h = await continueTerra();
+    h.player.status = { position: 12, duration: 6000 }; // the TV dropped the jump
+    await h.runTimers(30000); // the place is checked as it is saved
+    assert.deepEqual(h.player.seekedBy, [2458], 'to where it stopped');
+    assert.ok(h.api.logs.some((l) => /resume missed/.test(l) && /Terra Revolta/.test(l) && /2470/.test(l)), h.api.logs.join(' | '));
+    h.player.status = { position: 14, duration: 6000 }; // and dropped it again
+    await h.runTimers(30000);
+    await h.runTimers(30000);
+    assert.deepEqual(h.player.seekedBy, [2458], 'not chased forever');
+});
+
+test('a resumed movie short of where it stopped never saves its place over the real one', async () => {
+    const h = await continueTerra();
+    h.player.status = { position: 12, duration: 6000 };
+    h.player.fileSeekBy = () => null; // the jump does nothing either
+    for (let i = 0; i < 3; i++) await h.runTimers(30000);
+    assert.deepEqual(h.api.progressCalls.filter((c) => c[2] < 2440), [], 'no 12 s over the 41:10');
+    press(h, 'Back');
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(h.api.progressCalls.filter((c) => c[2] < 2440), [], 'not when it stops either');
+});
+
+test('once a resumed movie is where it stopped, its place is saved as before', async () => {
+    const h = await continueTerra();
+    h.player.status = { position: 2480, duration: 6000 };
+    await h.runTimers(30000);
+    assert.equal(h.api.progressCalls.slice(-1)[0][2], 2480);
+    h.player.status = { position: 100, duration: 6000 }; // later moved back by the viewer's own seeks elsewhere
+    await h.runTimers(30000);
+    assert.equal(h.api.progressCalls.slice(-1)[0][2], 100, 'once there, every place counts');
+});
+
+test('a resumed movie the viewer rewinds on purpose saves its new place', async () => {
+    const h = await continueTerra();
+    h.player.status = { position: 12, duration: 6000 };
+    h.app.fileSeekTo(0.001); // the viewer moves it (a click on the timeline: 6 s)
+    assert.deepEqual(h.player.seekedBy, [-6]);
+    h.player.status = { position: 5, duration: 6000 };
+    await h.runTimers(30000);
+    assert.equal(h.api.progressCalls.slice(-1)[0][2], 5);
+});
+
+// --- Outras TVs: a card per TV (its name, on or off, for how long) ---
+
+const NOW_S = 1764151200; // 10:00 UTC
+const OTHERS = () => [
+    { tv: 'Cozinha', online: true, playing: true, channelId: 22, channel: 'SBT', since: NOW_S - 25 * 60, lastSeen: NOW_S },
+    { tv: 'Quarto', online: false, playing: false, channelId: 21, channel: 'Globo', since: 0, lastSeen: NOW_S - 2 * 3600 },
+    { tv: 'Varanda', online: true, playing: false, channelId: 0, channel: '', since: 0, lastSeen: NOW_S }];
+
+async function othersTab() {
+    return homeOnTab('tvs', (x) => {
+        x.clock.t = NOW_S * 1000;
+        x.api.othersAnswer = OTHERS();
+        x.api.epgNow = () => Promise.resolve({ 22: { now: { title: 'Programa do Ratinho', start: NOW_S - 600, stop: NOW_S + 600 }, next: [] } });
+    });
+}
+
+test('Outras TVs: a card per TV, named by the TV, on or off and for how long; a TV with nothing too', async () => {
+    const h = await othersTab();
+    const cards = h.ui.shelf.rows[0].items;
+    assert.deepEqual(cards.map((c) => [c.title, c.sub]), [['Cozinha', 'Online · 25 min'], ['Quarto', 'Offline'], ['Varanda', 'Online']]);
+    assert.equal(cards[0].image, '', 'SBT has no logo in the list (its logo when it has one)');
+    h.app.key('ArrowDown');
+    assert.equal(h.ui.shelf.details.name, 'Cozinha');
+    assert.equal(h.ui.shelf.details.meta, 'Online · SBT · há 25 min');
+    h.app.key('ArrowRight');
+    assert.equal(h.ui.shelf.details.meta, 'Offline · visto há 2 h · Globo');
+    h.app.key('ArrowRight');
+    assert.equal(h.ui.shelf.details.meta, 'Online · Não está assistindo nada');
+});
+
+test('Outras TVs: OK on a TV watching a channel watches it too; on a TV with nothing, nothing happens', async () => {
+    const h = await othersTab();
+    h.app.key('ArrowDown');
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight'); // Varanda
+    press(h, 'Enter');
+    await tick();
+    assert.ok(h.ui.shelf, 'the home stays');
+    assert.deepEqual(h.player.played, []);
+    h.app.key('ArrowLeft');
+    h.app.key('ArrowLeft'); // Cozinha
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.player.played, [2], 'SBT, as the Cozinha');
+});
+
+// --- Sobre inside the home ---
+
+test('Sobre: with ⚙ selected its content shows under the bar; another tab hides it', async () => {
+    const h = await homeOnTab('info');
+    assert.equal(tabAt(h), 'info');
+    assert.ok(h.ui.shelf, 'the home, its bar on top');
+    assert.equal(h.ui.shelf.about, true, 'the home makes room for Sobre');
+    assert.equal(h.ui.about.embedded, true);
+    assert.equal(h.ui.about.focus, false, 'the cursor still in the bar');
+    assert.ok(h.ui.about.rows.some((r) => r.label === 'Esta TV'), 'its rows');
+    assert.equal(h.ui.shelf.message, '', 'no "OK to open About" hint');
+    h.app.key('ArrowLeft'); // Outras TVs
+    assert.equal(h.ui.about, null);
+    assert.ok(!h.ui.shelf.about);
+});
+
+test('Sobre: ↓ goes to Verificar atualização, OK checks, ↓/↑ scroll the notes, ↑ at their top returns to the bar', async () => {
+    const h = await homeOnTab('info');
+    h.app.key('ArrowDown');
+    assert.equal(h.ui.shelf.bar.focus, false);
+    assert.equal(h.ui.about.focus, true, 'on Verificar atualização');
+    h.api.manifestAnswer = { version: '0.0.1' };
+    press(h, 'Enter');
+    for (let i = 0; i < 3; i++) await tick();
+    assert.match(h.ui.about.status, /atualizado|atual/i, h.ui.about.status);
+    h.ui.notesScrolls = [];
+    h.ui.scrollAboutNotes = (dir) => { h.ui.notesScrolls.push(dir); return dir > 0 || h.ui.notesScrolls.length < 3; };
+    h.app.key('ArrowDown');
+    h.app.key('ArrowUp');
+    assert.deepEqual(h.ui.notesScrolls, [1, -1]);
+    assert.equal(h.ui.shelf.bar.focus, false, 'the notes scrolled up: still in Sobre');
+    h.app.key('ArrowUp'); // the notes at their top
+    assert.equal(h.ui.shelf.bar.focus, true, 'the bar');
+    h.app.key('ArrowLeft');
+    assert.equal(tabAt(h), 'tvs', 'and the bar moves again');
+});
+
+test('Sobre: a click on Verificar atualização checks (the pointer)', async () => {
+    const h = await homeOnTab('info');
+    h.api.manifestAnswer = { version: '0.0.1' };
+    h.app.point('about-check', 0, true);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.equal(h.ui.shelf.bar.focus, false);
+    assert.ok(h.ui.about.status, 'checked');
+});
+
+test('Sobre: playing something from the home hides Sobre with it', async () => {
+    const h = await homeOnTab('info');
+    h.app.key('2');
+    await h.runTimers(1500);
+    await tick();
+    assert.deepEqual(h.player.played, [2]);
+    assert.equal(h.ui.about, null);
+    assert.equal(h.ui.shelf, null);
+});
+
+// --- Round 2 (2026-12-14): favorite on the title page ---
+
+const favButton = (h) => h.ui.title.buttons.findIndex((b) => /Favoritar|Remover dos favoritos/.test(b));
+
+test('a movie\'s page has ★ Favoritar before Voltar; OK stars it, the label turns, the home\'s Favoritos has it', async () => {
+    const h = await homeOnTerra();
+    const at = favButton(h);
+    assert.ok(at >= 0, h.ui.title.buttons.join(' | '));
+    assert.equal(h.ui.title.buttons[at], '★ Favoritar');
+    assert.equal(h.ui.title.buttons[h.ui.title.buttons.length - 1], 'Voltar', 'Voltar stays last');
+    for (let i = 0; i < at; i++) h.app.key('ArrowRight');
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.api.vodFavCalls, [['movie', 1, true]]);
+    assert.equal(h.ui.title.buttons[favButton(h)], '★ Remover dos favoritos');
+    assert.ok(h.ui.title, 'the page stays');
+    press(h, 'Enter'); // and back
+    await tick();
+    assert.deepEqual(h.api.vodFavCalls.slice(-1), [['movie', 1, false]]);
+    press(h, 'Enter'); // starred again
+    await tick();
+    press(h, 'Back');
+    await tick();
+    const fav = h.ui.shelf.rows.find((r) => r.name === 'Favoritos');
+    assert.ok(fav && fav.items.some((i) => i.title === 'Terra Revolta'), 'Favoritos on the home has it');
+});
+
+test('a series\' page has ★ Favoritar too', async () => {
+    const h = await homeStart();
+    press(h, 'Enter'); // Dark (Continuar assistindo's first card)
+    for (let i = 0; i < 3; i++) await tick();
+    assert.equal(h.ui.title.name, 'Dark');
+    assert.ok(favButton(h) >= 0, h.ui.title.buttons.join(' | '));
+});
+
+// --- Round 2: a tab's top area shows its card while the cursor is still in the bar ---
+
+test('Início → Canais in the bar: the top shows the first channel at once (never black)', async () => {
+    const h = await homeOnTab('channels');
+    assert.equal(h.ui.shelf.bar.focus, true, 'still in the bar');
+    assert.ok(h.ui.shelf.details, 'the top is filled');
+    assert.equal(h.ui.shelf.details.name, 'Globo');
+    h.app.key('ArrowRight'); // Filmes, in the bar
+    for (let i = 0; i < 3; i++) await tick();
+    assert.equal(h.ui.shelf.details.name, 'Terra Revolta', 'Filmes: its first film');
+});
+
+test('a tab shows the card it was left on, in the bar too', async () => {
+    const h = await homeOnTab('channels');
+    h.app.key('ArrowDown');
+    h.app.key('ArrowRight'); // SBT
+    h.app.key('ArrowUp'); // the bar
+    h.app.key('ArrowLeft'); // Início
+    h.app.key('ArrowRight'); // Canais again
+    assert.equal(h.ui.shelf.bar.focus, true);
+    assert.equal(h.ui.shelf.details.name, 'SBT');
+});
+
+// --- Round 2: the strip's guide panel and its buttons (no held OK needed) ---
+
+const NOW10 = 1764151200; // 10:00 UTC
+
+async function stripWithGuide(answers) {
+    const h = await watchingSBT();
+    h.clock.t = (NOW10 + 15 * 60) * 1000;
+    h.api.epgNow = () => Promise.resolve({
+        22: { now: { title: 'Programa do Ratinho', start: NOW10, stop: NOW10 + 3600 }, next: [{ title: 'SBT Brasil', start: NOW10 + 3600, stop: NOW10 + 5400 }] },
+        21: { now: { title: 'Mais Você', start: NOW10, stop: NOW10 + 3600 }, next: [] } });
+    press(h, 'Enter');
+    for (let i = 0; i < 3; i++) await tick();
+    return h;
+}
+
+test('OK while watching: the strip with the guide of the highlighted channel above it', async () => {
+    const h = await stripWithGuide();
+    const info = h.ui.strip.info;
+    assert.equal(info.title, 'SBT · Canal 2');
+    assert.match(info.now, /^\d\d:\d\d–\d\d:\d\d  Programa do Ratinho$/);
+    assert.equal(info.progress, 0.25);
+    assert.match(info.next, /^A seguir: \d\d:\d\d SBT Brasil$/);
+    assert.match(h.ui.strip.hint, /↑/, 'the hint says how to reach the buttons');
+    h.app.key('ArrowLeft'); // Globo
+    assert.equal(h.ui.strip.info.title, 'Globo · Canal 1');
+    assert.match(h.ui.strip.info.now, /Mais Você$/);
+    assert.equal(h.ui.strip.info.next, '');
+});
+
+test('the strip: ↑ goes to ★ Favoritar, OK stars the channel, ↓ back to the cards', async () => {
+    const h = await stripWithGuide();
+    h.app.key('ArrowUp');
+    assert.equal(h.ui.strip.focus, 'actions');
+    assert.deepEqual(h.ui.strip.actions.map((a) => [a.label, !!a.selected]), [['★ Adicionar aos favoritos', true]]);
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.api.favoriteCalls.slice(-1), [[22, true]]);
+    assert.equal(h.ui.strip.actions[0].label, '★ Remover dos favoritos');
+    assert.ok(h.ui.strip, 'the strip stays');
+    h.app.key('ArrowDown');
+    assert.equal(h.ui.strip.focus, 'cards');
+    assert.equal(stripAt(h), 'SBT');
+    h.app.key('ArrowUp');
+    press(h, 'Back');
+    assert.equal(h.ui.strip.focus, 'cards', 'Back from the buttons: the cards');
+});
+
+test('the strip: a channel in several qualities has Qualidade; OK lists them and a pick plays it', async () => {
+    const h = homeHarness({ homeFirst: true, channelAnswers: [COPIES(), COPIES(), COPIES(), COPIES(), COPIES()], storage: { 'tvlive.lastChannel': '2' } });
+    h.ui.strip = null;
+    h.ui.showStrip = (v) => { h.ui.strip = JSON.parse(JSON.stringify(v)); };
+    h.ui.hideStrip = () => { h.ui.strip = null; };
+    h.app.start();
+    for (let i = 0; i < 4; i++) await tick();
+    h.app.key('2');
+    await h.runTimers(1500);
+    await tick();
+    press(h, 'Enter'); // the strip
+    assert.equal(stripAt(h), 'Globo News');
+    assert.equal(h.ui.strip.info.title, 'Globo News · Canal 2 · HD');
+    h.app.key('ArrowUp');
+    assert.deepEqual(h.ui.strip.actions.map((a) => a.label), ['★ Adicionar aos favoritos', 'Qualidade: HD']);
+    h.app.key('ArrowRight');
+    press(h, 'Enter');
+    assert.deepEqual(h.ui.choice && h.ui.choice.options, ['FHD', 'HD', 'SD']);
+    h.app.key('ArrowDown'); // SD
+    press(h, 'Enter');
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(h.api.copyCalls.slice(-1), [[14, 16]], 'saved');
+});
+
+test('the strip: OK held on a card opens its menu (where the TV can hold OK)', async () => {
+    const h = await stripWithGuide();
+    assert.equal(h.app.holdable(), true, 'a held OK means something on the strip');
+    h.app.key('EnterHold');
+    assert.ok(h.ui.choice, 'the card menu');
+    assert.ok(h.ui.choice.options.includes('Adicionar aos favoritos'));
+});
+
+test('the strip\'s buttons answer the pointer: hovering one picks it, a click acts', async () => {
+    const h = await stripWithGuide();
+    h.app.point('strip-action', 0, false);
+    assert.equal(h.ui.strip.focus, 'actions');
+    h.app.point('strip-action', 0, true);
+    await tick();
+    assert.deepEqual(h.api.favoriteCalls.slice(-1), [[22, true]]);
+});
+
+test('the strip\'s panel says what the programme is about once the cursor rests (the channel\'s guide)', async () => {
+    const h = await stripWithGuide();
+    h.api.epgAnswer = [{ start: NOW10, stop: NOW10 + 3600, title: 'Programa do Ratinho', desc: 'Entrevistas e humor' }];
+    assert.equal(h.ui.strip.info.desc, '');
+    await h.runTimers(300);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.equal(h.ui.strip.info.desc, 'Entrevistas e humor');
+    assert.deepEqual(h.api.epgCalls.slice(-1), [22]);
+});
+
+// 2026-12-14: tuning from the strip, then scrolling on: the strip went away under the cursor.
+test('the strip: after OK tunes a channel, scrolling on keeps it up (it goes only once left alone)', async () => {
+    const h = await watchingSBT();
+    press(h, 'Enter'); // the strip
+    h.app.key('ArrowLeft'); // Globo
+    press(h, 'Enter'); // tunes it
+    await tick();
+    assert.deepEqual(h.player.played, [2, 1]);
+    h.app.key('ArrowRight'); // the viewer goes on scrolling
+    await h.runTimers(1500);
+    assert.ok(h.ui.strip, 'still up: the viewer is using it');
+    assert.equal(stripAt(h), 'SBT');
+});
+
+test('the strip: after OK tunes a channel and nothing else is pressed, it goes a moment later', async () => {
+    const h = await watchingSBT();
+    press(h, 'Enter');
+    h.app.key('ArrowLeft');
+    press(h, 'Enter');
+    await tick();
+    await h.runTimers(1500);
+    assert.equal(h.ui.strip, null);
+});
+
+// Round 3: a film uploaded twice (or a remake sharing its name): the older copy of a kind
+// says "outra versão" in Qualidade.
+test('Qualidade marks an older upload of a kind as "outra versão"', async () => {
+    const h = await dunaPageWithCopies((x) => {
+        x.api.copiesAnswers[2] = { copy: 21, copies: [{ id: 21 }, { id: 2, older: true }, { id: 23, subtitled: true }] };
+    });
+    h.app.key('ArrowRight'); // Qualidade
+    press(h, 'Enter');
+    assert.deepEqual(h.ui.choice.options, ['HD · Dublado', 'HD · Dublado (outra versão)', 'HD · Legendado']);
+});
+
+// Round 3: a series in a dubbed and an [L] version: its page offers the other one.
+test('a series with an [L] version: "Versão: Legendada" opens that one\'s page; Back returns to the home', async () => {
+    const h = await homeStart();
+    const asked = [];
+    const darkL = Object.assign({}, DARK, { id: 70, name: 'Dark [L]', versions: [{ id: 7, subtitled: false }] });
+    h.api.vodSeries = (id) => {
+        asked.push(id);
+        return Promise.resolve(JSON.parse(JSON.stringify(id === 70 ? darkL : Object.assign({}, DARK, { versions: [{ id: 70, subtitled: true }] }))));
+    };
+    press(h, 'Enter'); // Dark (Continuar assistindo's first card)
+    for (let i = 0; i < 3; i++) await tick();
+    const at = h.ui.title.buttons.indexOf('Versão: Legendada');
+    assert.ok(at >= 0, h.ui.title.buttons.join(' | '));
+    assert.ok(at < h.ui.title.buttons.indexOf('★ Favoritar'), 'before ★ Favoritar');
+    for (let i = 0; i < at; i++) h.app.key('ArrowRight');
+    press(h, 'Enter');
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(asked.slice(-1), [70]);
+    assert.equal(h.ui.title.name, 'Dark [L]');
+    assert.ok(h.ui.title.buttons.includes('Versão: Dublada'));
+    press(h, 'Back');
+    await tick();
+    assert.ok(h.ui.shelf, 'Back: the home, as from the first page');
+});
+
+test('a series without another version has no Versão button', async () => {
+    const h = await homeStart();
+    press(h, 'Enter'); // Dark, no versions in the answer
+    for (let i = 0; i < 3; i++) await tick();
+    assert.ok(!h.ui.title.buttons.some((b) => /^Versão/.test(b)), h.ui.title.buttons.join(' | '));
+});
+
+// --- Round 3: the trailer plays behind the home's top after a rest on a title ---
+
+async function restOnOutro(prep) {
+    const h = await homeStart();
+    h.api.tmdbDetailsAnswers['movie 1'] = OUTRO_TRAILER;
+    h.api.readyCalls = [];
+    h.api.trailerReady = (key) => { h.api.readyCalls.push(key); return Promise.resolve({ ready: true }); };
+    if (prep) prep(h);
+    h.app.key('ArrowDown');
+    h.app.key('ArrowDown'); // Filmes em alta
+    h.app.key('ArrowRight'); // Outro
+    await h.runTimers(300); // its details are asked once the cursor rests
+    for (let i = 0; i < 4; i++) await tick();
+    return h;
+}
+
+test('resting 5 s on a title plays its trailer behind the top, with nothing saved or told', async () => {
+    const h = await restOnOutro();
+    assert.deepEqual(h.player.files, [], 'not yet: it waits for the rest');
+    const tunes = h.api.tuneCalls.length;
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(h.api.readyCalls, ['trailer0001']);
+    assert.deepEqual(h.player.files, ['http://srv/api/tv/trailer/trailer0001.mp4?token=t @0']);
+    assert.equal(h.ui.shelf.preview, true, 'the top lets the trailer show');
+    assert.equal(h.api.tuneCalls.length, tunes, 'no channel place taken');
+    assert.deepEqual(h.api.progressCalls, [], 'nothing saved');
+    h.app.key('ArrowLeft'); // the viewer moves on
+    assert.ok(h.log.lastIndexOf('player stop') >= 0, 'the trailer stops');
+    assert.equal(h.ui.shelf.preview, false, 'the picture is back');
+});
+
+test('the background trailer stops when it ends or fails, and the home stays', async () => {
+    for (const how of ['end', 'error']) {
+        const h = await restOnOutro();
+        await h.runTimers(5000);
+        for (let i = 0; i < 3; i++) await tick();
+        assert.equal(h.ui.shelf.preview, true);
+        if (how === 'end') h.app.fileEnded(); else h.app.playerError('boom');
+        await tick();
+        assert.equal(h.ui.shelf.preview, false, how);
+        assert.ok(h.ui.shelf, how + ': the home');
+        assert.deepEqual(h.player.played, [], how + ': no channel');
+    }
+});
+
+test('no background trailer when the server cannot have it now, or the title has none', async () => {
+    const busy = await restOnOutro((h) => { h.api.trailerReady = () => Promise.reject(err('server')); });
+    await busy.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(busy.player.files, []);
+    assert.ok(!busy.ui.shelf.preview);
+    const none = await homeStart();
+    none.api.trailerReady = () => { throw new Error('asked for a title without trailers'); };
+    none.app.key('ArrowDown');
+    none.app.key('ArrowDown'); // Filmes em alta: Duna (no trailer in its details)
+    await none.runTimers(300);
+    for (let i = 0; i < 4; i++) await tick();
+    await none.runTimers(5000);
+    assert.deepEqual(none.player.files, []);
+});
+
+// --- 2026-12-16, the phone: touch drags as arrows on screens; a Back button past the home ---
+
+test('touchMode: a screen up (home, page, strip) takes drags as arrows; the bare picture swipes channels', async () => {
+    const h = await homeStart();
+    assert.equal(h.app.touchMode(), 'arrows', 'the home');
+    h.app.key('ArrowRight'); // SBT
+    press(h, 'Enter'); // plays
+    await tick();
+    assert.equal(h.app.touchMode(), 'video', 'a channel full screen');
+    h.ui.strip = null;
+    h.ui.showStrip = (v) => { h.ui.strip = v; };
+    h.ui.hideStrip = () => { h.ui.strip = null; };
+    press(h, 'Enter'); // the strip
+    assert.equal(h.app.touchMode(), 'arrows', 'the strip');
+});
+
+test('backUseful: no Back button on the home itself; there is one on a page, while playing, on a dialog', async () => {
+    const h = await homeOnTerra();
+    assert.equal(h.app.backUseful(), true, 'the title page');
+    press(h, 'Back');
+    assert.ok(h.ui.shelf);
+    assert.equal(h.app.backUseful(), false, 'the home');
+    h.app.key('ArrowLeft'); // SBT
+    press(h, 'Enter');
+    await tick();
+    assert.equal(h.app.backUseful(), true, 'a channel playing');
+});
+
+// 2026-12-16: on a Samsung the trailer was ready but never played; the TV now says what it
+// did with each one (Logs page), asks once per card, and moves on to the next trailer.
+test('the background trailer: asked once per card, its start reported to the server log', async () => {
+    const h = await restOnOutro();
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(h.api.readyCalls, ['trailer0001'], 'once, however often the details redraw');
+    assert.ok(h.api.logs.some((l) => /^preview trailer0001: playing/.test(l)), h.api.logs.join(' | '));
+});
+
+test('the background trailer: a ready trailer not played says why (the cursor moved meanwhile)', async () => {
+    let answer;
+    const h = await restOnOutro((x) => { x.api.trailerReady = (key) => { x.api.readyCalls.push(key); return new Promise((r) => { answer = r; }); }; });
+    await h.runTimers(5000);
+    h.app.key('ArrowLeft'); // moves on while the server fetches it
+    answer({ ready: true });
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(h.player.files, []);
+    assert.ok(h.api.logs.some((l) => /^preview trailer0001: ready, not played \(moved\)/.test(l)), h.api.logs.join(' | '));
+});
+
+test('the background trailer: one that cannot be fetched gives way to the next; a player error is reported', async () => {
+    const h = await restOnOutro((x) => {
+        x.api.tmdbDetailsAnswers['movie 1'] = Object.assign({}, OUTRO_TRAILER, { trailers: ['broken00001', 'trailer0002'] });
+        x.api.trailerReady = (key) => { x.api.readyCalls.push(key); return key === 'broken00001' ? Promise.reject(err('server')) : Promise.resolve({ ready: true }); };
+    });
+    await h.runTimers(5000);
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(h.api.readyCalls, ['broken00001', 'trailer0002']);
+    assert.deepEqual(h.player.files, ['http://srv/api/tv/trailer/trailer0002.mp4?token=t @0']);
+    h.app.playerError('avplay error PLAYER_ERROR_CONNECTION_FAILED');
+    await tick();
+    assert.ok(h.api.logs.some((l) => /^preview trailer0002: player error avplay error PLAYER_ERROR_CONNECTION_FAILED/.test(l)), h.api.logs.join(' | '));
+});
+
+// --- 2026-12-16: live previews: resting on a channel, radio or camera card plays it behind
+// the home's top, when the playlist has a free place (the server says; previews give way). ---
+
+async function restOnSBT(prep) {
+    const h = await homeStart();
+    if (prep) prep(h);
+    h.app.key('ArrowRight'); // SBT (Continuar assistindo)
+    h.api.tuneCalls = [];
+    return h;
+}
+
+test('resting 5 s on a channel card previews it behind the top, as a preview the server may refuse', async () => {
+    const h = await restOnSBT();
+    assert.deepEqual(h.player.played, [], 'not yet: it waits for the rest');
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(h.api.tuneCalls, [[22, false, 'preview']]);
+    assert.deepEqual(h.player.played, [2]);
+    assert.equal(h.ui.shelf.preview, true, 'the top lets the channel show');
+    assert.ok(h.ui.shelf, 'the home stays');
+    h.app.key('ArrowLeft'); // the viewer moves on
+    assert.ok(h.log.lastIndexOf('player stop') >= 0, 'it stops');
+    assert.deepEqual(h.api.tuneCalls.slice(-1), [[0, false, 'preview']], 'its place is freed');
+    assert.equal(h.ui.shelf.preview, false, 'the picture is back');
+});
+
+test('no channel preview when the playlist has no free place', async () => {
+    const h = await restOnSBT((x) => { x.api.tuneAnswers.push({ busy: true }); });
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(h.api.tuneCalls, [[22, false, 'preview']]);
+    assert.deepEqual(h.player.played, []);
+    assert.ok(!h.ui.shelf.preview);
+    assert.equal(h.ui.choice, null, 'nothing asked: no take-over for a preview');
+});
+
+test('a preview the server grants after the cursor moved on gives its place back', async () => {
+    let answer;
+    const h = await restOnSBT();
+    h.api.tune = (id, force, copyId, preview) => {
+        h.api.tuneCalls.push(preview ? [id, !!force, 'preview'] : [id, !!force]);
+        return id ? new Promise((r) => { answer = r; }) : Promise.resolve({ ok: true });
+    };
+    await h.runTimers(5000);
+    h.app.key('ArrowLeft'); // moves on while the server answers
+    answer({ ok: true });
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(h.player.played, []);
+    assert.deepEqual(h.api.tuneCalls, [[22, false, 'preview'], [0, false, 'preview']]);
+});
+
+test('OK on a previewing channel keeps its stream: the preview turns into the channel, nothing restarts', async () => {
+    const h = await restOnSBT();
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    h.app.playerStarted(); // the preview shows its picture
+    const stops = h.log.filter((l) => l === 'player stop').length;
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.api.tuneCalls, [[22, false, 'preview'], [22, false]], 'the place is kept, as the channel now');
+    assert.deepEqual(h.player.played, [2], 'not played again');
+    assert.equal(h.log.filter((l) => l === 'player stop').length, stops, 'never stopped');
+    assert.equal(h.ui.loading, null, 'its picture already shows: no loading screen');
+    assert.equal(h.ui.shelf, null, 'full screen');
+    await h.runTimers(180000); // the preview's time cap
+    assert.deepEqual(h.player.played, [2], 'the channel is no preview any more: no cap');
+    assert.equal(h.log.filter((l) => l === 'player stop').length, stops);
+});
+
+test('OK on a preview still loading keeps its stream; the loading screen waits for its picture', async () => {
+    const h = await restOnSBT();
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.player.played, [2]);
+    assert.equal(h.ui.loading, 2, 'loading until the picture');
+    h.app.playerStarted();
+    assert.equal(h.ui.loading, null);
+});
+
+test('OK on a previewing radio or camera keeps its stream too', async () => {
+    const h = await homeStart({ stayInBar: true });
+    for (let i = 0; i < 4; i++) h.app.key('ArrowRight'); // Rádios
+    h.app.key('ArrowDown'); // 89 FM
+    h.api.tuneCalls = [];
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.api.tuneCalls, [[23, false, 'preview'], [23, false]]);
+    assert.deepEqual(h.player.played, [3], 'the radio not played again');
+
+    const cams = RADIOS().concat([{ id: 30, number: 6, name: 'Mosaico', group: 'Câmeras', kind: 'camera', url: 'wss://g/api/ws?src=Mosaico' }]);
+    const c = await homeStart({ stayInBar: true, channelAnswers: [cams] });
+    for (let i = 0; i < 5; i++) c.app.key('ArrowRight'); // Câmeras
+    c.app.key('ArrowDown'); // Mosaico
+    await c.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    press(c, 'Enter');
+    await tick();
+    assert.deepEqual(c.player.played, [6], 'the camera not played again');
+    assert.equal(c.ui.shelf, null);
+});
+
+test('OK on another channel than the preview: the preview gives way and that one plays', async () => {
+    const h = await restOnSBT();
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    h.app.key('ArrowLeft'); // Dark: the preview stops
+    h.app.key('ArrowRight'); // SBT again, its preview not back yet
+    press(h, 'Enter');
+    await tick();
+    assert.deepEqual(h.player.played, [2, 2], 'played anew: nothing to take over');
+});
+
+test('another TV\'s viewing ends the preview quietly; a player error and the time cap end it too', async () => {
+    const h = await restOnSBT();
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    h.app.notice({ endPreview: true, channelId: 22, channel: 'SBT' });
+    await tick();
+    assert.equal(h.ui.shelf.preview, false);
+    assert.equal(h.ui.choice, null, 'no question, no message');
+    assert.deepEqual(h.api.tuneCalls.slice(-1), [[0, false, 'preview']]);
+
+    const err = await restOnSBT();
+    await err.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    err.app.playerError('boom');
+    await tick();
+    assert.equal(err.ui.shelf.preview, false);
+    assert.deepEqual(err.api.tuneCalls.slice(-1), [[0, false, 'preview']]);
+    assert.ok(err.api.logs.some((l) => /^preview channel 22: player error boom/.test(l)), err.api.logs.join(' | '));
+
+    const cap = await restOnSBT();
+    await cap.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    await cap.runTimers(180000);
+    assert.equal(cap.ui.shelf.preview, false, 'an idle home does not hold a place for ever');
+    assert.deepEqual(cap.api.tuneCalls.slice(-1), [[0, false, 'preview']]);
+});
+
+test('an endPreview notice with no preview on screen still frees the place', async () => {
+    const h = await homeStart();
+    h.api.tuneCalls = [];
+    h.app.notice({ endPreview: true, channelId: 22, channel: 'SBT' });
+    await tick();
+    assert.deepEqual(h.api.tuneCalls, [[0, false, 'preview']]);
+    assert.equal(h.ui.choice, null);
+});
+
+test('a radio previews its sound and keeps its picture on top', async () => {
+    const h = await homeStart({ stayInBar: true });
+    for (let i = 0; i < 4; i++) h.app.key('ArrowRight'); // Rádios
+    assert.equal(tabAt(h), 'radios');
+    h.app.key('ArrowDown'); // 89 FM
+    h.api.tuneCalls = [];
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(h.api.tuneCalls, [[23, false, 'preview']]);
+    assert.deepEqual(h.player.played, [3]);
+    assert.equal(h.ui.shelf.preview, false, 'its logo stays: a radio has no picture');
+});
+
+test('a camera previews behind the top', async () => {
+    const cams = RADIOS().concat([{ id: 30, number: 6, name: 'Mosaico', group: 'Câmeras', kind: 'camera', url: 'wss://g/api/ws?src=Mosaico' }]);
+    const h = await homeStart({ stayInBar: true, channelAnswers: [cams] });
+    for (let i = 0; i < 5; i++) h.app.key('ArrowRight'); // Câmeras
+    assert.equal(tabAt(h), 'cameras');
+    h.app.key('ArrowDown'); // Mosaico
+    h.api.tuneCalls = [];
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(h.api.tuneCalls, [[30, false, 'preview']]);
+    assert.deepEqual(h.player.played, [6]);
+    assert.equal(h.ui.shelf.preview, true);
+});
+
+// --- 2026-12-16 (web player): the start-up loading screen showed through the see-through
+// top; the trailer goes on behind its own page (OK on its card), as Netflix's. ---
+
+test('a preview takes the start-up loading screen away (it would show through the top)', async () => {
+    const h = await restOnOutro();
+    h.ui.loading = 'app'; // the page's own loading screen, never hidden on the home
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.equal(h.ui.shelf.preview, true);
+    assert.equal(h.ui.loading, null);
+    const live = await restOnSBT();
+    live.ui.loading = 'app';
+    await live.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.equal(live.ui.loading, null);
+});
+
+test('not before 5 s: resting 3 s plays nothing', async () => {
+    const h = await restOnOutro();
+    await h.runTimers(3000);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(h.api.readyCalls, []);
+    assert.deepEqual(h.player.files, []);
+});
+
+async function trailerPage() {
+    const h = await restOnOutro();
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    h.log.length = 0;
+    press(h, 'Enter'); // Outro's page
+    for (let i = 0; i < 4; i++) await tick();
+    return h;
+}
+
+test('OK on the title whose trailer plays: its page opens over the trailer, which goes on', async () => {
+    const h = await trailerPage();
+    assert.ok(h.ui.title, 'its page');
+    assert.equal(h.ui.title.preview, true, 'the page lets the trailer show');
+    assert.equal(h.log.indexOf('player stop'), -1, 'the trailer goes on');
+    h.app.key('ArrowRight'); // along the page's buttons
+    assert.equal(h.log.indexOf('player stop'), -1, 'still on');
+    assert.equal(h.ui.title.preview, true);
+    press(h, 'Back'); // back to the home: still on, behind the top
+    await tick();
+    assert.ok(h.ui.shelf);
+    assert.equal(h.ui.shelf.preview, true);
+    assert.equal(h.log.indexOf('player stop'), -1);
+    h.app.key('ArrowLeft'); // another card: it stops
+    assert.ok(h.log.lastIndexOf('player stop') >= 0);
+    assert.equal(h.ui.shelf.preview, false);
+});
+
+// Terra Revolta (Continuar assistindo, a playlist movie): Assistir, and a trailer.
+async function restOnTerra() {
+    const h = await homeStart();
+    h.api.vodDetails = () => Promise.resolve(Object.assign({ found: true }, OUTRO_TRAILER));
+    h.api.readyCalls = [];
+    h.api.trailerReady = (key) => { h.api.readyCalls.push(key); return Promise.resolve({ ready: true }); };
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight'); // Terra Revolta
+    await h.runTimers(300);
+    for (let i = 0; i < 4; i++) await tick();
+    return h;
+}
+
+test('↑ to the bar and ↓ back onto the card keep its background trailer; a tab change stops it', async () => {
+    const h = await restOnTerra();
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.equal(h.ui.shelf.preview, true);
+    const stops = h.log.filter((l) => l === 'player stop').length;
+    h.app.key('ArrowUp'); // the bar: the card stays the top's
+    assert.equal(h.ui.shelf.bar.focus, true);
+    assert.equal(h.ui.shelf.preview, true, 'in the bar');
+    h.app.key('ArrowDown'); // back onto the card
+    assert.equal(h.ui.shelf.bar.focus, false);
+    assert.equal(h.ui.shelf.preview, true, 'on the card');
+    assert.equal(h.log.filter((l) => l === 'player stop').length, stops, 'never stopped');
+    assert.equal(h.player.files.length, 1, 'never started again');
+    h.app.key('ArrowUp');
+    h.app.key('ArrowRight'); // another tab: other cards
+    assert.ok(h.log.filter((l) => l === 'player stop').length > stops, 'it stops');
+    assert.equal(h.ui.shelf.preview, false);
+});
+
+test('↑ to the bar and ↓ back keep a channel preview and its place; moving on frees it', async () => {
+    const h = await restOnSBT();
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(h.api.tuneCalls, [[22, false, 'preview']]);
+    h.app.key('ArrowUp');
+    h.app.key('ArrowDown');
+    assert.equal(h.ui.shelf.preview, true);
+    assert.deepEqual(h.api.tuneCalls, [[22, false, 'preview']], 'not given back');
+    assert.deepEqual(h.player.played, [2], 'not tuned again');
+    h.app.key('ArrowLeft'); // another card
+    assert.deepEqual(h.api.tuneCalls.slice(-1), [[0, false, 'preview']]);
+    assert.equal(h.ui.shelf.preview, false);
+});
+
+test('Assistir on the trailer\'s page: the trailer gives way to the movie', async () => {
+    const h = await restOnTerra();
+    await h.runTimers(5000);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(h.player.files, ['http://srv/api/tv/trailer/trailer0001.mp4?token=t @0'], 'the home\'s trailer');
+    press(h, 'Enter'); // its page, the trailer on
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(h.ui.title.buttons[0], 'Assistir');
+    assert.equal(h.ui.title.preview, true);
+    press(h, 'Enter'); // Assistir
+    for (let i = 0; i < 6; i++) await tick();
+    assert.ok(/h\/1\.mp4/.test(h.player.files[h.player.files.length - 1]), h.player.files.join(' | '));
+    assert.equal(h.ui.title, null);
+    h.app.playerStarted();
+    assert.equal(h.ui.loading, null, 'the movie is no background trailer');
+});
+
+test('the trailer\'s page: the trailer ending leaves the page as it is, with its picture back', async () => {
+    const h = await trailerPage();
+    h.app.fileEnded();
+    await tick();
+    assert.ok(h.ui.title, 'the page stays');
+    assert.equal(h.ui.title.preview, false);
+});
+
+// --- 2026-12-16: a title's page starts the trailer behind itself too (after the same rest),
+// when none plays yet. ---
+
+async function outroPageAtOnce(prep) {
+    const h = await restOnOutro(prep); // on Outro, its details known, the 5 s rest not over
+    press(h, 'Enter'); // its page, before the home's trailer starts
+    for (let i = 0; i < 4; i++) await tick();
+    h.api.readyCalls = [];
+    return h;
+}
+
+test('a title\'s page plays its trailer behind it after the rest, and the page lets it show', async () => {
+    const h = await outroPageAtOnce();
+    assert.ok(h.ui.title, 'its page');
+    assert.deepEqual(h.player.files, [], 'not yet');
+    h.app.key('ArrowRight'); // moving along the buttons does not stop the wait
+    await h.runTimers(5000);
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(h.api.readyCalls, ['trailer0001']);
+    assert.deepEqual(h.player.files, ['http://srv/api/tv/trailer/trailer0001.mp4?token=t @0']);
+    assert.equal(h.ui.title.preview, true);
+    h.app.key('ArrowLeft');
+    assert.equal(h.log.lastIndexOf('player stop') < h.log.lastIndexOf('player playFile') || h.log.lastIndexOf('player stop') === -1, true,
+        'it goes on while moving on the page');
+    press(h, 'Back'); // the home, on the same card: it goes on there
+    await tick();
+    assert.equal(h.ui.shelf.preview, true);
+});
+
+test('a page whose trailer already plays does not ask it again', async () => {
+    const h = await trailerPage(); // the home's trailer, then OK
+    h.api.readyCalls = [];
+    const files = h.player.files.length;
+    await h.runTimers(5000);
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(h.api.readyCalls, []);
+    assert.equal(h.player.files.length, files);
+});
+
+test('no trailer behind a page left before the rest, or turned into the movie', async () => {
+    const back = await outroPageAtOnce();
+    press(back, 'Back');
+    await tick();
+    back.app.key('ArrowLeft'); // another card
+    await back.runTimers(5000);
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(back.player.files, []);
+
+    const play = await restOnTerra();
+    press(play, 'Enter'); // its page, before the home's trailer
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(play.ui.title.buttons[0], 'Assistir');
+    press(play, 'Enter'); // Assistir
+    for (let i = 0; i < 6; i++) await tick();
+    const files = play.player.files.slice();
+    await play.runTimers(5000);
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(play.player.files, files, 'the movie, no trailer over it');
+    assert.ok(files.length && !files.some((f) => /trailer/.test(f)), files.join(' | '));
+});
+
+test('a page without a trailer plays nothing behind it', async () => {
+    const h = await homeStart();
+    h.api.trailerReady = () => { throw new Error('asked for a title without trailers'); };
+    h.app.key('ArrowDown');
+    h.app.key('ArrowDown'); // Filmes em alta: Duna (no trailer)
+    press(h, 'Enter');
+    for (let i = 0; i < 4; i++) await tick();
+    assert.ok(h.ui.title);
+    await h.runTimers(5000);
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(h.player.files, []);
+});
+

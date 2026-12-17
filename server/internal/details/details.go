@@ -6,9 +6,11 @@ package details
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
@@ -184,6 +186,12 @@ func (f *Finder) Lookup(ctx context.Context, kind, name, poster, url string) (vo
 	if !ok {
 		return f.guide(ctx, kind, name, poster, "guide") // TMDB does not know it
 	}
+	return f.fromTitle(ctx, kind, t, name, poster), true, nil
+}
+
+// fromTitle turns TMDB's title into details: the synopsis pt-BR, else pt-PT, else the
+// guide's (only with a playlist name), else English.
+func (f *Finder) fromTitle(ctx context.Context, kind string, t tmdb.Title, name, poster string) vodinfo.Details {
 	path := "movie/"
 	if kind != "movie" {
 		path = "tv/"
@@ -206,7 +214,7 @@ func (f *Finder) Lookup(ctx context.Context, kind, name, poster, url string) (vo
 	if d.Synopsis == "" {
 		d.Synopsis, d.Source = f.overview(ctx, kind, t.ID, "pt-PT"), "tmdb-pt-PT"
 	}
-	if d.Synopsis == "" && f.Guide != nil {
+	if d.Synopsis == "" && f.Guide != nil && name != "" {
 		if g, found, err := f.Guide.Lookup(ctx, kind, name, poster); err == nil && found && g.Synopsis != "" {
 			d.Synopsis, d.Source = vodinfo.Repair(g.Synopsis), "guide"
 			d.Episodes = g.Episodes
@@ -215,7 +223,61 @@ func (f *Finder) Lookup(ctx context.Context, kind, name, poster, url string) (vo
 	if d.Synopsis == "" {
 		d.Synopsis, d.Source = f.overview(ctx, kind, t.ID, "en-US"), "tmdb-en"
 	}
-	return d, true, nil
+	return d
+}
+
+// ByTMDB finds a title's details by its TMDB id (kind "movie" | "series"), in the shape
+// Lookup gives; tmdb.ErrNotFound when TMDB is off or has no such title.
+func (f *Finder) ByTMDB(ctx context.Context, kind string, id int64) (vodinfo.Details, error) {
+	if !f.TMDBOn() {
+		return vodinfo.Details{}, tmdb.ErrNotFound
+	}
+	var t tmdb.Title
+	var err error
+	switch kind {
+	case "movie":
+		t, err = f.TMDB.Movie(ctx, id, "pt-BR")
+	case "series":
+		t, err = f.TMDB.TV(ctx, id, "pt-BR")
+	default:
+		return vodinfo.Details{}, fmt.Errorf("details: unknown kind %q", kind)
+	}
+	if err != nil {
+		return vodinfo.Details{}, err
+	}
+	return f.fromTitle(ctx, kind, t, "", ""), nil
+}
+
+// Trending: the week's most talked-about titles on TMDB (ErrNotFound when TMDB is off).
+func (f *Finder) Trending(ctx context.Context, kind string) ([]tmdb.Listed, error) {
+	if !f.TMDBOn() {
+		return nil, tmdb.ErrNotFound
+	}
+	return f.TMDB.Trending(ctx, kind)
+}
+
+// NowPlaying: Brazil's cinemas on TMDB (ErrNotFound when TMDB is off).
+func (f *Finder) NowPlaying(ctx context.Context) ([]tmdb.Listed, error) {
+	if !f.TMDBOn() {
+		return nil, tmdb.ErrNotFound
+	}
+	return f.TMDB.NowPlaying(ctx)
+}
+
+// OnService: what is popular on a streaming service lately (ErrNotFound when TMDB is off).
+func (f *Finder) OnService(ctx context.Context, provider int64, since time.Time) ([]tmdb.Listed, error) {
+	if !f.TMDBOn() {
+		return nil, tmdb.ErrNotFound
+	}
+	return f.TMDB.OnService(ctx, provider, since)
+}
+
+// Providers: the streaming services in Brazil (ErrNotFound when TMDB is off).
+func (f *Finder) Providers(ctx context.Context) ([]tmdb.Provider, error) {
+	if !f.TMDBOn() {
+		return nil, tmdb.ErrNotFound
+	}
+	return f.TMDB.Providers(ctx)
 }
 
 // guide is the guide's answer, marked source ("guide" once TMDB was asked and did not know

@@ -406,3 +406,36 @@ func TestTVsPageOffersRenameChangeChannelAndHistory(t *testing.T) {
 		t.Errorf("online row has a disabled button: %s", row)
 	}
 }
+
+// The home's Continuar assistindo (?full=1) holds up to 40; the old Recentes keeps 10.
+func TestTVRecentFullKeepsFortyAtMost(t *testing.T) {
+	e, clock, sala, _, _, _, _ := clocked(t)
+	src, _ := e.s.CreateSource(store.Source{Kind: "m3u", Name: "more", URL: "http://more"})
+	var entries []store.ChannelEntry
+	for i := range 45 {
+		k := "k" + itoa(int64(i))
+		entries = append(entries, store.ChannelEntry{Key: k, Name: "ch " + k, Kind: "stream", StreamRef: "http://more/" + k})
+	}
+	e.s.UpsertChannels(src.ID, entries)
+	var ids []int64
+	for _, c := range mustList(t, e.s) {
+		if c.SourceID == src.ID {
+			ids = append(ids, c.ID)
+		}
+	}
+	e.s.SetChannelsHidden(ids, false)
+	for _, id := range ids {
+		tune(e, sala, id, false)
+		watchFor(e, clock, sala, 20*time.Second)
+	}
+	var full []struct{ ID int64 }
+	decodeJSON(t, e.tvGet(sala, "/api/tv/recent?full=1", nil), &full)
+	if len(full) != 40 || full[0].ID != ids[44] {
+		t.Errorf("full recent = %d items (first %v), want 40 from the last played", len(full), full)
+	}
+	var plain []int64
+	decodeJSON(t, e.tvGet(sala, "/api/tv/recent", nil), &plain)
+	if len(plain) != 10 {
+		t.Errorf("plain recent = %d, want 10", len(plain))
+	}
+}
