@@ -6,6 +6,47 @@
     root.TvLive = root.TvLive || {};
     root.TvLive.Notes = [
         {
+            version: '0.66.12', date: '2026-12-17',
+            pt: ['O guia só troca o tvg-id de um canal pelo nome quando há com o que comparar'],
+            en: ['The guide only swaps a channel\'s tvg-id for its name when there is something to compare']
+        },
+        {
+            version: '0.66.11', date: '2026-12-17',
+            pt: ['Voltar com a linha do tempo na tela só esconde a linha do tempo; o filme, episódio ou trailer continua'],
+            en: ['Back with the timeline on screen only hides the timeline; the movie, episode or trailer goes on']
+        },
+        {
+            version: '0.66.10', date: '2026-12-17',
+            pt: ['Elenco tem o fundo da página do filme ou série: a imagem, ou o trailer que já toca no fundo, que continua ao voltar para a página',
+                'Atores sem foto aparecem num círculo, sem o ícone de imagem quebrada'],
+            en: ['Elenco has the movie or series page\'s background: its picture, or the trailer already playing behind it, which goes on back on the page',
+                'Actors without a photo show a plain circle, without the broken-picture icon']
+        },
+        {
+            version: '0.66.9', date: '2026-12-17',
+            pt: ['Na página de um filme ou série, ↓ e ↑ passam para o botão da linha de baixo ou de cima'],
+            en: ['On a movie or series page, ↓ and ↑ go to the button on the row below or above']
+        },
+        {
+            version: '0.66.8', date: '2026-12-17',
+            pt: ['O botão Trailer na página de um filme ou série continua o trailer que já toca no fundo, em tela cheia, sem voltar ao começo'],
+            en: ['The Trailer button on a movie or series page goes on with the trailer already playing in the background, full screen, without starting over']
+        },
+        {
+            version: '0.66.7', date: '2026-12-17',
+            pt: ['Sair de um cartão que toca no fundo para outro canal, rádio ou filme volta a tocar o novo no fundo depois de 5 segundos',
+                'As etiquetas EPG da lista antiga não aparecem mais por cima do canal que toca no fundo',
+                'Um canal cuja lista aponta para o guia de outro (BAND NEWS com o da Record News) mostra o próprio guia'],
+            en: ['Moving from a card playing in the background to another channel, radio or movie plays the new one in the background again after 5 seconds',
+                'The old list\'s EPG tags no longer show over the channel playing in the background',
+                'A channel whose playlist points at another channel\'s guide (BAND NEWS at Record News\') shows its own guide']
+        },
+        {
+            version: '0.66.6', date: '2026-12-17',
+            pt: ['Voltar de um canal, rádio ou câmera para o início continua tocando no fundo do seu cartão, até o cursor sair dele'],
+            en: ['Back from a channel, radio or camera to the home keeps it playing behind its card, until the cursor leaves it']
+        },
+        {
             version: '0.66.5', date: '2026-12-17',
             pt: ['OK num canal, rádio ou câmera que já toca no fundo continua o mesmo stream, sem começar de novo'],
             en: ['OK on a channel, radio or camera already playing in the background goes on with the same stream, without starting again']

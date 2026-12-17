@@ -284,3 +284,47 @@ func TestGuideKnowsAChannel(t *testing.T) {
 		t.Error("no guide knows nothing")
 	}
 }
+
+// 2026-12-17: the provider's "BAND NEWS [FHD]" carries tvg-id record.news.br, and the
+// TVs showed Record News' guide on it. A tvg-id whose guide names share no distinctive
+// word with the channel's name gives way to a guide channel of that very name.
+func TestMatchDistrustsATvgIDOfAnotherChannel(t *testing.T) {
+	g, err := Parse(strings.NewReader(`<tv>
+<channel id="record.news.br"><display-name>Record News</display-name></channel>
+<channel id="band.news.br"><display-name>Band News</display-name></channel>
+<channel id="globo.sp.br"><display-name>TV Globo São Paulo</display-name></channel>
+<channel id="globo.rj.br"><display-name>Globo</display-name></channel>
+<channel id="sportv2.br"><display-name>SporTV2</display-name></channel>
+<channel id="empty.br"><display-name>Canal Vazio</display-name></channel>
+<channel id="nameless.br"></channel>
+<channel id="tvbrasil.br"><display-name>TV Brasil</display-name></channel>
+<channel id="redetv.br"><display-name>RedeTV</display-name></channel>
+<programme channel="record.news.br" start="20261217010000 +0000" stop="20261217020000 +0000"><title>Conexão Record News</title></programme>
+<programme channel="band.news.br" start="20261217010000 +0000" stop="20261217020000 +0000"><title>Band News Manhã</title></programme>
+<programme channel="globo.sp.br" start="20261217010000 +0000" stop="20261217020000 +0000"><title>SP1</title></programme>
+<programme channel="globo.rj.br" start="20261217010000 +0000" stop="20261217020000 +0000"><title>RJ1</title></programme>
+<programme channel="sportv2.br" start="20261217010000 +0000" stop="20261217020000 +0000"><title>Futebol</title></programme>
+<programme channel="nameless.br" start="20261217010000 +0000" stop="20261217020000 +0000"><title>X</title></programme>
+<programme channel="tvbrasil.br" start="20261217010000 +0000" stop="20261217020000 +0000"><title>Repórter Brasil</title></programme>
+<programme channel="redetv.br" start="20261217010000 +0000" stop="20261217020000 +0000"><title>Rede TV News</title></programme>
+</tv>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ key, name, want, why string }{
+		{"record.news.br", "BAND NEWS [FHD]", "band.news.br", "another channel's tvg-id: the name wins"},
+		{"band.news.br", "BAND NEWS [FHD][H265]", "band.news.br", "its own tvg-id"},
+		{"record.news.br", "Record News HD", "record.news.br", "its own tvg-id"},
+		{"globo.sp.br", "Globo", "globo.sp.br", "a regional tvg-id sharing the network's name stays"},
+		{"sportv2.br", "SPORTV 2", "sportv2.br", "the name spelled apart is still its own"},
+		{"record.news.br", "Canal Desconhecido", "record.news.br", "a name the guide does not know: the tvg-id"},
+		{"record.news.br", "Canal Vazio", "record.news.br", "a name whose channel has no programmes: the tvg-id"},
+		{"nameless.br", "Band News", "nameless.br", "a guide channel without names: nothing to compare, the tvg-id"},
+		{"redetv.br", "TV Brasil", "redetv.br", "a name of generic words only: nothing to compare, the tvg-id"},
+	}
+	for _, c := range cases {
+		if got := g.Match(c.key, c.name); got != c.want {
+			t.Errorf("Match(%q, %q) = %q, want %q (%s)", c.key, c.name, got, c.want, c.why)
+		}
+	}
+}

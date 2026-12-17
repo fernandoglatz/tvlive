@@ -347,6 +347,11 @@ func (s *Server) sourceLimit(p presence.Playing) int {
 // stream): 200; else 409 {"busy": true}. Nothing is asked of other TVs, nothing goes to
 // the history or the TV's last channel.
 func (s *Server) tunePreview(c *gin.Context, tv store.TV, p presence.Playing) {
+	// Real viewing turned into a preview (Back to the home: the channel goes on behind
+	// it): the viewing ends here, its history session closed, as a stop would.
+	if s.Presence.NowPlaying(tv.ID).ChannelID != 0 {
+		s.played(tv, presence.Playing{})
+	}
 	if s.Presence.Conflict(tv.ID, p, s.sourceLimit(p)) != nil {
 		c.JSON(http.StatusConflict, gin.H{"busy": true})
 		return

@@ -139,3 +139,28 @@ func TestAConflictWithRealViewingStillAsksAndLeavesPreviewsAlone(t *testing.T) {
 		t.Errorf("only real viewing is named: %s", rec.Body)
 	}
 }
+
+// Back from a channel to the home (2026-12-17): the channel goes on behind the home as a
+// preview; the real viewing ends there, its history session closed, nobody sees it playing.
+func TestRealViewingTurnedIntoAPreviewEndsItsSession(t *testing.T) {
+	e, clock, sala, quarto, globo, sbt, _ := clocked(t)
+	tune(e, quarto, globo, false)
+	watchFor(e, clock, quarto, time.Minute)
+	id := quartoID(t, e)
+	if rec := tunePreview(e, quarto, globo); rec.Code != http.StatusOK {
+		t.Fatalf("preview of what it watched = %d %s", rec.Code, rec.Body)
+	}
+	hist, _ := e.s.History(id, time.Time{}, 10)
+	if len(hist) != 1 || hist[0].Open || hist[0].ChannelID != globo {
+		t.Errorf("its session is closed: %+v", hist)
+	}
+	if p := e.srv.Presence.NowPlaying(id); p.ChannelID != 0 {
+		t.Errorf("nobody sees it playing: %+v", p)
+	}
+	if rec := tunePreview(e, sala, sbt); rec.Code != http.StatusConflict {
+		t.Errorf("its place is held against other previews = %d", rec.Code)
+	}
+	if rec := tune(e, sala, sbt, false); rec.Code != http.StatusOK {
+		t.Errorf("real viewing still takes it = %d %s", rec.Code, rec.Body)
+	}
+}

@@ -14,10 +14,14 @@
 .now .what{min-width:0;display:flex;flex-direction:column}
 .now .ch{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .now .sub{font-size:12px;color:var(--on-surface-variant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.link form{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-top:12px}
-.link .field{flex:1 1 200px}
-.link input[name=code]{font-size:24px;letter-spacing:6px;font-variant-numeric:tabular-nums}
-.link .err{color:var(--error);display:flex;align-items:center;gap:6px;margin-top:8px}
+.tv-tools{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:8px}
+.tv-tools .pin-set{color:var(--primary);font-size:18px;margin-left:2px}
+dialog.device .help{margin:0;padding:0 24px 8px}
+dialog.device form.dlg{display:flex;flex-direction:column;gap:12px;padding:8px 24px 20px}
+dialog.device form.dlg button{align-self:flex-end}
+dialog.device form.dlg-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 24px 20px}
+dialog.device input[name=code]{font-size:24px;letter-spacing:6px;font-variant-numeric:tabular-nums}
+dialog.device .err{color:var(--error);display:flex;align-items:center;gap:6px;padding:0 24px 8px}
 .actions{display:flex;justify-content:flex-end;align-items:center;gap:4px}
 .actions form{margin:0}
 .ver{font-variant-numeric:tabular-nums}
@@ -74,31 +78,38 @@ dialog.history{max-width:640px}
   <span class="muted">{{t .Lang "tvs.subtitle"}}</span>
 </div>
 
-<section class="card link" id="link">
-  <h2 style="margin:0">{{t .Lang "tvs.link"}}</h2>
-  <p class="muted small" style="margin:4px 0 0">{{if .User}}{{t .Lang "tvs.linkHelp" .User}}{{else}}{{t .Lang "tvs.linkHelpNoUser"}}{{end}}</p>
-  <form method="post" action="/tvs/approve">
+<div class="tv-tools">
+  <button type="button" class="filled" onclick="document.getElementById('link-dialog').showModal()"><span class="icon">link</span>{{t .Lang "tvs.link"}}</button>
+  <button type="button" class="outlined" onclick="document.getElementById('pin-dialog').showModal()"><span class="icon">lock</span>{{t .Lang "tvs.pin"}}{{if .HasPin}}<span class="icon pin-set" title="{{t .Lang "tvs.pinIsSet"}}">check_circle</span>{{end}}</button>
+</div>
+
+<dialog class="device" id="link-dialog"{{if or .Code .BadCode}} data-open{{end}}>
+  <header><span class="icon" style="color:var(--primary)">link</span><h2>{{t .Lang "tvs.link"}}</h2>
+    <form method="dialog"><button class="icon-btn" title="{{t .Lang "guide.close"}}"><span class="icon">close</span></button></form></header>
+  <p class="muted small help">{{if .User}}{{t .Lang "tvs.linkHelp" .User}}{{else}}{{t .Lang "tvs.linkHelpNoUser"}}{{end}}</p>
+  {{if .BadCode}}<div class="err small"><span class="icon">error</span>{{t .Lang "tvs.badCode"}}</div>{{end}}
+  <form method="post" action="/tvs/approve" class="dlg">
     <label class="field"><span>{{t .Lang "tvs.code"}}</span>
       <input type="text" name="code" value="{{.Code}}" inputmode="numeric" autocomplete="off" pattern="[0-9 ]{6,7}" maxlength="7" placeholder="123 456" required {{if not .Code}}autofocus{{end}}></label>
     <label class="field"><span>{{t .Lang "tvs.name"}}</span>
       <input type="text" name="name" placeholder="{{t .Lang "tvs.nameOptional"}}" {{if .Code}}autofocus{{end}}></label>
     <button class="filled"><span class="icon">link</span>{{t .Lang "tvs.linkButton"}}</button>
   </form>
-  {{if .BadCode}}<div class="err small"><span class="icon">error</span>{{t .Lang "tvs.badCode"}}</div>{{end}}
-</section>
+</dialog>
 
-<section class="card pin" id="pin" style="margin-top:16px">
-  <h2 style="margin:0">{{t .Lang "tvs.pin"}}</h2>
-  <p class="muted small" style="margin:4px 0 0">{{t .Lang "tvs.pinHelp"}}</p>
-  <form method="post" action="/tvs/pin">
+<dialog class="device" id="pin-dialog">
+  <header><span class="icon" style="color:var(--primary)">lock</span><h2>{{t .Lang "tvs.pin"}}</h2>
+    <form method="dialog"><button class="icon-btn" title="{{t .Lang "guide.close"}}"><span class="icon">close</span></button></form></header>
+  <p class="muted small help">{{t .Lang "tvs.pinHelp"}}</p>
+  <form method="post" action="/tvs/pin" class="dlg">
     <label class="field"><span>{{if .HasPin}}{{t .Lang "tvs.pinChange"}}{{else}}{{t .Lang "tvs.pinNew"}}{{end}}</span>
-      <input type="password" name="pin" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{4}" maxlength="4" placeholder="••••" required></label>
+      <input type="password" name="pin" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{4}" maxlength="4" placeholder="••••" required autofocus></label>
     <button class="filled"><span class="icon">lock</span>{{t .Lang "tvs.pinSave"}}</button>
   </form>
-  {{if .HasPin}}<form method="post" action="/tvs/pin"><input type="hidden" name="remove" value="1">
-    <span class="small"><span class="icon">check_circle</span>{{t .Lang "tvs.pinIsSet"}}</span>
+  {{if .HasPin}}<form method="post" action="/tvs/pin" class="dlg-row"><input type="hidden" name="remove" value="1">
+    <span class="small"><span class="icon" style="color:var(--primary)">check_circle</span> {{t .Lang "tvs.pinIsSet"}}</span>
     <button class="text"><span class="icon">lock_open</span>{{t .Lang "tvs.pinRemove"}}</button></form>{{end}}
-</section>
+</dialog>
 
 <h2 style="margin-top:24px">{{t .Lang "tvs.waiting"}}</h2>
 {{if .Pending}}
@@ -188,6 +199,7 @@ dialog.history{max-width:640px}
 </dialog>
 
 <script>
+document.querySelectorAll('dialog[data-open]').forEach(function (d) { d.showModal(); }); // a TV's QR code: the link dialog
 // Change a TV's channel: the channels in the TV menu's sections (Favoritos, Recentes,
 // Novidades, Câmeras, Rádios, Canais by group, Outras TVs); the search finds any channel.
 (function () {

@@ -134,7 +134,7 @@
             // Outras TVs: TVs that are off (or on, playing nothing) and played this last.
             li.childNodes[5].textContent = row.idle ? '\u25CB ' + row.idle : '';
             li.childNodes[5].style.display = row.idle ? '' : 'none';
-            li.childNodes[6].style.visibility = row.epg ? 'visible' : 'hidden';
+            li.childNodes[6].style.visibility = row.epg ? '' : 'hidden'; // '': hidden with the list (home first)
             // Movies and episodes: how much was watched, like a streaming app.
             li.childNodes[7].style.display = row.progress > 0 ? '' : 'none';
             li.childNodes[7].firstChild.style.width = Math.round(Math.min(1, row.progress || 0) * 100) + '%';
@@ -231,10 +231,21 @@
             return box.scrollTop !== before;
         }
 
+        // A transparent 1×1 GIF: an <img> with nothing to show (an <img> without one draws a
+        // frame and an icon on some TVs).
+        var BLANK_IMG = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
         function drawPerson(li, p) {
             if (!li.firstChild) {
                 var img = doc.createElement('img');
                 img.className = 'photo';
+                // A broken photo: the blank circle (2026-12-17: Samsung drew a frame and the
+                // broken-picture icon over it).
+                img.onerror = function () {
+                    if (this.getAttribute('src') !== BLANK_IMG) {
+                        this.setAttribute('src', BLANK_IMG);
+                    }
+                };
                 li.appendChild(img);
                 var parts = ['who', 'role'];
                 for (var i = 0; i < parts.length; i++) {
@@ -243,9 +254,11 @@
                     li.appendChild(span);
                 }
             }
-            var photo = li.childNodes[0]; // no photo: the plain circle (ui.css)
+            var photo = li.childNodes[0]; // no photo: the plain circle (ui.css), under a blank picture
             if (!p.photo) {
-                photo.removeAttribute('src');
+                if (photo.getAttribute('src') !== BLANK_IMG) {
+                    photo.setAttribute('src', BLANK_IMG); // no address at all: Samsung's broken-picture icon
+                }
             } else if (photo.getAttribute('src') !== p.photo) {
                 photo.setAttribute('src', p.photo);
             }
@@ -491,10 +504,11 @@
                 el('list-items').className = qualityColumn(view.channels.items) ? 'with-quality' : '';
                 fill(el('list-items'), view.channels.items, drawChannel);
                 fill(el('list-groups'), view.groups.items, drawGroup);
-                el('ch-up').style.visibility = view.channels.more.above ? 'visible' : 'hidden';
-                el('ch-down').style.visibility = view.channels.more.below ? 'visible' : 'hidden';
-                el('gr-up').style.visibility = view.groups.more.above ? 'visible' : 'hidden';
-                el('gr-down').style.visibility = view.groups.more.below ? 'visible' : 'hidden';
+                // '' (not 'visible'): the arrows hide with the list under the home (home first).
+                el('ch-up').style.visibility = view.channels.more.above ? '' : 'hidden';
+                el('ch-down').style.visibility = view.channels.more.below ? '' : 'hidden';
+                el('gr-up').style.visibility = view.groups.more.above ? '' : 'hidden';
+                el('gr-down').style.visibility = view.groups.more.below ? '' : 'hidden';
                 show(list, true);
             },
             // showInfo({appVersion, serverVersion, adminUrl, adminQr}): the panel with the
@@ -691,6 +705,39 @@
                 show(el('title'), true);
             },
             hideTitle: function () { show(el('title'), false); },
+            // titleRowStep(index, dir): the page's buttons wrap into rows: the one on the row
+            // below (dir 1) or above (-1) nearest across to button index; index when there is
+            // no row that way; -1 when the buttons are not laid out (nothing to measure).
+            titleRowStep: function (index, dir) {
+                var items = el('title-buttons').children;
+                var at = items[index];
+                if (!at || !at.offsetWidth) {
+                    return -1;
+                }
+                var mid = at.offsetLeft + at.offsetWidth / 2;
+                var rowTop = null;
+                var best = index;
+                var bestGap = 0;
+                for (var i = 0; i < items.length; i++) {
+                    var b = items[i];
+                    var down = b.offsetTop - at.offsetTop;
+                    if (!b.offsetWidth || (dir > 0 ? down < at.offsetHeight / 2 : -down < at.offsetHeight / 2)) {
+                        continue; // its own row, or the other way
+                    }
+                    var gap = Math.abs(b.offsetLeft + b.offsetWidth / 2 - mid);
+                    var nearer = rowTop === null || Math.abs(down) < Math.abs(rowTop - at.offsetTop);
+                    var sameRow = rowTop !== null && b.offsetTop === rowTop;
+                    if (nearer && !sameRow) {
+                        rowTop = b.offsetTop; // the nearest row that way
+                        best = i;
+                        bestGap = gap;
+                    } else if (sameRow && gap < bestGap) {
+                        best = i;
+                        bestGap = gap;
+                    }
+                }
+                return best;
+            },
             // showTitleEpisodes({name, seasons: [{label, selected}], episodes: [{label, image,
             // watched, progress, selected}], focus: 'seasons' | 'episodes', more: {above, below}}):
             // the page shows a series' seasons and a window of the chosen season's episodes.
@@ -716,6 +763,16 @@
             // showPauseInfo({label, name, line, meta, synopsis}): what the paused file is,
             // over the dimmed picture.
             showPauseInfo: function (v) {
+                // Elenco has its page's background (2026-12-17): the picture, shaded; with the
+                // trailer playing behind, only the shade (it shows on the right). A paused movie
+                // keeps the shade of ui.css over its picture.
+                var box = el('pauseinfo');
+                box.style.backgroundImage = v.preview ?
+                    'linear-gradient(90deg, rgba(11,15,20,.92) 0%, rgba(11,15,20,.6) 45%, rgba(11,15,20,0) 75%)' : v.backdrop ?
+                    'linear-gradient(90deg, rgba(11,15,20,.97) 30%, rgba(11,15,20,.55) 100%), url("' + v.backdrop + '")' : '';
+                box.style.backgroundColor = v.preview ? 'transparent' : v.backdrop ? '#0b0f14' : '';
+                box.style.backgroundSize = v.backdrop && !v.preview ? 'cover' : '';
+                box.style.backgroundPosition = v.backdrop && !v.preview ? 'center' : '';
                 text(el('pause-label'), v.label);
                 text(el('pause-name'), v.name);
                 text(el('pause-line'), v.line || '');

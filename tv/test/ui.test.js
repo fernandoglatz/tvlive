@@ -191,6 +191,57 @@ test('Outras TVs marks the list with its mode: its rows leave out quality and EP
     assert.deepEqual(doc.nodes.list.className.split(' ').sort(), ['focus-channels', 'mode-all']);
 });
 
+// 2026-12-17 (Samsung, a live preview on Canais): the old list hides under the home
+// (html.home-first #list {visibility: hidden}); an inline "visible" on its EPG tags and
+// arrows beat that, and they showed through the see-through top. Shown, they inherit.
+test('the list never forces its EPG tags or arrows visible: hidden with the list, they stay hidden', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    const v = listView('all');
+    v.channels.more = { above: true, below: true };
+    v.groups.more = { above: true, below: true };
+    ui.showList(v);
+    const li = doc.nodes['list-items'].children[0];
+    assert.equal(li.childNodes[6].className, 'epg');
+    assert.notEqual(li.childNodes[6].style.visibility, 'visible', 'the EPG tag inherits the list\'s visibility');
+    assert.notEqual(li.childNodes[6].style.visibility, 'hidden', 'a channel with a guide shows its tag');
+    for (const id of ['ch-up', 'ch-down', 'gr-up', 'gr-down']) {
+        assert.notEqual(doc.nodes[id].style.visibility, 'visible', id + ' inherits');
+        assert.notEqual(doc.nodes[id].style.visibility, 'hidden', id + ' shows: more that way');
+    }
+    v.channels.items[0].epg = false;
+    v.channels.more = { above: false, below: false };
+    ui.showList(v);
+    assert.equal(doc.nodes['list-items'].children[0].childNodes[6].style.visibility, 'hidden', 'no guide: no tag');
+    assert.equal(doc.nodes['ch-up'].style.visibility, 'hidden');
+});
+
+// 2026-12-17 (Samsung): the page's buttons wrap into rows; ↓ from Continuar T3 E2 had to
+// pass every button to the right to reach Trailer under it.
+test('titleRowStep: the button on the next or previous row nearest across; none: stays; no layout: -1', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    const box = doc.getElementById('title-buttons');
+    const place = (left, top, width) => {
+        const li = doc.createElement('LI');
+        Object.assign(li, { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: 80 });
+        box.appendChild(li);
+    };
+    place(0, 0, 340); place(370, 0, 250); place(640, 0, 400); // Continuar T3 E2 · Episódios · Versão
+    place(0, 100, 200); place(220, 100, 200); place(450, 100, 280); place(750, 100, 190); // Trailer · Elenco · ★ · Voltar
+    assert.equal(ui.titleRowStep(0, 1), 3, 'Continuar ↓ Trailer');
+    assert.equal(ui.titleRowStep(1, 1), 5, 'Episódios ↓ ★ (nearer across than Elenco)');
+    assert.equal(ui.titleRowStep(2, 1), 6, 'Versão ↓ Voltar');
+    assert.equal(ui.titleRowStep(5, -1), 1, '★ ↑ Episódios');
+    assert.equal(ui.titleRowStep(3, -1), 0, 'Trailer ↑ Continuar');
+    assert.equal(ui.titleRowStep(4, 1), 4, 'the last row: ↓ stays');
+    assert.equal(ui.titleRowStep(0, -1), 0, 'the first row: ↑ stays');
+    const flat = listDoc();
+    const ui2 = W.TvLive.Ui.create(flat, setTimeout, clearTimeout, pt);
+    flat.getElementById('title-buttons').appendChild(flat.createElement('LI')); // not laid out
+    assert.equal(ui2.titleRowStep(0, 1), -1);
+});
+
 test('pointerTarget on the page\'s episodes: a season or an episode with its index', () => {
     const { pointerTarget } = W.TvLive.Ui;
     const season = node('LI', {});
@@ -247,6 +298,24 @@ test('the page shows the backdrop behind it; episodes show their synopsis; the i
     assert.equal(doc.nodes['info-tmdb'].style.display, 'none');
 });
 
+// 2026-12-17: Elenco has its page's background: the picture (shaded), or with the trailer
+// playing behind only the shade; the paused movie's screen keeps its own (ui.css).
+test('the pause screen behind Elenco: the page\'s picture, or the trailer showing through; else its own', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    const box = doc.nodes.pauseinfo || doc.getElementById('pauseinfo');
+    ui.showPauseInfo({ label: 'Elenco', name: 'Guerra Civil', people: [], backdrop: 'http://img/w1280/g.jpg' });
+    assert.match(box.style.backgroundImage, /url\("http:\/\/img\/w1280\/g\.jpg"\)/);
+    assert.equal(box.style.backgroundColor, '#0b0f14');
+    ui.showPauseInfo({ label: 'Elenco', name: 'Guerra Civil', people: [], backdrop: 'http://img/w1280/g.jpg', preview: true });
+    assert.doesNotMatch(box.style.backgroundImage, /url\(/, 'the trailer shows: only the shade');
+    assert.match(box.style.backgroundImage, /rgba\(11,15,20,0\)/, 'see-through on the right');
+    assert.equal(box.style.backgroundColor, 'transparent');
+    ui.showPauseInfo({ label: 'Você está assistindo', name: 'Duna', people: [] }); // a paused movie
+    assert.equal(box.style.backgroundImage, '', 'its own shade from ui.css');
+    assert.equal(box.style.backgroundColor, '');
+});
+
 test('the pause screen draws the cast: photo, name and character; none: no row', () => {
     const doc = listDoc();
     const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
@@ -258,8 +327,16 @@ test('the pause screen draws the cast: photo, name and character; none: no row',
     assert.deepEqual(cards[0].childNodes.map((n) => n.className), ['photo', 'who', 'role']);
     assert.equal(cards[0].childNodes[0].getAttribute('src'), 'https://img/z.jpg');
     assert.deepEqual([cards[1].childNodes[1].textContent, cards[1].childNodes[2].textContent], ['Oscar Isaac', 'Duke Leto']);
-    assert.equal(cards[1].childNodes[0].getAttribute('src'), null, 'no photo: a plain circle in its place');
+    // 2026-12-17 (Samsung): an <img> without an address, or a broken one, drew a frame and
+    // the broken-picture icon over the circle: a blank picture instead, the circle shows.
+    assert.match(cards[1].childNodes[0].getAttribute('src'), /^data:image\/gif;base64,/, 'no photo: a blank picture');
     assert.notEqual(cards[1].childNodes[0].style.visibility, 'hidden', 'the circle shows');
+    const zendaya = cards[0].childNodes[0];
+    zendaya.onerror.call(zendaya); // the photo fails to load
+    assert.match(zendaya.getAttribute('src'), /^data:image\/gif;base64,/, 'a broken photo: the blank circle too');
+    zendaya.onerror.call(zendaya); // the blank picture itself never loops
+    ui.showPauseInfo({ label: 'x', name: 'Duna', synopsis: '', people: [{ name: 'Zendaya', character: 'Chani', photo: 'https://img/z2.jpg' }] });
+    assert.equal(doc.nodes['pause-cast'].children[0].childNodes[0].getAttribute('src'), 'https://img/z2.jpg', 'a new photo still loads');
     assert.equal(doc.nodes.pauseinfo.className, 'with-cast', 'the synopsis gives up lines for the row');
     ui.showPauseInfo({ label: 'x', name: 'Outro', synopsis: '', people: [] });
     assert.equal(doc.nodes['pause-cast'].style.display, 'none');

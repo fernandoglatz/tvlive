@@ -34,12 +34,13 @@ type Guide struct {
 	ids       map[string]bool        // every guide channel id
 	names     map[string][]string    // normalized name (and name + city / state) → channel ids
 	compact   map[string][]string    // the same names without spaces ("record tv" → "recordtv")
+	idNames   map[string][]string    // guide channel id → its normalized display names
 	memo      sync.Map               // Match answers: key + "\x00" + name → id
 }
 
 func newGuide() *Guide {
 	return &Guide{byChannel: map[string][]Programme{}, ids: map[string]bool{},
-		names: map[string][]string{}, compact: map[string][]string{}}
+		names: map[string][]string{}, compact: map[string][]string{}, idNames: map[string][]string{}}
 }
 
 var (
@@ -172,6 +173,9 @@ func (g *Guide) addChannel(id string, names []string) {
 	for _, n := range names {
 		base := Normalize(n)
 		add(base)
+		if base != "" {
+			g.idNames[id] = appendNew(g.idNames[id], base)
+		}
 		if m := cityPrefix.FindStringSubmatch(fold(html.UnescapeString(n))); m != nil && base != "" {
 			add(base + " " + clean(m[2]))
 			add(base + " " + clean(m[1]))
@@ -231,6 +235,11 @@ func Merge(guides ...*Guide) *Guide {
 				out.compact[alias] = appendNew(out.compact[alias], id)
 			}
 		}
+		for id, names := range g.idNames {
+			for _, n := range names {
+				out.idNames[id] = appendNew(out.idNames[id], n)
+			}
+		}
 	}
 	return out
 }
@@ -284,6 +293,9 @@ func (g *Guide) Match(key, name string) string {
 	best := ""
 	if first != "" && len(g.byChannel[first]) > 0 {
 		best = first
+		if other := g.namedOther(first, name); other != "" {
+			best = other // the playlist's tvg-id names another channel (2026-12-17)
+		}
 	} else {
 		for _, id := range g.candidates(name) {
 			if len(g.byChannel[id]) > 0 {
@@ -300,6 +312,51 @@ func (g *Guide) Match(key, name string) string {
 	}
 	g.memo.Store(memoKey, best)
 	return best
+}
+
+// generic words say what kind of channel it is, not which one: "Band News" and "Record
+// News" share only "news".
+var generic = map[string]bool{"tv": true, "canal": true, "rede": true, "news": true, "noticias": true,
+	"brasil": true, "br": true, "plus": true, "network": true, "sports": true, "esporte": true, "esportes": true,
+	"de": true, "da": true, "do": true, "e": true}
+
+// namedOther is the guide channel named like the playlist channel (with programmes) when
+// its tvg-id key names another channel: the key's display names share no distinctive
+// word with the name. "" when the key may well be the channel.
+func (g *Guide) namedOther(key, name string) string {
+	cands := g.candidates(name)
+	for _, id := range cands {
+		if id == key {
+			return ""
+		}
+	}
+	other := ""
+	for _, id := range cands {
+		if len(g.byChannel[id]) > 0 {
+			other = id
+			break
+		}
+	}
+	if other == "" {
+		return ""
+	}
+	mine := map[string]bool{}
+	for _, w := range strings.Fields(Normalize(name)) {
+		if !generic[w] {
+			mine[w] = true
+		}
+	}
+	if len(mine) == 0 || len(g.idNames[key]) == 0 {
+		return "" // nothing to tell them apart by ("TV Brasil"; a guide channel without names)
+	}
+	for _, n := range g.idNames[key] {
+		for _, w := range strings.Fields(n) {
+			if mine[w] {
+				return ""
+			}
+		}
+	}
+	return other
 }
 
 // Covers reports whether the guide has something on or coming up at `at` for a

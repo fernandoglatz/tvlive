@@ -59,12 +59,14 @@ Then:
    instance (`GO2RTC_URL`, e.g. `http://go2rtc:1984`). Camera channels arrive visible; M3U
    channels arrive hidden, so show the ones you want on the Channels page.
 2. **Program guide (optional):** on the Sources page, add one or more XMLTV addresses (one per
-   line, `.xml` or `.xml.gz`).
+   line, `.xml` or `.xml.gz`). Channels are matched by `tvg-id`, else by name; a `tvg-id` that
+   names another channel (no word of the channel's name in common) gives way to the guide's
+   channel of that name.
    Each source and the guide have a **Test** button: it fetches them as typed (nothing is saved)
    and shows what they bring or why they fail. One **Save** at the bottom saves the whole page.
 3. **TV app:** build it for your server and install it (below). It shows a QR code and a
-   code: scan the QR with your phone (or type the code on the TVs page) to link the TV to
-   your account.
+   code: scan the QR with your phone (or type the code under **Link a TV** on the TVs page) to
+   link the TV to your account.
 
 ## The TV app
 
@@ -113,14 +115,16 @@ asks to leave the app.
   TMDB, **Filmes em alta** and **Séries em alta** (TMDB's trending of the week; movies only once
   released), **Nos cinemas** (Brazil) and one row per streaming service picked on the Sources page.
   ▶ marks what the playlist has, PIN what is blocked on that TV. OK on a channel card plays it, on
-  a movie or series opens its page; Back while something plays stops it and returns to its card
-  (a movie keeps where it stopped).
+  a movie or series opens its page; Back while something plays returns to its card: a movie stops
+  (keeping where it stopped), a channel, radio or camera goes on behind its card as a preview.
 - **In the background:** resting 5 s on a movie or series plays its trailer behind the top, with
   sound (also behind the title's page, opened with OK or from anywhere else). Resting on a
   channel, radio or camera previews it the same way, only when its playlist has a free place
   ("Channels at once"); a preview never stops anyone from watching (it gives way at once), ends
   after 3 minutes, and OK on its card goes on with the same stream, full screen. Previews are not
-  history and other TVs do not see them.
+  history and other TVs do not see them. The page's Trailer button goes on with the trailer
+  playing behind it, full screen, and its Elenco keeps it playing behind the cast (else the
+  page's picture).
 - **Canais, Rádios, Câmeras:** a row of channel cards per group, with what is on now and how far
   it is (cameras show a frame); the top shows the highlighted one's guide. Channels with a guide
   come first. A playlist with "Group channels by category" on (Sources page) is grouped by what
@@ -141,10 +145,11 @@ asks to leave the app.
   (synopsis, genre, cast…; from TMDB with `TVLIVE_TMDB_KEY`, else the content guide) and a red
   bar under what was started. A title's page has Assistir (or Continuar), Trailer, Episódios,
   Elenco, Coleção, ★ Favoritar and, for a title the playlist has in a dubbed and a subtitled
-  ([L]) version, Versão. OK on a movie or episode plays it, asking "Continuar de 41:10" or "Do
+  ([L]) version, Versão (↑/↓ move between the rows of buttons). OK on a movie or episode plays it, asking "Continuar de 41:10" or "Do
   início" when it was started before (where it stopped is kept per account); the quality picker
   lists the subtitled copies too. While it plays: **←/→** 10 s, **↑/↓** show the bar, **OK**
-  pause; the next episode follows on its own. In the web player, a click on the timeline jumps
+  pause, **Back** hides the bar (with none, returns to the home); the next episode follows on its
+  own. In the web player, a click on the timeline jumps
   there; → at the live point of a shared movie jumps to the next minute.
   **↓** with the bar up (or its **▼ Legendas** button) picks subtitles: Desligadas, Português or
   Inglês, found on SubDL (`TVLIVE_SUBDL_KEY`), kept on the server once downloaded; the language
@@ -188,7 +193,8 @@ IP and MAC address, connection (Wi-Fi network), gateway, DNS and DUID.
   entirely: its lists, numbers, search, Continuar assistindo and Outras TVs; the server also refuses to play
   them there (a title listed in several categories is hidden when any of them is ticked).
   Other TVs are not affected.
-- **Admin PIN** (4 digits, one per account, stored hashed): with it set, a title blocked on a TV
+- **Link a TV:** the button opens the code and name to link a TV (a TV's QR code opens it filled in).
+- **Admin PIN** (the button; 4 digits, one per account, stored hashed): with it set, a title blocked on a TV
   that shows up in Em alta, on an actor's page or in a film series is listed there with
   "com PIN" instead of being left out, and plays on that TV after the PIN, until it stops
   playing (another channel or title, the end, or 10 minutes without playing). Five wrong tries

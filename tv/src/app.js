@@ -2778,10 +2778,13 @@
             }, PREVIEW_REST_MS);
         }
 
-        // stopPreview(): the background trailer or channel stops (and any waiting one is
-        // forgotten); the title's picture is back. A channel's place is given back.
-        function stopPreview() {
-            previewSeq++;
+        // stopPreview(keepWaits): the background trailer or channel stops (and any waiting one
+        // is forgotten, unless keepWaits: the cursor moved on, and the card it is on now has
+        // just begun its rest); the title's picture is back. A channel's place is given back.
+        function stopPreview(keepWaits) {
+            if (!keepWaits) {
+                previewSeq++;
+            }
             if (!preview) {
                 return;
             }
@@ -2807,8 +2810,11 @@
             if (!preview) {
                 return true;
             }
-            if (choice || pinOpen || exitChoice !== null || person || castPick || trailer || file || playingUrl || strip) {
+            if (choice || pinOpen || exitChoice !== null || person || trailer || file || playingUrl || strip) {
                 return false;
+            }
+            if (castPick) { // Elenco of the page the trailer plays behind (2026-12-17)
+                return !preview.live && castPick.p.previewKey === preview.key;
             }
             if (page) {
                 return !preview.live && page.previewKey === preview.key;
@@ -2820,7 +2826,7 @@
         // previewCheck(): after a key or the pointer, a preview that no longer fits stops.
         function previewCheck() {
             if (!previewFits()) {
-                stopPreview();
+                stopPreview(true); // the new card's rest goes on (previewWhy still checks it)
             }
         }
 
@@ -2832,6 +2838,9 @@
         function keepsPreview(name) {
             if (!preview) {
                 return false;
+            }
+            if (castPick) { // Elenco over its page's trailer: an actor's page stops it after (previewCheck)
+                return !preview.live && castPick.p.previewKey === preview.key;
             }
             if (page) {
                 return !preview.live && page.previewKey === preview.key;
@@ -3275,17 +3284,45 @@
         }
 
         // leaveToHome(): Back from the picture (home first): a movie's or episode's place is
-        // saved, the picture stops, the home shows on the card it came from.
+        // saved, the picture stops, the home shows on the card it came from. A channel, radio
+        // or camera opened from its card goes on behind it as its preview (2026-12-17).
         function leaveToHome() {
+            var ch = !file && playingUrl && chs ? chs.current() : null;
+            var started = channelStarted;
             endFile();
             forgetFile();
             tuneSeq++;
             loadingId++;
             playingUrl = null;
-            player.stop();
             ui.hideLoading();
+            if (ch && ch.id != null && api.tune && homeReturn && homeReturn.key === 'c' + ch.number) {
+                openHome(homeReturn);
+                keepBehind(ch, homeReturn.key, started);
+                return;
+            }
+            player.stop();
             tell(0);
             openHome(homeReturn);
+        }
+
+        // keepBehind(ch, key, started): the channel playing goes on as the live preview of its
+        // card (key): the server ends the viewing and holds it as a preview (busy: it stops).
+        function keepBehind(ch, key, started) {
+            previewSeq++; // a rest timer of before does nothing
+            var mine = { key: key, live: true, id: ch.id, picture: !isRadio(ch), started: started };
+            preview = mine;
+            ui.hideRadio();
+            drawShelf();
+            api.tune(ch.id, false, 0, true).then(function (r) {
+                if (r && r.busy && preview === mine) {
+                    stopPreview(); // no place for it as a preview
+                }
+            }, noop);
+            deps.setTimeout(function () {
+                if (preview === mine) {
+                    stopPreview();
+                }
+            }, LIVE_PREVIEW_MAX_MS);
         }
 
         // openCardMenu(card): held OK on a card (Google TV's options): ★ favorite (a channel, a
@@ -3648,6 +3685,26 @@
         var quietFile = false;       // the next file starts under the page (back after a trailer)
 
         function playTrailer(p) {
+            // Its own trailer plays behind the page: it goes on, full screen, from where it is
+            // (2026-12-17), instead of starting again.
+            var at = preview && !preview.live && p.previewKey === preview.key ? (p.trailers || []).indexOf(preview.trailer) : -1;
+            if (at >= 0 && !file && !playingUrl) {
+                var started = !!preview.started;
+                preview = null;
+                previewSeq++;
+                closeTitle();
+                if (nav && ui.isListOpen()) {
+                    dismissList();
+                }
+                trailer = { keys: p.trailers, i: at, page: p, mode: 'file', playing: false, channel: false, back: null };
+                if (started) {
+                    ui.hideLoading();
+                    trailerBar();
+                } else {
+                    ui.showLoading({ number: '', name: t('trailer.loading', { name: p.view.name }) }); // until it shows
+                }
+                return;
+            }
             stopPreview(); // the background one gives way to the full-screen trailer
             var tr = { keys: p.trailers, i: 0, page: p, mode: 'file', playing: false, channel: !file && !fileBack && !!playingUrl, back: null }; // a channel was playing: it comes back
             if (file) { // it comes back where it was once the trailer ends
@@ -3696,11 +3753,13 @@
             }
             var id = ++trailerBarId;
             var from = now();
+            tr.barUp = true;
             (function draw() {
                 if (id !== trailerBarId || trailer !== tr) {
                     return;
                 }
                 if (!tr.paused && now() - from >= BAR_MS) {
+                    tr.barUp = false;
                     ui.hideVodBar();
                     return;
                 }
@@ -3754,7 +3813,11 @@
 
         // Keys during a trailer: OK pauses or plays, ←/→ 10 s (the server's copy), Back ends it.
         function trailerKey(name) {
-            if (name === 'Back') {
+            if (name === 'Back' && trailer.barUp) { // its timeline up: Back only hides it (2026-12-17)
+                trailerBarId++;
+                trailer.barUp = false;
+                ui.hideVodBar();
+            } else if (name === 'Back') {
                 stopTrailer();
             } else if (name === 'Enter' || name === 'PlayPause' || name === 'Play' || name === 'Pause') {
                 trailer.paused = player.fileTogglePause();
@@ -3772,8 +3835,11 @@
         var castPick = null; // {p, at}
 
         function pickCast(p) {
+            // Its trailer plays behind the page: the list under it stays (closing it hides the
+            // home, which stops the trailer); Elenco's keys come before the list's.
+            var keep = preview && !preview.live && p.previewKey === preview.key;
             closeTitle();
-            if (nav && ui.isListOpen()) {
+            if (nav && ui.isListOpen() && !keep) {
                 dismissList();
             }
             castPick = { p: p, at: 0, top: 0 };
@@ -3784,8 +3850,10 @@
             var c = castPick;
             c.top = castTop(c.p.cast.length, c.at, c.top);
             var shown = castShown(c.p.cast, c.at, c.top);
+            // The page's background (2026-12-17): its trailer behind, else its picture.
             ui.showPauseInfo({ label: t('title.castButton'), name: c.p.view.name, line: '', meta: '', synopsis: '',
-                people: shown.people, castMore: shown.more });
+                people: shown.people, castMore: shown.more, backdrop: c.p.view.backdrop || '',
+                preview: !!(preview && !preview.live && c.p.previewKey && c.p.previewKey === preview.key) });
         }
 
         function castPickKey(name) {
@@ -3800,6 +3868,17 @@
             } else if (name === 'Back') {
                 castPick = null;
                 ui.hidePauseInfo();
+                if (preview && !preview.live && c.p.previewKey === preview.key) {
+                    // Its trailer plays behind: the same page again at once (asking for it anew
+                    // would leave a moment without a page, and the trailer would stop).
+                    if (!(nav && ui.isListOpen())) {
+                        openListOn(c.p.from, c.p.item.number);
+                    }
+                    page = c.p;
+                    idleId++;
+                    drawTitle();
+                    return;
+                }
                 reopenPage(c.p);
             }
         }
@@ -4182,7 +4261,15 @@
                 return;
             }
             var n = page.buttons.length;
-            if (name === 'ArrowLeft' || name === 'ArrowUp' || name === 'ArrowRight' || name === 'ArrowDown') {
+            // ↓/↑: the button on the next or previous row the buttons wrap into (2026-12-17);
+            // the ui measures them, and without a layout they step like →/←.
+            var row = (name === 'ArrowDown' || name === 'ArrowUp') && ui.titleRowStep ? ui.titleRowStep(page.index, name === 'ArrowDown' ? 1 : -1) : -1;
+            if (row >= 0) {
+                if (row !== page.index) {
+                    page.index = row;
+                    drawTitle();
+                }
+            } else if (name === 'ArrowLeft' || name === 'ArrowUp' || name === 'ArrowRight' || name === 'ArrowDown') {
                 page.index = (page.index + (name === 'ArrowLeft' || name === 'ArrowUp' ? n - 1 : 1)) % n;
                 drawTitle();
             } else if (name === 'Enter' || name === 'Play' || name === 'Back') {
@@ -6189,6 +6276,10 @@
             if (deps.homeFirst && !file && playingUrl && !(nav && ui.isListOpen()) &&
                 (name === 'Enter' || name === 'Guide' || name === 'ChannelList')) {
                 openStrip(); // home first: the channel strip, not the old list
+                return;
+            }
+            if (deps.homeFirst && name === 'Back' && file && barUp && !file.pauseInfo && !(nav && ui.isListOpen())) {
+                hideBar(); // the timeline up: Back only hides it, the movie goes on (2026-12-17)
                 return;
             }
             if (deps.homeFirst && name === 'Back' && !(nav && ui.isListOpen()) && (file || playingUrl) && !(file && file.pauseInfo)) {
