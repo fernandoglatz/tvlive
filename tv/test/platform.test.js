@@ -189,3 +189,68 @@ test('the keys that finish typing a search: webOS Back, OK, ↑/↓; Tizen Back,
     assert.deepEqual([10009, 13, 65376, 65385, 38, 40, 65].map((c) => tv.searchDoneKey(c)), [true, true, true, true, false, false, false]);
     assert.equal(typeof tv.onKeyboardHidden, 'undefined', 'Tizen: its IME sends Done / Cancel keys');
 });
+
+// --- Android TV / Fire TV (the APK's WebView, tv/android) ---------------------
+
+// A fake TvLiveAndroid bridge, as the APK registers it (Bridge.kt).
+function androidRoot(device, extra) {
+    const calls = [];
+    const bridge = {
+        server: () => 'http://192.168.1.10:8080',
+        version: () => '0.68.0',
+        device: typeof device === 'function' ? device : () => JSON.stringify(device || {}),
+        exit: () => calls.push('exit')
+    };
+    return { root: Object.assign({ TvLiveAndroid: bridge, navigator: { language: 'pt-BR' } }, extra || {}), calls };
+}
+
+test('detects Android from the app bridge, after the TVs and before the browser', () => {
+    assert.equal(Platform.detect(androidRoot().root).name, 'android');
+    assert.equal(Platform.detect(androidRoot({}, { TvLiveWatch: {} }).root).name, 'android', 'the app, not the web player');
+    assert.equal(Platform.detect(androidRoot({}, { tizen: {} }).root).name, 'tizen');
+    assert.equal(Platform.detect(androidRoot({}, { PalmSystem: {} }).root).name, 'webos');
+});
+
+test('Android keys: the codes the app injects, arrows, OK and digits', () => {
+    const p = Platform.detect(androidRoot().root);
+    const codes = [461, 427, 428, 33, 34, 415, 19, 10252, 179, 458, 37, 38, 39, 40, 13, 48, 57, 4, 27];
+    assert.deepEqual(codes.map((c) => p.keyName(c)), ['Back', 'ChannelUp', 'ChannelDown', 'ChannelUp', 'ChannelDown', 'Play', 'Pause',
+        'PlayPause', 'PlayPause', 'Guide', 'ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown', 'Enter', '0', '9', undefined, undefined]);
+    assert.equal(p.isBackKey(461), true);
+    assert.equal(p.isBackKey(27), false);
+    assert.deepEqual([461, 13, 38, 40, 37, 65].map((c) => p.searchDoneKey(c)), [true, true, true, true, false, false]);
+    assert.equal(p.ignoredKey(461), false);
+});
+
+test('Android device details and label come from the bridge', async () => {
+    const p = Platform.detect(androidRoot({ model: 'Amazon AFTKA', platform: 'Fire OS 7.6', ip: '192.168.1.9', network: 'Wi-Fi' }).root);
+    p.setup();
+    await p.start();
+    assert.deepEqual(plain(p.device()), { model: 'Amazon AFTKA', platform: 'Fire OS 7.6', ip: '192.168.1.9', network: 'Wi-Fi', language: 'pt-BR' });
+    assert.equal(p.label(), 'Amazon AFTKA');
+});
+
+test('Android device details survive a bridge that fails or answers nonsense', async () => {
+    for (const device of [() => { throw new Error('gone'); }, () => 'not json', () => 'null', () => JSON.stringify({ model: '', ip: 7 })]) {
+        const p = Platform.detect(androidRoot(device, { navigator: {} }).root);
+        await p.start();
+        const d = plain(p.device());
+        assert.equal(d.model, undefined);
+        assert.equal(p.label(), 'Android TV');
+        if (d.ip !== undefined) {
+            assert.equal(d.ip, '7', 'values are told as text');
+        }
+    }
+});
+
+test('Android exit and version', () => {
+    const { root, calls } = androidRoot();
+    const p = Platform.detect(root);
+    p.exit();
+    assert.deepEqual(calls, ['exit']);
+    assert.equal(p.appVersion(), '0.68.0', 'the APK\'s own version without a build setting');
+    root.TvLive = { Config: { version: '0.68.1' } };
+    assert.equal(p.appVersion(), '0.68.1', 'the packaged build setting');
+    root.TvLive.Running = { version: '0.69.0', remote: true };
+    assert.equal(p.appVersion(), '0.69.0', 'the server\'s interface when it runs');
+});

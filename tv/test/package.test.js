@@ -69,3 +69,39 @@ test('webOS packaging builds an .ipk when the webOS CLI is installed', (t) => {
     const members = execFileSync('ar', ['t', out]).toString().split('\n').filter(Boolean);
     assert.deepEqual(members, ['debian-binary', 'control.tar.gz', 'data.tar.gz']);
 });
+
+const ANDROID = path.resolve(__dirname, '..', 'scripts', 'package-android.sh');
+const stageAndroid = (servers) => {
+    const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'tvlive-android-'));
+    const out = execFileSync(ANDROID, [path.join(stage, 'unused.apk')], { env: Object.assign({}, process.env, { TVLIVE_SERVER: servers, TVLIVE_ANDROID_STAGE: stage }) }).toString();
+    return { stage, out };
+};
+
+test('Android packaging stages the shell: the server from the app, the last address as fallback', () => {
+    const { stage } = stageAndroid('http://192.168.1.10:8080, https://tv.example/');
+    const www = path.join(stage, 'www');
+    const config = fs.readFileSync(path.join(www, 'src', 'config.js'), 'utf8');
+    assert.match(config, /server: \(root\.TvLiveAndroid && root\.TvLiveAndroid\.server\(\)\) \|\| 'https:\/\/tv\.example'/);
+    assert.ok(!config.includes("'http://192.168.1.10:8080'"), 'the app chooses among the addresses; the page only knows the fallback');
+    assert.match(config, new RegExp("version: '" + widgetVersion().replace(/\./g, '\\.') + "'"));
+    for (const page of ['index.html', 'app.html']) {
+        assert.ok(!fs.readFileSync(path.join(www, page), 'utf8').includes('$WEBAPIS'), "Samsung's script is left out of " + page);
+    }
+    assert.ok(fs.readFileSync(path.join(www, 'index.html'), 'utf8').includes('src/loader.js'));
+    assert.ok(fs.existsSync(path.join(www, 'icon.png')));
+    assert.equal(fs.readFileSync(path.join(stage, 'servers'), 'utf8').trim(), 'http://192.168.1.10:8080,https://tv.example');
+    assert.match(fs.readFileSync(path.resolve(__dirname, '..', 'src', 'config.js'), 'utf8'), /server: ''/, 'the repository copy is left alone');
+});
+
+test('Android packaging tells the version code: major·1000000 + minor·1000 + patch', () => {
+    const [maj, min, pat] = widgetVersion().split('.').map(Number);
+    const { out } = stageAndroid('https://tv.example');
+    assert.match(out, new RegExp('version ' + widgetVersion().replace(/\./g, '\\.') + ' \\(code ' + (maj * 1000000 + min * 1000 + pat) + '\\)'));
+});
+
+test('Android packaging refuses a missing or odd server address', () => {
+    for (const server of ['', ',', 'tvlive.local', 'http://a.b,tvlive.local', "http://x'; alert(1); '", 'http://a.b/path']) {
+        const r = spawnSync(ANDROID, [path.join(os.tmpdir(), 'never.apk')], { env: Object.assign({}, process.env, { TVLIVE_SERVER: server, TVLIVE_ANDROID_STAGE: os.tmpdir() }) });
+        assert.equal(r.status, 1, 'refused: ' + server);
+    }
+});

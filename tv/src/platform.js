@@ -1,4 +1,4 @@
-/* What differs between Samsung (Tizen) and LG (webOS) TVs: remote keys, exiting, the
+/* What differs between Samsung (Tizen), LG (webOS) and Android TVs: remote keys, exiting, the
  * app version, the TV's name and details. main.js wires the rest the same way. ES5. */
 (function (root) {
     'use strict';
@@ -224,6 +224,67 @@
         };
     }
 
+    // --- Android TV / Fire TV (the APK in tv/android) -----------------------------
+
+    // The WebView hands D-pad, OK and digits on as they are; the app injects the rest
+    // with these codes (RemoteKeys.kt): Back, CH+/CH−, Play, Pause, Play/Pause, Menu/Guide.
+    var ANDROID_KEYS = { 461: 'Back', 427: 'ChannelUp', 428: 'ChannelDown', 33: 'ChannelUp', 34: 'ChannelDown',
+        415: 'Play', 19: 'Pause', 10252: 'PlayPause', 179: 'PlayPause', 458: 'Guide', 37: 'ArrowLeft', 38: 'ArrowUp',
+        39: 'ArrowRight', 40: 'ArrowDown', 13: 'Enter' };
+
+    function android(w) {
+        var bridge = w.TvLiveAndroid;
+        var details = {};
+        var label = 'Android TV';
+
+        // Fills the device's details and name from the app (asked once, at start).
+        function start() {
+            var d = null;
+            try { d = JSON.parse(bridge.device()); } catch (e) { d = null; }
+            if (d && typeof d === 'object') {
+                for (var k in d) {
+                    if (d.hasOwnProperty(k) && d[k] !== undefined && d[k] !== null && d[k] !== '') {
+                        details[k] = String(d[k]);
+                    }
+                }
+            }
+            if (w.navigator && w.navigator.language && !details.language) {
+                details.language = String(w.navigator.language);
+            }
+            if (details.model) {
+                label = details.model;
+            }
+            return Promise.resolve();
+        }
+
+        return {
+            name: 'android',
+            keyName: keyNamer(ANDROID_KEYS),
+            isBackKey: function (code) { return code === 461; },
+            searchDoneKey: function (code) { return code === 461 || code === 13 || code === 38 || code === 40; },
+            ignoredKey: function () { return false; },
+            setup: function () { /* the app hands every key to the page */ },
+            start: start,
+            exit: function () { bridge.exit(); },
+            appVersion: function () {
+                var c = w.TvLive && w.TvLive.Config;
+                var own = null;
+                try { own = bridge.version(); } catch (e) { own = null; }
+                return remoteVersion(w) || c && c.version || own || null;
+            },
+            label: function () { return label; },
+            device: function () {
+                var d = {};
+                for (var k in details) {
+                    if (details.hasOwnProperty(k)) {
+                        d[k] = details[k];
+                    }
+                }
+                return d;
+            }
+        };
+    }
+
     // --- A web browser (the web player, /watch/ on the server) -------------------
 
     var BROWSER_KEYS = { 37: 'ArrowLeft', 38: 'ArrowUp', 39: 'ArrowRight', 40: 'ArrowDown', 13: 'Enter',
@@ -271,6 +332,9 @@
         }
         if (w.PalmSystem || w.webOSSystem || w.PalmServiceBridge) {
             return webos(w);
+        }
+        if (w.TvLiveAndroid) {
+            return android(w);
         }
         if (w.TvLiveWatch) {
             return browser(w);

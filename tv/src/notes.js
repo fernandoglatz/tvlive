@@ -6,6 +6,11 @@
     root.TvLive = root.TvLive || {};
     root.TvLive.Notes = [
         {
+            version: '0.68.0', date: '2026-12-23',
+            pt: ['tvlive também roda em TVs Android e no Fire TV Stick: na rede de casa fala direto com o servidor, fora dela usa o endereço público'],
+            en: ['tvlive also runs on Android TVs and the Fire TV Stick: at home it talks to the server directly, away from home it uses the public address']
+        },
+        {
             version: '0.67.6', date: '2026-12-22',
             pt: ['Um trailer que o YouTube recusa por um instante é tentado de novo na hora, e não fica uma hora sem tocar'],
             en: ['A trailer YouTube refuses for a moment is tried again at once, instead of staying off for an hour']

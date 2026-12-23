@@ -1,12 +1,12 @@
 # tvlive
 
-One channel list for your Samsung (Tizen) and LG (webOS) TVs and projectors: live cameras from
+One channel list for your Samsung (Tizen), LG (webOS) and Android TVs (Fire TV too) and projectors: live cameras from
 [go2rtc](https://github.com/AlexxIT/go2rtc) and channels from M3U playlists, with instant
 channel switching, favorites, a program guide (XMLTV) and an admin page to organize it all.
 
 - `server/`: Go service (Gin + SQLite). Admin pages, TV pairing, the channel list, the program
   guide and a pass-through for camera streams.
-- `tv/`: the TV app (ES5 web app for Tizen and webOS). Cameras play from go2rtc over MSE; M3U
+- `tv/`: the TV app (ES5 web app for Tizen, webOS and Android TV; `tv/android` is the Android shell). Cameras play from go2rtc over MSE; M3U
   channels play through go2rtc too when it is configured, else directly (Samsung's AVPlay, or
   the browser's video element on LG).
 - `deploy/`: Docker Compose examples (standalone, or behind Traefik with an OAuth proxy).
@@ -103,6 +103,32 @@ a TV can talk to tvlive straight over HTTP on the LAN: publish tvlive's port (e.
 
 LG's developer session expires unless it is extended (the Developer Mode app shows the time
 left); apps installed this way go away with it.
+
+**Android TV and Fire TV** (Google TV, Fire TV Stick): build a signed `.apk` with JDK 17 and the
+Android SDK (command-line tools with `platforms;android-35` and `build-tools;35.0.0`, in
+`~/Android/Sdk` or wherever `ANDROID_HOME` points). `TVLIVE_SERVER` may list several addresses:
+at every start the app takes the first that answers as tvlive (`/healthz`), else the last one,
+so a device that leaves home falls back to the public address:
+
+```sh
+cd tv
+TVLIVE_SERVER=http://192.168.1.10:8095,https://tvlive.example.com ./scripts/package-android.sh tvlive.apk
+```
+
+The first build makes the signing key in `certificates/android/` (git-ignored): keep it, since
+Android only installs an update signed with the same key. Turn on network debugging (Fire TV:
+Settings → My Fire TV → Developer options → ADB debugging, after pressing About → your Fire TV
+seven times; Android TV: Settings → About → press Build seven times, then Developer options →
+USB/network debugging), then:
+
+```sh
+adb connect <tv ip>:5555               # accept the prompt on the TV the first time
+adb install -r tvlive.apk
+```
+
+tvlive shows up in the apps row; the remote works as on the other TVs (the menu key opens the
+guide, ⏪/⏩ act as ←/→). Away from home, an OAuth proxy in front of the public address must leave
+`/api/tv/` and `/api/ws` outside its login: the TVs sign in with their pairing token.
 
 On the TV, the app opens on its **home**, like Google TV's: a bar of tabs on top (Buscar,
 Início, Canais, Filmes, Séries, Rádios, Câmeras, Atores, Outras TVs, ⚙ Sobre), the highlighted

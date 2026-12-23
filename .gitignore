@@ -14,3 +14,10 @@ server/tvlive
 certificates/
 *.p12
 *.a2scert
+
+# Android build (tv/android): Gradle caches, outputs, the SDK path, built APKs
+tv/android/.gradle/
+tv/android/.kotlin/
+tv/android/**/build/
+tv/android/local.properties
+*.apk
