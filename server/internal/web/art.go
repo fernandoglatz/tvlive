@@ -106,10 +106,16 @@ func (s *Server) tvVODArt(c *gin.Context) {
 
 const frameKeep = 30 * time.Second
 
+// frameOld: a frame kept longer than this (the night's, seen at noon) waits up to
+// frameFreshWait for a fresh one before it answers (2026-12-23).
+const frameOld = 10 * time.Minute
+
+var frameFreshWait = 3 * time.Second
+
 type frameCache struct {
 	mu   sync.Mutex
 	m    map[int64]frameEntry
-	busy map[int64]bool // a fresh frame being asked for (in the background)
+	busy map[int64]chan struct{} // a fresh frame being asked for (in the background): closed when done
 }
 
 type frameEntry struct {
@@ -156,8 +162,18 @@ func (s *Server) tvFrame(c *gin.Context) {
 			return
 		}
 		kept = s.storeFrame(id, data)
-	} else if s.now().Sub(kept.at) >= frameKeep {
-		s.refreshFrame(id, ref)
+	} else if age := s.now().Sub(kept.at); age >= frameKeep {
+		done := s.refreshFrame(id, ref)
+		if age >= frameOld {
+			select {
+			case <-done:
+				if fresh, ok := s.keptFrame(id); ok {
+					kept = fresh
+				}
+			case <-time.After(frameFreshWait):
+			case <-c.Request.Context().Done():
+			}
+		}
 	}
 	c.Header("Cache-Control", "max-age=30")
 	c.Data(http.StatusOK, "image/jpeg", kept.data)
@@ -233,24 +249,27 @@ func (s *Server) storeFrame(id int64, data []byte) frameEntry {
 	return e
 }
 
-// refreshFrame asks go2rtc for a camera's fresh frame in the background, once at a time.
-func (s *Server) refreshFrame(id int64, ref string) {
+// refreshFrame asks go2rtc for a camera's fresh frame in the background, once at a time;
+// the channel closes when it is done (kept, or not).
+func (s *Server) refreshFrame(id int64, ref string) <-chan struct{} {
 	fc := &s.frames
 	fc.mu.Lock()
-	if fc.busy[id] {
+	if done, ok := fc.busy[id]; ok {
 		fc.mu.Unlock()
-		return
+		return done
 	}
 	if fc.busy == nil {
-		fc.busy = map[int64]bool{}
+		fc.busy = map[int64]chan struct{}{}
 	}
-	fc.busy[id] = true
+	done := make(chan struct{})
+	fc.busy[id] = done
 	fc.mu.Unlock()
 	go func() {
 		defer func() {
 			fc.mu.Lock()
 			delete(fc.busy, id)
 			fc.mu.Unlock()
+			close(done)
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
@@ -268,6 +287,7 @@ func (s *Server) refreshFrame(id int64, ref string) {
 		}
 		s.storeFrame(id, data)
 	}()
+	return done
 }
 
 // frameRetries / frameRetryWait: a black frame is asked again, this many times, this far

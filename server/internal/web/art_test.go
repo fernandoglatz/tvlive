@@ -361,3 +361,47 @@ func TestCameraFrameDarkDoesNotReplaceAPicture(t *testing.T) {
 		t.Error("a dark refresh replaced the picture")
 	}
 }
+
+// 2026-12-23: opened at noon, the cards showed the night's frames until their next redraw.
+// A frame kept longer than frameOld waits a little for a fresh one; go2rtc slow, the kept
+// one still answers.
+func TestCameraFrameLongKeptWaitsBrieflyForAFreshOne(t *testing.T) {
+	for _, slow := range []bool{false, true} {
+		e := newEnv(t)
+		release := make(chan struct{})
+		var asked int32
+		g := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := atomic.AddInt32(&asked, 1)
+			if n == 2 && slow {
+				<-release
+			}
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Write([]byte("FRAME" + itoa(int64(n))))
+		}))
+		oldWait := frameFreshWait
+		frameFreshWait = 200 * time.Millisecond
+		e.srv.Cfg.Go2rtcURL = g.URL
+		src, _ := e.s.CreateSource(store.Source{Kind: "go2rtc", Name: "cams", URL: g.URL})
+		e.s.UpsertChannels(src.ID, []store.ChannelEntry{{Key: "c", Name: "Jardim", Kind: "camera", StreamRef: "c"}})
+		chs := mustList(t, e.s)
+		e.s.SetChannelsHidden([]int64{chs[0].ID}, false)
+		now := time.Date(2026, 12, 23, 4, 50, 0, 0, time.UTC)
+		e.srv.Now = func() time.Time { return now }
+		path := "/api/tv/frame/" + itoa(chs[0].ID) + ".jpg?token=" + e.pairTV()
+		e.do(http.MethodGet, path, "", nil)
+		now = now.Add(7 * time.Hour)
+		started := time.Now()
+		got := e.do(http.MethodGet, path, "", nil).Body.String()
+		took := time.Since(started)
+		want := "FRAME2"
+		if slow {
+			want = "FRAME1"
+		}
+		if got != want || took > time.Second {
+			t.Errorf("slow=%v: %q after %v, want %q at once or within the wait", slow, got, took, want)
+		}
+		close(release)
+		g.Close()
+		frameFreshWait = oldWait
+	}
+}

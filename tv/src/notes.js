@@ -6,6 +6,11 @@
     root.TvLive = root.TvLive || {};
     root.TvLive.Notes = [
         {
+            version: '0.69.4', date: '2026-12-23',
+            pt: ['Os cartões das câmeras mostram a imagem de agora, não a de horas atrás, ao abrir Câmeras'],
+            en: ['Camera cards show the picture of now, not one from hours ago, when Câmeras opens']
+        },
+        {
             version: '0.69.3', date: '2026-12-23',
             pt: ['O cartão do Mosaico mostra as câmeras em vez de uma imagem preta'],
             en: ['The Mosaico card shows the cameras instead of a black picture']
