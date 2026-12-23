@@ -254,9 +254,19 @@ func (s *Server) refreshFrame(id int64, ref string) {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		if data, err := s.cameraFrame(ctx, ref); err == nil {
-			s.storeFrame(id, data)
+		data, err := s.cameraFrame(ctx, ref)
+		if err != nil {
+			return
 		}
+		if old, ok := s.keptFrame(id); ok && isDark(data) && !isDark(old.data) {
+			// Dark now (night, a stream still starting): the picture kept stays, asked
+			// again in frameKeep.
+			fc.mu.Lock()
+			fc.m[id] = frameEntry{at: s.now(), data: old.data}
+			fc.mu.Unlock()
+			return
+		}
+		s.storeFrame(id, data)
 	}()
 }
 
@@ -268,9 +278,17 @@ var (
 	frameRetryWait = 2 * time.Second
 )
 
-// cameraFrame is a still of the stream, past a black start.
+// cameraFrame is a still of the stream, past a black start. While it is dark the stream
+// is kept open (a viewer reading and dropping it): go2rtc starts a stream for each frame
+// and stops it after, so every retry of a slow starter (Mosaico, nine cameras composed)
+// got its black start again (2026-12-23).
 func (s *Server) cameraFrame(ctx context.Context, ref string) ([]byte, error) {
 	data, err := s.go2rtcFrame(ctx, ref)
+	if err == nil && isDark(data) {
+		warm, stop := context.WithCancel(ctx)
+		defer stop()
+		go s.keepStreamOpen(warm, ref)
+	}
 	for i := 0; err == nil && i < frameRetries && isDark(data); i++ {
 		select {
 		case <-ctx.Done():
@@ -305,6 +323,24 @@ func isDark(data []byte) bool {
 		}
 	}
 	return n > 0 && sum/n < 12
+}
+
+// keepStreamOpen watches a stream (go2rtc's MP4 of it, read and dropped) until ctx ends.
+func (s *Server) keepStreamOpen(ctx context.Context, ref string) {
+	u := strings.TrimRight(s.Cfg.Go2rtcURL, "/") + "/api/stream.mp4?" + url.Values{"src": {ref}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return
+	}
+	if s.Cfg.Go2rtcUser != "" {
+		req.SetBasicAuth(s.Cfg.Go2rtcUser, s.Cfg.Go2rtcPass)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
 }
 
 // go2rtcFrame asks go2rtc for a still of a stream.

@@ -3,4 +3,4 @@
 package version
 
 // Version of the tvlive server.
-const Version = "0.69.2"
+const Version = "0.69.3"

@@ -2,12 +2,12 @@ package web
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"image"
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -126,17 +126,19 @@ func TestCameraFrameIsStoredAndOutlivesARestart(t *testing.T) {
 	if rec := e.do(http.MethodGet, path, "", nil); rec.Code != http.StatusOK {
 		t.Fatalf("first = %d", rec.Code)
 	}
-	if !eventually(func() bool { b, err := os.ReadFile(filepath.Join(e.srv.Cfg.ImageDir, "frames", itoa(id)+".jpg")); return err == nil && string(b) == "JPEGDATA" }) {
+	if !eventually(func() bool {
+		b, err := os.ReadFile(filepath.Join(e.srv.Cfg.ImageDir, "frames", itoa(id)+".jpg"))
+		return err == nil && string(b) == "JPEGDATA"
+	}) {
 		t.Fatal("the frame was not stored")
 	}
-	e.srv.frames = frameCache{}                  // a restart: nothing in memory
+	e.srv.frames = frameCache{}                // a restart: nothing in memory
 	e.srv.Cfg.Go2rtcURL = "http://127.0.0.1:1" // and go2rtc down
 	rec := e.do(http.MethodGet, path, "", nil)
 	if rec.Code != http.StatusOK || rec.Body.String() != "JPEGDATA" {
 		t.Errorf("after a restart = %d %q", rec.Code, rec.Body)
 	}
 }
-
 
 func TestCameraFrameOnlyForCamerasThisTVMaySee(t *testing.T) {
 	e, id, _, token := frameEnv(t)
@@ -244,6 +246,10 @@ func TestCameraFrameWaitsForTheCamerasPastABlackStart(t *testing.T) {
 	var asked int32
 	black, picture := jpegOf(t, 0), jpegOf(t, 120)
 	g := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/stream.mp4" { // the stream kept open while dark
+			<-r.Context().Done()
+			return
+		}
 		n := atomic.AddInt32(&asked, 1)
 		w.Header().Set("Content-Type", "image/jpeg")
 		if n <= 2 {
@@ -271,5 +277,87 @@ func TestCameraFrameWaitsForTheCamerasPastABlackStart(t *testing.T) {
 func TestCameraFrameDarkForGoodIsStillShown(t *testing.T) {
 	if !isDark(jpegOf(t, 0)) || isDark(jpegOf(t, 120)) || isDark([]byte("not a jpeg")) {
 		t.Error("isDark: black yes, grey no, unreadable no")
+	}
+}
+
+// 2026-12-23: Mosaico's card stayed black: go2rtc starts the composed stream for each frame
+// and lets it stop, so every retry got its black start again. A dark start keeps the stream
+// open while the frame is asked again.
+func TestCameraFrameKeepsAStreamOpenPastItsDarkStart(t *testing.T) {
+	e := newEnv(t)
+	black, picture := jpegOf(t, 0), jpegOf(t, 120)
+	var watching int32
+	g := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/stream.mp4": // a viewer keeps the stream running
+			atomic.AddInt32(&watching, 1)
+			defer atomic.AddInt32(&watching, -1)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/api/frame.jpeg":
+			w.Header().Set("Content-Type", "image/jpeg")
+			if atomic.LoadInt32(&watching) > 0 {
+				w.Write(picture)
+				return
+			}
+			w.Write(black) // started for this frame alone: always its black start
+		}
+	}))
+	t.Cleanup(g.Close)
+	old := frameRetryWait
+	frameRetryWait = 20 * time.Millisecond
+	t.Cleanup(func() { frameRetryWait = old })
+	e.srv.Cfg.Go2rtcURL = g.URL
+	src, _ := e.s.CreateSource(store.Source{Kind: "go2rtc", Name: "cams", URL: g.URL})
+	e.s.UpsertChannels(src.ID, []store.ChannelEntry{{Key: "mosaic", Name: "Mosaico", Kind: "camera", StreamRef: "mosaic"}})
+	chs := mustList(t, e.s)
+	e.s.SetChannelsHidden([]int64{chs[0].ID}, false)
+	rec := e.do(http.MethodGet, "/api/tv/frame/"+itoa(chs[0].ID)+".jpg?token="+e.pairTV(), "", nil)
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), picture) {
+		t.Fatalf("frame = %d, %d bytes: want the picture past the dark start", rec.Code, rec.Body.Len())
+	}
+	if !eventually(func() bool { return atomic.LoadInt32(&watching) == 0 }) {
+		t.Error("the stream was left open")
+	}
+}
+
+// A dark frame (a camera at night, a stream still starting) never replaces a picture kept.
+func TestCameraFrameDarkDoesNotReplaceAPicture(t *testing.T) {
+	e := newEnv(t)
+	black, picture := jpegOf(t, 0), jpegOf(t, 120)
+	var asked int32
+	g := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/stream.mp4" {
+			<-r.Context().Done()
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		if atomic.AddInt32(&asked, 1) == 1 {
+			w.Write(picture)
+			return
+		}
+		w.Write(black)
+	}))
+	t.Cleanup(g.Close)
+	old := frameRetryWait
+	frameRetryWait = time.Millisecond
+	t.Cleanup(func() { frameRetryWait = old })
+	e.srv.Cfg.Go2rtcURL = g.URL
+	src, _ := e.s.CreateSource(store.Source{Kind: "go2rtc", Name: "cams", URL: g.URL})
+	e.s.UpsertChannels(src.ID, []store.ChannelEntry{{Key: "c", Name: "Jardim", Kind: "camera", StreamRef: "c"}})
+	chs := mustList(t, e.s)
+	e.s.SetChannelsHidden([]int64{chs[0].ID}, false)
+	now := time.Date(2026, 12, 23, 5, 0, 0, 0, time.UTC)
+	e.srv.Now = func() time.Time { return now }
+	path := "/api/tv/frame/" + itoa(chs[0].ID) + ".jpg?token=" + e.pairTV()
+	e.do(http.MethodGet, path, "", nil)
+	now = now.Add(time.Minute)
+	e.do(http.MethodGet, path, "", nil) // old: refreshed behind, and the refresh is dark
+	if !eventually(func() bool { return atomic.LoadInt32(&asked) >= 6 }) {
+		t.Fatal("the refresh did not run")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if rec := e.do(http.MethodGet, path, "", nil); !bytes.Equal(rec.Body.Bytes(), picture) {
+		t.Error("a dark refresh replaced the picture")
 	}
 }
