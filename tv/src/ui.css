@@ -31,9 +31,12 @@ body.kind-native #cam { display: none; }
 #banner-group { font-size: 28px; color: #9fb3c8; margin-bottom: 6px; }
 #banner-number { font-weight: 700; margin-right: 28px; color: #7cc4ff; }
 #digits { position: absolute; right: 80px; top: 60px; font-size: 120px; font-weight: 700; text-shadow: 0 0 12px #000; }
-#message { position: absolute; left: 0; right: 0; top: 60px; margin: 0 auto; width: 1300px; padding: 20px 32px;
-  background: rgba(160, 30, 30, .85); border-radius: 12px; font-size: 36px; text-align: center; }
-#message.info { background: rgba(20, 70, 130, .9); }
+/* Messages (red: a failure; blue .info: news) as a desktop notification: bottom right, over
+   every other element (2026-12-23: the home, the list and title pages covered the top box). */
+#message { position: fixed; right: 60px; bottom: 60px; z-index: 100; box-sizing: border-box; max-width: 760px;
+  padding: 20px 28px; background: rgba(160, 30, 30, .95); border-radius: 12px; box-shadow: 0 8px 32px rgba(0, 0, 0, .55);
+  font-size: 32px; line-height: 42px; text-align: left; }
+#message.info { background: rgba(20, 70, 130, .95); }
 #list { position: absolute; left: 60px; top: 60px; bottom: 60px; display: flex; }
 #list .col { display: flex; flex-direction: column; background: rgba(10,14,20,.92); border-radius: 16px; overflow: hidden; }
 #list .menu { width: 300px; margin-right: 16px; }
@@ -265,6 +268,7 @@ html.browser body { transform-origin: 0 0; background: #000; }
 html.browser #av, html.browser #cam, html.browser #direct, html.browser #loading, html.browser #exit,
 html.browser #choice, html.browser #title, html.browser #pauseinfo { width: 100%; height: 100%; }
 html.browser #stats { bottom: 136px; } /* room for the fullscreen button under it */
+html.browser #message { bottom: 136px; } /* above the fullscreen button */
 /* The fullscreen button (YouTube-like): the video's bottom-right corner; it shows on a
  * touch, mouse move or key (html.controls) and fades after a quiet while. */
 #fullscreen { position: absolute; right: 24px; bottom: 24px; z-index: 5; width: 96px; height: 96px; padding: 16px;
@@ -297,7 +301,7 @@ html.portrait #stats { position: static; grid-row: 3; grid-column: 2; width: aut
 html.portrait #banner { left: 24px; top: 584px; bottom: auto; transform: translateY(-100%); }
 html.portrait #digits, html.portrait #sound { right: 24px; top: 24px; }
 html.portrait #shift { left: 24px; top: 24px; }
-html.portrait #message { left: 24px; right: 24px; top: 24px; width: auto; margin: 0; }
+html.portrait #message { left: 24px; right: 24px; bottom: 136px; max-width: none; } /* above the fullscreen button */
 html.portrait #choice .box { width: 1000px; }
 /* The home on a phone held upright (1080 wide): the bar scrolls sideways, the title above, the
    rows below; the channel strip as wide as the screen. */

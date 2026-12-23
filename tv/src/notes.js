@@ -6,6 +6,11 @@
     root.TvLive = root.TvLive || {};
     root.TvLive.Notes = [
         {
+            version: '0.69.5', date: '2026-12-23',
+            pt: ['Os avisos (azuis e vermelhos) aparecem no canto de baixo à direita, por cima de tudo, como uma notificação'],
+            en: ['Messages (blue and red) show in the bottom-right corner, over everything, like a notification']
+        },
+        {
             version: '0.69.4', date: '2026-12-23',
             pt: ['Os cartões das câmeras mostram a imagem de agora, não a de horas atrás, ao abrir Câmeras'],
             en: ['Camera cards show the picture of now, not one from hours ago, when Câmeras opens']

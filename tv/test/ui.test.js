@@ -1011,3 +1011,22 @@ test('a card showing another item hides the old picture until its own loads; the
     home({ title: 'Mosaico', image: 'http://s/frame/1.jpg?t=2', shape: 'logo' });
     assert.equal(img.style.visibility, 'visible', 'the same camera\'s next frame: no blink');
 });
+
+// 2026-12-23: the blue/red messages go at the bottom right, like a desktop notification, over
+// every other element (the home, the list and the title pages covered the old top box).
+test('the message box is a bottom-right notification over everything else', () => {
+    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'ui.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const rule = (sel) => {
+        const m = new RegExp('(^|\\n)' + sel.replace(/[#.]/g, '\\$&') + '\\s*\\{([^}]*)\\}').exec(css);
+        return m ? m[2] : '';
+    };
+    const box = rule('#message');
+    assert.match(box, /position:\s*fixed/);
+    assert.match(box, /right:\s*\d+px/);
+    assert.match(box, /bottom:\s*\d+px/);
+    assert.doesNotMatch(box, /top:/, 'not at the top any more');
+    const own = Number(/z-index:\s*(\d+)/.exec(box)[1]);
+    const others = [...css.matchAll(/([^{}]+)\{([^}]*z-index:\s*(\d+)[^}]*)\}/g)].filter((m) => !/#message/.test(m[1])).map((m) => Number(m[3]));
+    assert.ok(others.length > 0);
+    assert.ok(own > Math.max(...others), 'z-index ' + own + ' over every other (' + Math.max(...others) + ')');
+});
