@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -437,5 +438,49 @@ func TestTVRecentFullKeepsFortyAtMost(t *testing.T) {
 	decodeJSON(t, e.tvGet(sala, "/api/tv/recent", nil), &plain)
 	if len(plain) != 10 {
 		t.Errorf("plain recent = %d, want 10", len(plain))
+	}
+}
+
+// 2026-12-23: the history also says what was on: the programme at each session's start,
+// and what is on now for the session still playing.
+func TestTVsHistoryTellsTheProgrammeOfEachSession(t *testing.T) {
+	e, clock, sala, _, globo, sbt, _ := clocked(t)
+	start := *clock
+	f := func(t time.Time) string { return t.UTC().Format("20060102150405") + " +0000" }
+	xml := `<tv><channel id="globo"><display-name>Globo</display-name></channel>
+<programme start="` + f(start.Add(-10*time.Minute)) + `" stop="` + f(start.Add(15*time.Minute)) + `" channel="globo"><title>Jornal Hoje</title></programme>
+<programme start="` + f(start.Add(15*time.Minute)) + `" stop="` + f(start.Add(2*time.Hour)) + `" channel="globo"><title>Sessão da Tarde</title></programme>
+</tv>`
+	srv := e.withGuide(xml, start)
+	e.s.SetSetting("epg_url", srv.URL)
+	if err := e.srv.EPG.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.Now = func() time.Time { return *clock }
+
+	tune(e, sala, globo, false)
+	watchFor(e, clock, sala, 20*time.Minute)
+	tune(e, sala, sbt, false)
+	watchFor(e, clock, sala, 5*time.Minute)
+	tune(e, sala, globo, false)
+	watchFor(e, clock, sala, time.Minute)
+
+	var got struct {
+		Sessions []struct {
+			Channel   string `json:"channel"`
+			Programme string `json:"programme"`
+			Now       bool   `json:"now"`
+		} `json:"sessions"`
+	}
+	rec := e.do(http.MethodGet, "/tvs/"+itoa(tvID(t, e, "Sala"))+"/history?days=1", "", nil)
+	json.Unmarshal(rec.Body.Bytes(), &got)
+	if rec.Code != http.StatusOK || len(got.Sessions) != 3 {
+		t.Fatalf("history = %d %s", rec.Code, rec.Body)
+	}
+	want := []string{"Sessão da Tarde", "", "Jornal Hoje"} // now; SBT has no guide; at the first start
+	for i, s := range got.Sessions {
+		if s.Programme != want[i] {
+			t.Errorf("session %d (%s, now=%v) programme = %q, want %q", i, s.Channel, s.Now, s.Programme, want[i])
+		}
 	}
 }

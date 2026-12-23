@@ -132,6 +132,8 @@ type historySession struct {
 	When      string `json:"when"` // the start, in the server's time zone (TZ)
 	Seconds   int64  `json:"seconds"`
 	Now       bool   `json:"now,omitempty"` // playing now
+	// Programme: what the guide had on at the start (playing now: what is on now).
+	Programme string `json:"programme,omitempty"`
 }
 
 // historyTotal is the time a TV spent on one channel in the period.
@@ -187,6 +189,16 @@ func (s *Server) tvHistory(c *gin.Context) {
 		return
 	}
 	playing := s.Presence.NowPlaying(id)
+	all, err := s.Store.ListChannels(true)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	keys := make(map[int64]store.Channel, len(all))
+	for _, ch := range all {
+		keys[ch.ID] = ch
+	}
+	guide := s.EPG.Guide()
 	sessions := make([]historySession, 0, len(entries))
 	for _, e := range entries {
 		h := historySession{ChannelID: e.ChannelID, Channel: e.Channel, Start: e.Start.Unix(), End: e.End.Unix(),
@@ -197,6 +209,13 @@ func (s *Server) tvHistory(c *gin.Context) {
 		h.Seconds = h.End - h.Start
 		if ch, ok := byID[e.ChannelID]; ok {
 			h.Number, h.Logo = ch.Number, ch.Logo
+		}
+		if ch, ok := keys[e.ChannelID]; ok {
+			at := e.Start
+			if h.Now {
+				at = now
+			}
+			h.Programme = programmeAt(guide, ch, at)
 		}
 		sessions = append(sessions, h)
 	}

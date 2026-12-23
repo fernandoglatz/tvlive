@@ -126,6 +126,17 @@ adb connect <tv ip>:5555               # accept the prompt on the TV the first t
 adb install -r tvlive.apk
 ```
 
+On Android the app plays everything in the device's own player (ExoPlayer on a hardware
+video layer under the page): the WebView redrew every video frame through the GPU, and 4K
+missed most of its frames. Channels and cameras come from go2rtc over RTSP, carried inside a
+WebSocket through tvlive (`/api/tv/rtsp`: the TV's token and stream are checked as for
+`/api/ws`, every request is pinned to that stream, and only playing methods pass), so it
+works at home and away and go2rtc's RTSP port stays out of the TVs' reach. The app keeps the
+last 5 minutes on its own storage to rewind, pause and hold a live channel (at most 400 MB,
+never leaving less than 1 GB free). A stream the native player cannot start plays through
+MSE in the page, as on the other TVs. Every platform's choice of player per kind of media is
+one table in `tv/src/platform.js` (`engines`).
+
 tvlive shows up in the apps row; the remote works as on the other TVs (the menu key opens the
 guide, ⏪/⏩ act as ←/→). Away from home, an OAuth proxy in front of the public address must leave
 `/api/tv/` and `/api/ws` outside its login: the TVs sign in with their pairing token.
@@ -397,7 +408,9 @@ and favorites (and the quality picked for each channel) belong to the account.
 | `TVLIVE_TMDB_KEY` | | TMDB API key (v3) or read token (v4) from a free themoviedb.org account: movie and series details (pt-BR, then pt-PT, the content guide, English), episode names, synopses and stills. Movies are matched by the IPTV panel's TMDB id. Unset: the content guide only. This product uses the TMDB API but is not endorsed or certified by TMDB |
 | `TVLIVE_YTDLP_PROXY` | | proxy yt-dlp goes out through for trailers (`socks5h://warp:1080`), when YouTube asks the server's address to "confirm you're not a bot"; a Cloudflare WARP container (e.g. `caomingjun/warp`) next to tvlive works |
 | `TVLIVE_TRAILER_CHANNEL` | `@ingresso-com` | YouTube channel searched for a movie's trailers (by its Portuguese name; dubbed, then subtitled), played before TMDB's; answers kept 30 days (none found: 7). `off`: TMDB's only |
-| `TVLIVE_IMAGE_DIR` | `images` beside the database | where TMDB's pictures (actor photos, posters, backdrops, episode stills) are kept. The TVs load them from tvlive (`/api/tv/img/<size>/<file>`), which fetches each from image.tmdb.org once: some TVs (LG webOS 4.7) cannot fetch them themselves |
+| `TVLIVE_GO2RTC_RTSP` | `GO2RTC_URL`'s host, port 8554 | go2rtc's RTSP port (`host:port`), where `/api/tv/rtsp` takes the Android app's streams; reachable from tvlive only (e.g. the Docker network) |
+| `TVLIVE_GO2RTC_RTSP_USER` / `_PASS` | | go2rtc's RTSP credentials, when its `rtsp:` section has `username`/`password` |
+| `TVLIVE_IMAGE_DIR` | `images` beside the database | where TMDB's pictures (actor photos, posters, backdrops, episode stills) are kept. The TVs load them from tvlive (`/api/tv/img/<size>/<file>`), which fetches each from image.tmdb.org once: some TVs (LG webOS 4.7) cannot fetch them themselves. The cameras' last frames are kept there too (`frames/`), so a camera's card has its picture at once, also after a restart |
 | `TVLIVE_VOD_INFO_URL` | `https://guiadeconteudo.blog` | content guide asked for movie and series details (on demand, kept 30 days); `off`: none |
 | `TVLIVE_WATCH_DIR` | `/watch` in the image | the TV app's folder, served as the web player at `/watch/` |
 | `TZ` | `UTC` | time zone for times shown in the admin |

@@ -519,6 +519,22 @@ type tvLive struct {
 	Programme string `json:"programme,omitempty"` // on now, from the guide
 }
 
+// programmeAt is the title of what the guide says a stream channel had on at `at` ("" when
+// it does not know: no guide for the channel, a camera, a time it no longer covers).
+func programmeAt(guide *epg.Guide, ch store.Channel, at time.Time) string {
+	if ch.Kind != "stream" {
+		return ""
+	}
+	gid := guide.Match(ch.Key, ch.Name)
+	if gid == "" {
+		return ""
+	}
+	if on := guide.Upcoming(gid, at, 1); len(on) == 1 && !on[0].Start.After(at) {
+		return on[0].Title
+	}
+	return ""
+}
+
 // tvStatus: every paired TV's live state, by TV id.
 func (s *Server) tvStatus() map[int64]tvLive {
 	states := s.Presence.States()
@@ -549,12 +565,8 @@ func (s *Server) tvStatus() map[int64]tvLive {
 			if ch, ok := byID[p.ChannelID]; ok {
 				l.Number, l.Logo = ch.Number, ch.Logo
 			}
-			if ch, ok := keys[p.ChannelID]; ok && ch.Kind == "stream" {
-				if gid := guide.Match(ch.Key, ch.Name); gid != "" {
-					if on := guide.Upcoming(gid, now, 1); len(on) == 1 && !on[0].Start.After(now) {
-						l.Programme = on[0].Title
-					}
-				}
+			if ch, ok := keys[p.ChannelID]; ok {
+				l.Programme = programmeAt(guide, ch, now)
 			}
 		}
 		out[id] = l

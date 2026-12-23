@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -29,6 +30,11 @@ type Config struct {
 	Go2rtcURL  string // GO2RTC_URL, base URL used to list streams
 	Go2rtcUser string // GO2RTC_USER
 	Go2rtcPass string // GO2RTC_PASS
+	// Go2rtcRTSP (TVLIVE_GO2RTC_RTSP, "host:port"; default GO2RTC_URL's host on port 8554):
+	// go2rtc's RTSP port, where /api/tv/rtsp takes the Android app's streams. Go2rtcRTSPUser
+	// and Go2rtcRTSPPass (TVLIVE_GO2RTC_RTSP_USER/_PASS): its credentials, when it has any.
+	Go2rtcRTSP                     string
+	Go2rtcRTSPUser, Go2rtcRTSPPass string
 	// Go2rtcInput (TVLIVE_GO2RTC_INPUT, optional): an ffmpeg input template defined in
 	// go2rtc's config (its `ffmpeg:` section) for channels played through go2rtc, e.g. one
 	// with shorter probing so channels start faster.
@@ -157,6 +163,19 @@ func Load() (Config, error) {
 		}
 		c.TrailerMaxMB = n
 	}
+	c.Go2rtcRTSP = strings.TrimSpace(os.Getenv("TVLIVE_GO2RTC_RTSP"))
+	if c.Go2rtcRTSP == "" && c.Go2rtcURL != "" {
+		if u, err := url.Parse(c.Go2rtcURL); err == nil && u.Hostname() != "" {
+			c.Go2rtcRTSP = net.JoinHostPort(u.Hostname(), "8554")
+		}
+	}
+	if c.Go2rtcRTSP != "" {
+		if _, port, err := net.SplitHostPort(c.Go2rtcRTSP); err != nil || port == "" {
+			return c, fmt.Errorf("TVLIVE_GO2RTC_RTSP: want host:port, got %q", c.Go2rtcRTSP)
+		}
+	}
+	c.Go2rtcRTSPUser = os.Getenv("TVLIVE_GO2RTC_RTSP_USER")
+	c.Go2rtcRTSPPass = os.Getenv("TVLIVE_GO2RTC_RTSP_PASS")
 	c.YTDLPProxy = strings.TrimSpace(os.Getenv("TVLIVE_YTDLP_PROXY"))
 	if c.YTDLPProxy != "" {
 		u, err := url.Parse(c.YTDLPProxy)

@@ -6,6 +6,21 @@
     root.TvLive = root.TvLive || {};
     root.TvLive.Notes = [
         {
+            version: '0.69.2', date: '2026-12-23',
+            pt: ['Os cartões das câmeras mostram sempre uma imagem da própria câmera, na hora, e nunca mais o logo de outro canal enquanto ela carrega'],
+            en: ['Camera cards always show a picture from the camera itself, at once, and never another channel\'s logo while it loads']
+        },
+        {
+            version: '0.69.1', date: '2026-12-23',
+            pt: ['Canais ao vivo não mudam mais de velocidade sozinhos para alcançar o ao vivo (a imagem ia e voltava em algumas TVs Samsung); câmeras ainda alcançam, mas sem ficar alternando'],
+            en: ['Live channels no longer change speed on their own to catch up with live (the picture ran back and forth on some Samsung TVs); cameras still catch up, without flipping back and forth']
+        },
+        {
+            version: '0.69.0', date: '2026-12-23',
+            pt: ['Nas TVs Android e no Fire TV, canais, câmeras, filmes e séries tocam no player do próprio aparelho: imagem lisa também em 4K, e voltar até 5 minutos num canal ao vivo'],
+            en: ['On Android TVs and the Fire TV, channels, cameras, movies and series play in the device\'s own player: smooth pictures in 4K too, and up to 5 minutes of rewind on a live channel']
+        },
+        {
             version: '0.68.0', date: '2026-12-23',
             pt: ['tvlive também roda em TVs Android e no Fire TV Stick: na rede de casa fala direto com o servidor, fora dela usa o endereço público'],
             en: ['tvlive also runs on Android TVs and the Fire TV Stick: at home it talks to the server directly, away from home it uses the public address']

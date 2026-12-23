@@ -188,7 +188,13 @@
             if (!li.firstChild) {
                 var img = doc.createElement('img');
                 img.className = 'poster';
-                img.onerror = function () { this.style.visibility = 'hidden'; }; // a broken picture: the plain card and its title
+                img.onerror = function () { this.waiting = false; this.style.visibility = 'hidden'; }; // a broken picture: the plain card and its title
+                img.onload = function () {
+                    if (this.waiting) {
+                        this.waiting = false;
+                        this.style.visibility = 'visible';
+                    }
+                };
                 li.appendChild(img);
                 var parts = ['mark', 'title', 'sub', 'progress'];
                 for (var i = 0; i < parts.length; i++) {
@@ -202,16 +208,23 @@
             li.childNodes[4].style.display = item.progress > 0 ? '' : 'none';
             li.childNodes[4].firstChild.style.width = Math.round(Math.min(1, item.progress || 0) * 100) + '%';
             var img2 = li.childNodes[0];
+            // The card shows another item than when drawn last (a row redrawn for another tab):
+            // a browser keeps an <img>'s old picture while the new one loads, so it stays
+            // hidden until then (2026-12-23: radios' logos on cameras waiting for a frame).
+            var same = li.getAttribute('data-item') === item.title;
+            li.setAttribute('data-item', item.title);
             if (!item.image) {
+                img2.waiting = false;
                 img2.removeAttribute('src');
                 img2.style.visibility = 'hidden';
             } else if (item.lazy && img2.getAttribute('src') !== item.image) {
                 img2.style.visibility = 'hidden'; // far away: loaded once it comes close
             } else {
                 if (img2.getAttribute('src') !== item.image) {
+                    img2.waiting = img2.waiting || !same;
                     img2.setAttribute('src', item.image);
                 }
-                img2.style.visibility = 'visible';
+                img2.style.visibility = img2.waiting ? 'hidden' : 'visible';
             }
             li.childNodes[1].textContent = item.mark === 'play' ? '\u25B6' : item.mark === 'lock' ? 'PIN' : '';
             li.childNodes[2].textContent = item.title;

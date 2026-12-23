@@ -989,3 +989,25 @@ test('the page of a title the playlist lacks says where to watch it under its de
     assert.ok(html.indexOf('id="title-meta"') < html.indexOf('id="title-where"') &&
         html.indexOf('id="title-where"') < html.indexOf('id="title-synopsis"'), 'under the genre line, above the synopsis');
 });
+
+// 2026-12-23: Câmeras showed 89 Rock's and Antena 1's logos on Mosaico and Poste jardim:
+// the cards drawn there for Rádios kept their picture until the camera's frame loaded (a
+// browser shows an <img>'s old picture while its new one loads).
+test('a card showing another item hides the old picture until its own loads; the same item keeps it', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    const home = (item) => ui.showHome({ title: '', top: 0, bar: { tabs: [] }, details: null, rows: [{ name: 'R', start: 0, items: [item] }] });
+    home({ title: '89 Rock', image: 'http://l/89.png', shape: 'logo' });
+    const img = doc.nodes['shelf-rows'].children[0].childNodes[1].children[0].childNodes[0];
+    img.onload.call(img);
+    assert.equal(img.style.visibility, 'visible');
+    home({ title: 'Mosaico', image: 'http://s/frame/1.jpg?t=1', shape: 'logo' });
+    assert.equal(img.getAttribute('src'), 'http://s/frame/1.jpg?t=1');
+    assert.equal(img.style.visibility, 'hidden', 'the radio\'s logo must not show under the camera');
+    home({ title: 'Mosaico', image: 'http://s/frame/1.jpg?t=1', shape: 'logo' });
+    assert.equal(img.style.visibility, 'hidden', 'a redraw before it loads: still hidden');
+    img.onload.call(img);
+    assert.equal(img.style.visibility, 'visible', 'its own picture: shown');
+    home({ title: 'Mosaico', image: 'http://s/frame/1.jpg?t=2', shape: 'logo' });
+    assert.equal(img.style.visibility, 'visible', 'the same camera\'s next frame: no blink');
+});

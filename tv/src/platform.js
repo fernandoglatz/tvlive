@@ -74,6 +74,11 @@
         try { label = 'Samsung ' + info().getModel(); } catch (e) { /* keep default */ }
         return {
             name: 'tizen',
+            // What plays what (player.js): go2rtc media with MSE, files and direct channels with AVPlay.
+            // Reviewed 2026-12-23 (Escritório, URU7100): with channels at one speed (0.69.1)
+            // MSE plays smoothly, starts fast, rewinds; AVPlay through HLS would add seconds
+            // of delay for nothing. Files stay in AVPlay, Samsung's own player.
+            engines: { camera: 'mse', channel: 'mse', sharedFile: 'mse', file: 'av', fallback: 'av' },
             keyName: keyNamer(TIZEN_KEYS),
             isBackKey: function (code) { return code === 10009; },
             // searchDoneKey(code): keys that finish typing a search: Back, OK and the IME's
@@ -182,6 +187,11 @@
 
         return {
             name: 'webos',
+            // go2rtc media with MSE; files and direct channels in a <video> (webOS's media pipeline).
+            // Reviewed 2026-12-23 (Projetor HU70LA, webOS 4.7): MSE plays a 1080p channel at
+            // its source rate and a 4K HEVC camera at 10 fps, 0 dropped frames, settled after
+            // its first minutes; files already play in LG's own pipeline.
+            engines: { camera: 'mse', channel: 'mse', sharedFile: 'mse', file: 'html', fallback: 'html' },
             keyName: keyNamer(WEBOS_KEYS),
             isBackKey: function (code) { return code === 461; },
             // searchDoneKey(code): keys that finish typing a search: Back, OK, and ↑/↓ (Back
@@ -259,6 +269,8 @@
 
         return {
             name: 'android',
+            // Everything in the app's native player (ExoPlayer on a video layer); MSE when it fails.
+            engines: { camera: 'native', channel: 'native', sharedFile: 'native', file: 'native', fallback: 'mse' },
             keyName: keyNamer(ANDROID_KEYS),
             isBackKey: function (code) { return code === 461; },
             searchDoneKey: function (code) { return code === 461 || code === 13 || code === 38 || code === 40; },
@@ -305,6 +317,8 @@
         var label = browserLabel(nav.userAgent);
         return {
             name: 'browser',
+            // go2rtc media with MSE, files through the server in a <video>; nothing plays direct.
+            engines: { camera: 'mse', channel: 'mse', sharedFile: 'mse', file: 'html', fallback: null },
             keyName: keyNamer(BROWSER_KEYS),
             isBackKey: function (code) { return code === 27 || code === 8; },
             ignoredKey: function () { return false; },

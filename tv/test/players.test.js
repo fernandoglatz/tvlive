@@ -159,7 +159,7 @@ test('live with HBO 2\'s blocks: never pauses or changes speed on its own; a lat
 });
 
 test('a camera (media arriving all the time) stays half a second behind live', () => {
-    const f = started(0, 1, 0.5);
+    const f = started(0, 1, 0.5, { camera: true });
     frame(f);
     f.sb.finish();
     for (let i = 0; i < 40; i++) {
@@ -170,8 +170,8 @@ test('a camera (media arriving all the time) stays half a second behind live', (
     assert.ok(behind <= 1, 'behind ' + behind.toFixed(2) + ' s: a camera stays close to live');
 });
 
-test('media arriving all the time, a little behind: catches up by playing faster, not by jumping', () => {
-    const f = started(0, 4, 3.5);
+test('a camera a little behind: catches up by playing faster, not by jumping', () => {
+    const f = started(0, 4, 3.5, { camera: true });
     frame(f);
     f.sb.finish();
     for (let i = 0; i < 21; i++) {
@@ -183,7 +183,7 @@ test('media arriving all the time, a little behind: catches up by playing faster
     f.sb.finish();
     assert.equal(f.video.currentTime, 21.5, 'no jump');
     assert.equal(f.video.playbackRate, 1.1);
-    f.video.currentTime = 23.5; // caught up
+    f.video.currentTime = 23.8; // caught up (within a quarter second of the reserve)
     frame(f);
     f.sb.finish();
     assert.equal(f.video.playbackRate, 1);
@@ -221,9 +221,9 @@ test('back to live from a rewind lands one burst before the edge, at normal spee
 });
 
 // started: a session with a source buffer and `buffered` spanning [start, end].
-function started(start, end, currentTime) {
+function started(start, end, currentTime, opts) {
     const f = fakes();
-    f.player.play('wss://x');
+    f.player.play('wss://x', opts);
     f.sources[0].open();
     f.sockets[0].onmessage(msg({ type: 'mse', value: 'video/mp4' }));
     f.sb = f.sources[0].buffers[0];
@@ -1100,7 +1100,7 @@ test('the first seconds of a channel, before its rhythm is known: no speed chang
 });
 
 test('a camera, after its first 20 s, still catches up by playing faster', () => {
-    const f = started(0, 1, 0.5);
+    const f = started(0, 1, 0.5, { camera: true });
     frame(f);
     f.sb.finish();
     for (let i = 0; i < 100; i++) {
@@ -1274,4 +1274,133 @@ test('avplay: a seek that throws before playing is asked again once it plays', (
     p.playFile('http://h/movie/1.mp4', 2470);
     av.ok();
     assert.deepEqual(av.calls.slice(-3), ['seekTo 2470000', 'play', 'seekTo 2470000']);
+});
+
+// --- The engine table (platform.engines): Android plays everything native ------------
+
+function fakeEngine(name, log) {
+    const e = { name, onError: null, onStarted: null };
+    for (const m of ['play', 'playFile', 'stop', 'seekBy', 'status', 'pause', 'hold', 'resume', 'togglePause']) {
+        e[m] = (...a) => { log.push([name, m, ...a]); return m === 'status' ? { live: true, behind: 0, max: 30, played: 1 } : m === 'seekBy' ? { live: false } : true; };
+    }
+    e.position = () => 12;
+    e.duration = () => 100;
+    e.stats = () => ({ video: name });
+    return e;
+}
+const ANDROID = { camera: 'native', channel: 'native', sharedFile: 'native', file: 'native', fallback: 'mse' };
+
+function androidEngines() {
+    const log = [];
+    const mse = fakeEngine('mse', log);
+    const av = fakeEngine('av', log);
+    const native = fakeEngine('native', log);
+    return { log, native, p: Player.create(mse, av, native, { native, policy: ANDROID }) };
+}
+
+test('the Android table plays cameras, channels, shared movies and files natively', () => {
+    const { log, p } = androidEngines();
+    p.play({ kind: 'camera', url: 'wss://s/api/ws?src=cam01&token=t' });
+    assert.equal(p.engine(), 'native');
+    p.play({ kind: 'stream', url: 'http://iptv/1.ts', mse: 'wss://s/api/ws?src=tvlive_ch_1&token=t' });
+    assert.equal(p.engine(), 'native');
+    p.play({ kind: 'stream', url: '', mse: 'wss://s/api/ws?src=tvlive_vod_m1_0&token=t' }); // a shared movie
+    p.playFile({ url: 'http://iptv/movie.mkv', proxy: '/p' }, 30);
+    assert.equal(p.engine(), 'file');
+    const plays = log.filter((l) => l[1] === 'play' || l[1] === 'playFile').map((l) => l[1] === 'play' ? l.slice(0, 3) : l.slice(0, 4));
+    assert.deepEqual(plays, [
+        ['native', 'play', 'wss://s/api/ws?src=cam01&token=t'],
+        ['native', 'play', 'wss://s/api/ws?src=tvlive_ch_1&token=t'],
+        ['native', 'play', 'wss://s/api/ws?src=tvlive_vod_m1_0&token=t'],
+        ['native', 'playFile', 'http://iptv/movie.mkv', 30]
+    ]);
+});
+
+test('Android: live control goes to the native engine (rewind, status, hold, pause)', () => {
+    const { log, p } = androidEngines();
+    p.play({ kind: 'stream', url: 'http://iptv/1.ts', mse: 'wss://s/api/ws?src=tvlive_ch_1&token=t' });
+    assert.equal(p.canSeek(), true);
+    assert.deepEqual(plain(p.status()), { live: true, behind: 0, max: 30, played: 1 });
+    p.seekBy(-10);
+    assert.equal(p.holdStream(), true);
+    assert.equal(p.resumeStream(), true);
+    assert.equal(p.pauseStream(), true);
+    assert.deepEqual(log.filter((l) => l[0] === 'native' && l[1] !== 'play').map((l) => l[1]), ['status', 'seekBy', 'hold', 'resume', 'pause']);
+    assert.deepEqual(plain(p.stats()), { video: 'native' });
+});
+
+test('Android: a native live start that fails falls back to MSE; after the first frame it does not', () => {
+    const { log, p } = androidEngines();
+    p.play({ kind: 'stream', url: 'http://iptv/1.ts', mse: 'wss://s/api/ws?src=tvlive_ch_1&token=t' });
+    assert.equal(p.fallback(), true);
+    assert.equal(p.engine(), 'mse');
+    assert.deepEqual(log.filter((l) => l[1] === 'play').map((l) => l[0] + ' ' + l[2]),
+        ['native wss://s/api/ws?src=tvlive_ch_1&token=t', 'mse wss://s/api/ws?src=tvlive_ch_1&token=t']);
+    p.play({ kind: 'camera', url: 'wss://s/api/ws?src=cam01&token=t' });
+    p.started();
+    assert.equal(p.fallback(), false, 'started: the error is the app\'s to tell');
+    assert.equal(p.engine(), 'native');
+});
+
+test('Android: a camera failing natively falls back to MSE too', () => {
+    const { p } = androidEngines();
+    p.play({ kind: 'camera', url: 'wss://s/api/ws?src=cam01&token=t' });
+    assert.equal(p.fallback(), true);
+    assert.equal(p.engine(), 'mse');
+});
+
+// 2026-12-23: Samsungs logged up to 34 speed changes a minute on channels (a reserve of
+// 1.5-1.7 s looked like a camera's, and 1.1x flipped on and off around one threshold).
+
+test('a channel never changes speed, even with a camera-like reserve: a stall waits, a long one jumps', () => {
+    const f = started(0, 4, 3.5, { camera: false });
+    frame(f);
+    f.sb.finish();
+    let rates = 0;
+    let rate = 1;
+    Object.defineProperty(f.video, 'playbackRate', { get: () => rate, set: (v) => { rates++; rate = v; } });
+    for (let i = 0; i < 21; i++) {
+        f.video.currentTime += 1;
+        burst(f, 1000, 1); // ~1 s apart for 21 s: the reserve of a camera (1.6 s)
+    }
+    f.video.currentTime = 21.5; // 3.5 s behind (a stall)
+    frame(f);
+    f.sb.finish();
+    assert.equal(rates, 0, 'no speed change');
+    assert.equal(f.video.currentTime, 21.5, 'no jump either: the delay is its reserve now');
+});
+
+test('a camera catching up changes speed twice per drift, not at every append', () => {
+    const f = started(0, 4, 3.5, { camera: true });
+    frame(f);
+    f.sb.finish();
+    for (let i = 0; i < 21; i++) {
+        f.video.currentTime += 1;
+        burst(f, 1000, 1); // reserve 1.6 s
+    }
+    f.video.currentTime -= 3; // a stall: 3.5 s behind
+    let changes = 0;
+    let rate = f.video.playbackRate;
+    Object.defineProperty(f.video, 'playbackRate', { get: () => rate, set: (v) => { if (v !== rate) changes++; rate = v; } });
+    // Media in uneven pieces (0.5 s, then 0.1 s) while the picture plays at its speed: the
+    // distance to live wobbles by ±0.2 s as it closes in.
+    for (let i = 0; i < 300; i++) {
+        const piece = i % 2 ? 0.1 : 0.5;
+        f.video.currentTime += piece * rate;
+        burst(f, piece * 1000, piece);
+    }
+    const behind = f.video.buffered.end() - f.video.currentTime;
+    assert.ok(behind < 1.6 + 0.5, 'caught up: ' + behind.toFixed(2) + ' s behind');
+    assert.equal(rate, 1);
+    assert.equal(changes, 2, 'one 1.1x and one 1x, not one per wobble');
+});
+
+test('the router tells the MSE player whether it plays a camera or a channel', () => {
+    const calls = [];
+    const mse = { play: (u, o) => calls.push([u, JSON.parse(JSON.stringify(o || null))]), stop() {} };
+    const av = { play() {}, stop() {} };
+    const p = Player.create(mse, av, av);
+    p.play({ kind: 'camera', url: 'wss://s/api/ws?src=cam01&token=t' });
+    p.play({ kind: 'stream', url: 'http://iptv/1.ts', mse: 'wss://s/api/ws?src=tvlive_ch_1&token=t' });
+    assert.deepEqual(calls, [['wss://s/api/ws?src=cam01&token=t', { camera: true }], ['wss://s/api/ws?src=tvlive_ch_1&token=t', { camera: false }]]);
 });

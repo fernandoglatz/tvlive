@@ -254,3 +254,18 @@ test('Android exit and version', () => {
     root.TvLive.Running = { version: '0.69.0', remote: true };
     assert.equal(p.appVersion(), '0.69.0', 'the server\'s interface when it runs');
 });
+
+test('every platform names its engines; Android plays everything natively, MSE as the fallback', () => {
+    const rows = {
+        tizen: Platform.detect({ tizen: {} }).engines,
+        webos: Platform.detect({ PalmSystem: {} }).engines,
+        browser: Platform.detect(browserRoot()).engines,
+        android: Platform.detect(androidRoot().root).engines
+    };
+    assert.deepEqual(plain(rows), {
+        tizen: { camera: 'mse', channel: 'mse', sharedFile: 'mse', file: 'av', fallback: 'av' },
+        webos: { camera: 'mse', channel: 'mse', sharedFile: 'mse', file: 'html', fallback: 'html' },
+        browser: { camera: 'mse', channel: 'mse', sharedFile: 'mse', file: 'html', fallback: null },
+        android: { camera: 'native', channel: 'native', sharedFile: 'native', file: 'native', fallback: 'mse' }
+    });
+});

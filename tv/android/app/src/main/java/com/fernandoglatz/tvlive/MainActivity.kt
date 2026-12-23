@@ -6,12 +6,15 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import org.json.JSONObject
 import kotlin.concurrent.thread
 
 /**
@@ -21,19 +24,27 @@ import kotlin.concurrent.thread
  */
 class MainActivity : Activity() {
     private lateinit var web: WebView
+    private lateinit var native: NativePlayer
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         web = WebView(this).apply {
-            setBackgroundColor(Color.BLACK)
+            // Clear: the native player's video layer (under it) shows through the page.
+            setBackgroundColor(Color.TRANSPARENT)
             isFocusable = true
             isFocusableInTouchMode = true
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            // The interface is a 1920×1080 canvas: fit it to the screen's pixels, not to the
+            // density's CSS pixels; no page zoom, no system font scaling.
+            settings.setSupportZoom(false)
+            settings.textZoom = 100
+            val screen = resources.displayMetrics
+            setInitialScale(CanvasScale.percent(maxOf(screen.widthPixels, screen.heightPixels), minOf(screen.widthPixels, screen.heightPixels)))
             settings.allowFileAccess = true
             // The page is a local file calling the server, which sends no CORS headers (the
             // Tizen and webOS apps do the same from their local origin).
@@ -47,7 +58,17 @@ class MainActivity : Activity() {
                 override fun getDefaultVideoPoster(): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
             }
         }
-        setContentView(web)
+        // The native player's SurfaceView under the page: a hardware video layer, not a
+        // texture the WebView redraws (4K through the WebView missed 84% of its frames).
+        val video = SurfaceView(this)
+        setContentView(FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(video, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        })
+        native = NativePlayer(this, video) { json ->
+            web.evaluateJavascript("window.TvLiveNative && TvLiveNative.event(" + JSONObject.quote(json) + ")", null)
+        }
         hideSystemBars()
 
         val servers = ServerChooser.parse(BuildConfig.TVLIVE_SERVERS)
@@ -55,7 +76,7 @@ class MainActivity : Activity() {
             val server = ServerChooser.choose(servers) { ServerChooser.httpHealthy(it) }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
-                web.addJavascriptInterface(Bridge(this, server, BuildConfig.VERSION_NAME), "TvLiveAndroid")
+                web.addJavascriptInterface(Bridge(this, server, BuildConfig.VERSION_NAME, native), "TvLiveAndroid")
                 web.loadUrl("file:///android_asset/www/index.html")
                 web.requestFocus()
             }
@@ -82,11 +103,13 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        native.onBackground()
         web.onPause()
         super.onPause()
     }
 
     override fun onDestroy() {
+        native.release()
         web.destroy()
         super.onDestroy()
     }

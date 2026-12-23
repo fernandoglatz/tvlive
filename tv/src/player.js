@@ -1,14 +1,20 @@
 /* Picks the engine per channel: cameras, and channels the server offers through go2rtc
  * (channel.mse), play with MSE, which can rewind; other channels play with AVPlay. A
- * channel that fails through go2rtc before its first frame falls back to AVPlay. ES5. */
+ * channel that fails through go2rtc before its first frame falls back to AVPlay. A
+ * platform whose table (platform.engines) names the native engine (Android) plays
+ * cameras, go2rtc channels and shared movies with it, falling back to MSE. ES5. */
 (function (root) {
     'use strict';
 
     // create(mse, av, file, opts): file plays movies and episodes (the TVs: av itself; the
-    // web player: a video element); opts.proxy: files play through the server (web).
+    // web player: a video element; Android: the native engine); opts.proxy: files play
+    // through the server (web); opts.native and opts.policy (the platform's engines table):
+    // live media the table gives to 'native' plays with opts.native.
     function create(mse, av, file, opts) {
         var proxy = !!(opts && opts.proxy);
-        var engine = null;   // 'mse' | 'av' | 'file' | null
+        var native = opts && opts.native || null;
+        var policy = opts && opts.policy || {};
+        var engine = null;   // 'mse' | 'native' | 'av' | 'file' | null
         var current = null;  // the channel playing
         var started = false; // its first frame is on screen
         var direct = {};     // channel URLs that only play with AVPlay (this session)
@@ -26,19 +32,42 @@
             }
         }
 
+        // nativeFor(channel): the table gives this live media to the native engine.
+        function nativeFor(channel) {
+            var row = channel.kind === 'camera' ? 'camera' : channel.url ? 'channel' : 'sharedFile';
+            return !!native && policy[row] === 'native';
+        }
+
+        // live(name): the engine playing live media now (MSE or native), else null.
+        function live() {
+            return engine === 'mse' ? mse : engine === 'native' ? native : null;
+        }
+
+        // useMse(addr, camera): MSE plays it; a camera may catch up by playing faster.
+        function useMse(addr, camera) {
+            if (native) {
+                native.stop();
+            }
+            av.stop();
+            mse.play(addr, { camera: !!camera });
+            engine = 'mse';
+        }
+
         return {
             play: function (channel) {
                 stopFile();
                 current = channel;
                 started = false;
-                if (channel.kind === 'camera') {
+                var addr = channel.kind === 'camera' ? channel.url : channel.mse;
+                if (addr && (channel.kind === 'camera' || !direct[channel.url]) && nativeFor(channel)) {
+                    mse.stop();
                     av.stop();
-                    mse.play(channel.url);
-                    engine = 'mse';
+                    native.play(addr, channel);
+                    engine = 'native';
+                } else if (channel.kind === 'camera') {
+                    useMse(channel.url, true);
                 } else if (channel.mse && !direct[channel.url]) {
-                    av.stop();
-                    mse.play(channel.mse);
-                    engine = 'mse';
+                    useMse(channel.mse, false);
                 } else {
                     useAv(channel);
                 }
@@ -50,6 +79,9 @@
                 mse.stop();
                 if (file !== av) {
                     av.stop();
+                }
+                if (native && file !== native) {
+                    native.stop();
                 }
                 file.playFile(proxy ? info.proxy : info.url, startAt || 0);
                 engine = 'file';
@@ -64,6 +96,9 @@
                 stopFile();
                 mse.stop();
                 av.stop();
+                if (native) {
+                    native.stop();
+                }
                 engine = null;
                 current = null;
             },
@@ -72,6 +107,12 @@
             // fallback(): after an MSE error. A channel that never started through go2rtc
             // plays directly from now on; true when that happened (the error is handled).
             fallback: function () {
+                // Native failing before its first frame: the same stream through MSE (the
+                // same go2rtc restream: no second provider connection).
+                if (engine === 'native' && !started && current && policy.fallback === 'mse') {
+                    useMse(current.kind === 'camera' ? current.url : current.mse, current.kind === 'camera');
+                    return true;
+                }
                 // A shared movie (no direct address) never falls back: that would open a
                 // second connection to the provider.
                 if (engine !== 'mse' || started || !current || current.kind === 'camera' || !current.url) {
@@ -83,22 +124,23 @@
             },
             engine: function () { return engine; },
             kind: function () { return current ? current.kind : null; },
-            canSeek: function () { return engine === 'mse'; },
-            // status(): how far behind live the MSE picture is (null otherwise).
-            status: function () { return engine === 'mse' && mse.status ? mse.status() : null; },
-            // pauseStream(): the MSE picture stops on its frame and its stream closes (a
+            canSeek: function () { return !!live(); },
+            // status(): how far behind live the picture is (MSE or native; null otherwise).
+            status: function () { var e = live(); return e && e.status ? e.status() : null; },
+            // pauseStream(): the live picture stops on its frame and its stream closes (a
             // shared movie resumes by joining it again); true when it paused.
-            pauseStream: function () { return engine === 'mse' && mse.pause ? mse.pause() : false; },
-            // holdStream(): the MSE picture stops on its frame while its stream goes on
+            pauseStream: function () { var e = live(); return e && e.pause ? e.pause() : false; },
+            // holdStream(): the live picture stops on its frame while its stream goes on
             // arriving; resumeStream() plays on from that frame. True when done.
-            holdStream: function () { return engine === 'mse' && mse.hold ? mse.hold() : false; },
-            resumeStream: function () { return engine === 'mse' && mse.resume ? mse.resume() : false; },
-            seekBy: function (seconds) { return engine === 'mse' ? mse.seekBy(seconds) : null; },
+            holdStream: function () { var e = live(); return e && e.hold ? e.hold() : false; },
+            resumeStream: function () { var e = live(); return e && e.resume ? e.resume() : false; },
+            seekBy: function (seconds) { var e = live(); return e ? e.seekBy(seconds) : null; },
             stats: function () {
                 if (!engine) {
                     return null;
                 }
-                return engine === 'mse' ? mse.stats() : engine === 'file' ? file.stats() : av.stats();
+                var e = live() || (engine === 'file' ? file : av);
+                return e.stats();
             }
         };
     }

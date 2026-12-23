@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -105,8 +107,9 @@ func (s *Server) tvVODArt(c *gin.Context) {
 const frameKeep = 30 * time.Second
 
 type frameCache struct {
-	mu sync.Mutex
-	m  map[int64]frameEntry
+	mu   sync.Mutex
+	m    map[int64]frameEntry
+	busy map[int64]bool // a fresh frame being asked for (in the background)
 }
 
 type frameEntry struct {
@@ -115,7 +118,10 @@ type frameEntry struct {
 }
 
 // tvFrame is a camera's frame (/api/tv/frame/<id>.jpg?token=): go2rtc's still of its
-// stream, kept frameKeep; only cameras this TV may see.
+// stream; only cameras this TV may see. Frames are kept in memory and on disk (ImageDir/
+// frames): a kept one answers at once, even when older than frameKeep, and a fresh one is
+// asked for behind it (2026-12-23: a card waiting ~10 s for go2rtc showed the picture of
+// whatever card was drawn there before). Only a camera never seen waits for go2rtc.
 func (s *Server) tvFrame(c *gin.Context) {
 	tv, ok := s.tvFromRequestOrQuery(c)
 	if !ok {
@@ -142,29 +148,116 @@ func (s *Server) tvFrame(c *gin.Context) {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	fc := &s.frames
-	fc.mu.Lock()
-	kept, has := fc.m[id]
-	fc.mu.Unlock()
-	if !has || s.now().Sub(kept.at) >= frameKeep {
+	kept, has := s.keptFrame(id)
+	if !has {
 		data, err := s.cameraFrame(c.Request.Context(), ref)
 		if err != nil {
-			if !has {
-				c.Status(http.StatusBadGateway)
-				return
-			}
-		} else {
-			kept = frameEntry{at: s.now(), data: data}
-			fc.mu.Lock()
-			if fc.m == nil {
-				fc.m = map[int64]frameEntry{}
-			}
-			fc.m[id] = kept
-			fc.mu.Unlock()
+			c.Status(http.StatusBadGateway)
+			return
 		}
+		kept = s.storeFrame(id, data)
+	} else if s.now().Sub(kept.at) >= frameKeep {
+		s.refreshFrame(id, ref)
 	}
 	c.Header("Cache-Control", "max-age=30")
 	c.Data(http.StatusOK, "image/jpeg", kept.data)
+}
+
+// frameDir: where frames are kept on disk ("" : memory only).
+func (s *Server) frameDir() string {
+	if s.Cfg.ImageDir == "" {
+		return ""
+	}
+	return filepath.Join(s.Cfg.ImageDir, "frames")
+}
+
+// keptFrame is a camera's last frame: in memory, else on disk (as old as its file).
+func (s *Server) keptFrame(id int64) (frameEntry, bool) {
+	fc := &s.frames
+	fc.mu.Lock()
+	e, ok := fc.m[id]
+	fc.mu.Unlock()
+	if ok {
+		return e, true
+	}
+	dir := s.frameDir()
+	if dir == "" {
+		return frameEntry{}, false
+	}
+	path := filepath.Join(dir, strconv.FormatInt(id, 10)+".jpg")
+	info, err := os.Stat(path)
+	if err != nil {
+		return frameEntry{}, false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return frameEntry{}, false
+	}
+	e = frameEntry{at: info.ModTime(), data: data}
+	fc.mu.Lock()
+	if fc.m == nil {
+		fc.m = map[int64]frameEntry{}
+	}
+	fc.m[id] = e
+	fc.mu.Unlock()
+	return e, true
+}
+
+// storeFrame keeps a fresh frame in memory and on disk (best effort: a failed write leaves
+// the memory's).
+func (s *Server) storeFrame(id int64, data []byte) frameEntry {
+	e := frameEntry{at: s.now(), data: data}
+	fc := &s.frames
+	fc.mu.Lock()
+	if fc.m == nil {
+		fc.m = map[int64]frameEntry{}
+	}
+	fc.m[id] = e
+	fc.mu.Unlock()
+	if dir := s.frameDir(); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err == nil {
+			path := filepath.Join(dir, strconv.FormatInt(id, 10)+".jpg")
+			// A temporary file of its own: two first asks for a camera may store at once.
+			if f, err := os.CreateTemp(dir, "frame-*.tmp"); err == nil {
+				_, werr := f.Write(data)
+				cerr := f.Close()
+				if werr == nil && cerr == nil {
+					_ = os.Chmod(f.Name(), 0o644)
+					_ = os.Rename(f.Name(), path)
+				} else {
+					_ = os.Remove(f.Name())
+				}
+			}
+		}
+	}
+	return e
+}
+
+// refreshFrame asks go2rtc for a camera's fresh frame in the background, once at a time.
+func (s *Server) refreshFrame(id int64, ref string) {
+	fc := &s.frames
+	fc.mu.Lock()
+	if fc.busy[id] {
+		fc.mu.Unlock()
+		return
+	}
+	if fc.busy == nil {
+		fc.busy = map[int64]bool{}
+	}
+	fc.busy[id] = true
+	fc.mu.Unlock()
+	go func() {
+		defer func() {
+			fc.mu.Lock()
+			delete(fc.busy, id)
+			fc.mu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if data, err := s.cameraFrame(ctx, ref); err == nil {
+			s.storeFrame(id, data)
+		}
+	}()
 }
 
 // frameRetries / frameRetryWait: a black frame is asked again, this many times, this far

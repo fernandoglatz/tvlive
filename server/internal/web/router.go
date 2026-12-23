@@ -170,6 +170,7 @@ func NewRouter(s *Server) *gin.Engine {
 	tv.GET("/trending", s.tvTrending)
 	tv.GET("/tmdb/details", s.tvTMDBDetails)
 	tv.GET("/tmdb/search", s.tvTMDBSearch)
+	tv.GET("/rtsp", s.rtspTunnel) // the Android app's native player: RTSP to go2rtc over a WebSocket
 	tv.POST("/unlock", s.tvUnlock)
 	tv.GET("/trailer/:file", s.tvTrailer)
 	tv.GET("/trailer-ready/:key", s.tvTrailerReady)

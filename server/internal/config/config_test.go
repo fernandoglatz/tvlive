@@ -226,3 +226,32 @@ func TestConfigYTDLPProxyAndTrailerChannel(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigGo2rtcRTSP(t *testing.T) {
+	t.Setenv("TVLIVE_DB", "/tmp/x.db")
+	t.Setenv("TVLIVE_GO2RTC_RTSP_USER", "")
+	t.Setenv("TVLIVE_GO2RTC_RTSP_PASS", "")
+	for _, c := range []struct{ api, rtsp, want string }{
+		{"http://go2rtc:1984", "", "go2rtc:8554"},           // go2rtc's RTSP port on the API's host
+		{"http://user@10.0.0.5:1984/base", "", "10.0.0.5:8554"},
+		{"http://go2rtc:1984", "rtsp-host:9554", "rtsp-host:9554"},
+		{"", "", ""}, // no go2rtc: no tunnel
+	} {
+		t.Setenv("GO2RTC_URL", c.api)
+		t.Setenv("TVLIVE_GO2RTC_RTSP", c.rtsp)
+		got, err := Load()
+		if err != nil || got.Go2rtcRTSP != c.want {
+			t.Errorf("GO2RTC_URL=%q TVLIVE_GO2RTC_RTSP=%q: %q %v, want %q", c.api, c.rtsp, got.Go2rtcRTSP, err, c.want)
+		}
+	}
+	t.Setenv("TVLIVE_GO2RTC_RTSP", "no-port")
+	if _, err := Load(); err == nil {
+		t.Error("an address without a port must be refused")
+	}
+	t.Setenv("TVLIVE_GO2RTC_RTSP", "")
+	t.Setenv("TVLIVE_GO2RTC_RTSP_USER", "u")
+	t.Setenv("TVLIVE_GO2RTC_RTSP_PASS", "p")
+	if got, _ := Load(); got.Go2rtcRTSPUser != "u" || got.Go2rtcRTSPPass != "p" {
+		t.Errorf("credentials = %q %q", got.Go2rtcRTSPUser, got.Go2rtcRTSPPass)
+	}
+}

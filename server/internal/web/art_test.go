@@ -2,6 +2,8 @@ package web
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"image"
 	"image/jpeg"
 	"net/http"
@@ -54,10 +56,87 @@ func TestCameraFrameIsAStillOfItsStreamKeptHalfAMinute(t *testing.T) {
 	}
 	now = now.Add(31 * time.Second)
 	e.do(http.MethodGet, path, "", nil)
-	if *asked != 2 {
-		t.Errorf("asked %d times; again after 30 s", *asked)
+	if !eventually(func() bool { return atomic.LoadInt32(asked) == 2 }) {
+		t.Errorf("asked %d times; again after 30 s (in the background)", atomic.LoadInt32(asked))
 	}
 }
+
+// eventually: cond becomes true within a second (work done in the background).
+func eventually(cond func() bool) bool {
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if cond() {
+			return true
+		}
+	}
+	return cond()
+}
+
+// 2026-12-23: Mosaico's card showed a radio's logo for as long as go2rtc took to answer (a
+// black start asked again: ~10 s). A kept frame answers at once, even an old one, and a
+// fresh one is asked behind it.
+func TestCameraFrameOldIsAnsweredAtOnceAndRefreshedBehind(t *testing.T) {
+	e := newEnv(t)
+	release := make(chan struct{})
+	var asked int32
+	g := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt32(&asked, 1)
+		if n == 2 {
+			<-release // go2rtc slow to give the second frame
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write([]byte("FRAME" + itoa(int64(n))))
+	}))
+	t.Cleanup(g.Close)
+	t.Cleanup(func() { close(release) })
+	e.srv.Cfg.Go2rtcURL = g.URL
+	src, _ := e.s.CreateSource(store.Source{Kind: "go2rtc", Name: "cams", URL: g.URL})
+	e.s.UpsertChannels(src.ID, []store.ChannelEntry{{Key: "mosaic", Name: "Mosaico", Kind: "camera", StreamRef: "mosaic"}})
+	chs := mustList(t, e.s)
+	e.s.SetChannelsHidden([]int64{chs[0].ID}, false)
+	token := e.pairTV()
+	now := time.Date(2026, 12, 23, 5, 0, 0, 0, time.UTC)
+	e.srv.Now = func() time.Time { return now }
+	path := "/api/tv/frame/" + itoa(chs[0].ID) + ".jpg?token=" + token
+	if rec := e.do(http.MethodGet, path, "", nil); rec.Body.String() != "FRAME1" {
+		t.Fatalf("first = %q", rec.Body)
+	}
+	now = now.Add(time.Minute)
+	done := make(chan string, 1)
+	go func() { done <- e.do(http.MethodGet, path, "", nil).Body.String() }()
+	select {
+	case got := <-done:
+		if got != "FRAME1" {
+			t.Fatalf("old frame = %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("waited for go2rtc: the kept frame must answer at once")
+	}
+	release <- struct{}{}
+	if !eventually(func() bool { return e.do(http.MethodGet, path, "", nil).Body.String() == "FRAME2" }) {
+		t.Error("the fresh frame never replaced the old one")
+	}
+}
+
+// Frames are kept on disk (beside TMDB's pictures): after a restart, with go2rtc down, a
+// camera's card still has its last frame.
+func TestCameraFrameIsStoredAndOutlivesARestart(t *testing.T) {
+	e, id, _, token := frameEnv(t)
+	e.srv.Cfg.ImageDir = t.TempDir()
+	path := "/api/tv/frame/" + itoa(id) + ".jpg?token=" + token
+	if rec := e.do(http.MethodGet, path, "", nil); rec.Code != http.StatusOK {
+		t.Fatalf("first = %d", rec.Code)
+	}
+	if !eventually(func() bool { b, err := os.ReadFile(filepath.Join(e.srv.Cfg.ImageDir, "frames", itoa(id)+".jpg")); return err == nil && string(b) == "JPEGDATA" }) {
+		t.Fatal("the frame was not stored")
+	}
+	e.srv.frames = frameCache{}                  // a restart: nothing in memory
+	e.srv.Cfg.Go2rtcURL = "http://127.0.0.1:1" // and go2rtc down
+	rec := e.do(http.MethodGet, path, "", nil)
+	if rec.Code != http.StatusOK || rec.Body.String() != "JPEGDATA" {
+		t.Errorf("after a restart = %d %q", rec.Code, rec.Body)
+	}
+}
+
 
 func TestCameraFrameOnlyForCamerasThisTVMaySee(t *testing.T) {
 	e, id, _, token := frameEnv(t)

@@ -12,11 +12,11 @@ val tvliveServers = prop("tvliveServers", "")
 
 android {
     namespace = "com.fernandoglatz.tvlive"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.fernandoglatz.tvlive"
-        minSdk = 22
+        minSdk = 23
         targetSdk = 35
         versionName = prop("tvliveVersionName", "0.0.0")
         versionCode = prop("tvliveVersionCode", "1").toInt()
@@ -58,5 +58,10 @@ android {
 }
 
 dependencies {
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
+    implementation("androidx.media3:media3-exoplayer-rtsp:1.11.2")
+    implementation("androidx.media3:media3-exoplayer-hls:1.11.2")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // Android's org.json is a stub in JVM tests
 }

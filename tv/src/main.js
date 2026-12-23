@@ -50,14 +50,28 @@
         root.TvLive.HtmlPlayer.create(doc.getElementById('direct'));
     // Movies and episodes: the direct player on the TVs; in the browser, the direct
     // <video> with the file through the server (an https page cannot load http files).
-    var file = web ? root.TvLive.HtmlPlayer.create(doc.getElementById('direct')) : av;
-    var engines = root.TvLive.Player.create(mse, av, file, { proxy: !!web });
+    // The platform's table (platform.engines) says what plays what. Android's native player
+    // (ExoPlayer under the page) exists only in an app new enough to have it; an older app
+    // plays live media with MSE and files in the <video>, as the table's fallbacks.
+    var policy = platform.engines || {};
+    var bridge = root.TvLiveAndroid;
+    var native = bridge && typeof bridge.player === 'function' && root.TvLive.NativePlayer ?
+        root.TvLive.NativePlayer.create(bridge, root) : null;
+    if (!native) {
+        policy = {};
+    }
+    var file = web ? root.TvLive.HtmlPlayer.create(doc.getElementById('direct')) : native && policy.file === 'native' ? native : av;
+    var engines = root.TvLive.Player.create(mse, av, file, { proxy: !!web, native: native, policy: policy });
     // The <video> sits above AVPlay's layer: show it only while MSE plays (cameras and
     // channels through go2rtc), hide it while AVPlay does; the direct <video> shows only
     // while it plays.
     function showEngine() {
         var e = engines.engine();
         var direct = platform.name === 'tizen' && !web ? 'kind-stream' : 'kind-direct';
+        if (e === 'native' || (e === 'file' && native && file === native)) {
+            doc.body.className = 'kind-native'; // the page is clear over the app's video layer
+            return;
+        }
         doc.body.className = e === 'mse' ? 'kind-camera' : e === 'av' || e === 'file' ? direct : '';
     }
     var player = {
@@ -138,6 +152,22 @@
         api.log(label + ' ' + line).then(null, function () { /* best effort */ });
     };
     av.onStarted = function () { engines.started(); if (app) { app.playerStarted(); } };
+    if (native) {
+        native.onStarted = function () { engines.started(); if (app) { app.playerStarted(); } };
+        native.onEnded = function () { if (app) { app.fileEnded(); } };
+        native.onTrace = mse.onTrace;
+        // Live failing natively before its first frame plays through MSE (the same go2rtc
+        // stream); anything else is the app's to tell.
+        native.onError = function (what) {
+            if (engines.fallback()) {
+                api.log(label + ' native player failed (' + what + '): plays through MSE', 'warn')
+                    .then(null, function () { /* best effort */ });
+                showEngine();
+            } else if (app) {
+                app.playerError(what);
+            }
+        };
+    }
 
     // While the search box has the on-screen keyboard, keys belong to it.
     var search = doc.getElementById('search-input');

@@ -23,8 +23,11 @@
     // a ~2 s hole now and then, and forgetting a hole after a few bursts let the next one
     // drain the buffer (a stutter).
     var GAP_MEMORY_MS = 120000;
-    var CATCHUP_S = 1.5;     // further behind than the lag by this: play faster
+    var CATCHUP_S = 1.5;     // a camera further behind than the lag by this: play faster...
     var CATCHUP_RATE = 1.1;
+    var CATCHUP_DONE_S = 0.25; // ... until this close to it (one switch each way per drift;
+    // one threshold both ways flipped the speed at every uneven piece of media: 34 changes a
+    // minute on a Samsung, 2026-12-23)
     var JUMP_S = 6;          // further behind than the lag by this (a long stall): jump
     // STALL_JUMPS jumps within STALL_MS: the picture does not move while media arrives (the
     // decoder stuck; CNN Brasil 4K, 2026-12-10: 168 jumps a minute): reported as an error,
@@ -216,12 +219,13 @@
             return { jumps: 0, rates: 0, waits: 0, seeks: 0 };
         }
 
-        // Live: stay about one burst behind the edge; far behind (a long stall), jump. Media
-        // arriving all the time (cameras) catches up a little behind by playing faster; a
-        // channel sent in blocks never changes speed or pauses on its own: older Samsungs
-        // answer each change by decoding again from the last keyframe (the picture runs back
-        // and forward, 2026-12-09). There a late block makes the picture wait once, and that
-        // wait is the reserve the next late block finds.
+        // Live: stay about one burst behind the edge; far behind (a long stall), jump. A
+        // camera (media arriving all the time) catches up a little behind by playing faster;
+        // a channel never changes speed or pauses on its own, whatever its rhythm: older
+        // Samsungs answer each change by decoding again from the last keyframe (the picture
+        // runs back and forward, 2026-12-09), and IPTV with a short reserve looked like a
+        // camera (2026-12-23). There a late block makes the picture wait once, and that wait
+        // is the reserve the next late block finds.
         function followLive(s, r) {
             var lag = liveLag(s);
             var behind = r.end - video.currentTime;
@@ -238,8 +242,12 @@
             if (s.bornAt === null) {
                 s.bornAt = now();
             }
-            var steady = lag <= STEADY_LAG_S && now() - s.bornAt >= RHYTHM_MS;
-            setRate(s, steady && behind > lag + CATCHUP_S ? CATCHUP_RATE : 1);
+            var steady = s.camera && lag <= STEADY_LAG_S && now() - s.bornAt >= RHYTHM_MS;
+            if (!steady || behind <= lag + CATCHUP_DONE_S) {
+                setRate(s, 1);
+            } else if (behind > lag + CATCHUP_S) {
+                setRate(s, CATCHUP_RATE);
+            } // in between: the speed it has (catching up, or not yet needing to)
         }
 
         // stallCheck(s): one more jump; too many of them in a row of STALL_MS is a stall
@@ -405,12 +413,14 @@
             try { video.load(); } catch (e) { /* ignore */ }
         }
 
-        function play(url) {
+        // play(url, opts): opts.camera: media arriving all the time, which may catch up by
+        // playing faster (a channel never changes speed).
+        function play(url, opts) {
             stop();
             var s = { stopped: false, started: false, queue: [], sb: null, mime: null, bytes: 0,
                 sample: { t: now(), bytes: 0, frames: 0 }, shifted: false, maxBack: MAX_BACK_S,
                 holding: false, purge: false, gaps: [], grewAt: null, lastEnd: null, origin: null,
-                trace: newTrace(), traceAt: null, bornAt: null, openedAt: now() };
+                trace: newTrace(), traceAt: null, bornAt: null, openedAt: now(), camera: !!(opts && opts.camera) };
             setRate(session, 1);
             session = s;
             video.muted = false; // cameras carry audio (AAC from go2rtc)
