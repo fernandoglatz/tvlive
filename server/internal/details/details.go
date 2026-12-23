@@ -245,7 +245,21 @@ func (f *Finder) ByTMDB(ctx context.Context, kind string, id int64) (vodinfo.Det
 	if err != nil {
 		return vodinfo.Details{}, err
 	}
-	return f.fromTitle(ctx, kind, t, "", ""), nil
+	d := f.fromTitle(ctx, kind, t, "", "")
+	d.Where = whereOf(t.Watch)
+	return d, nil
+}
+
+// whereOf is TMDB's services in the details' shape.
+func whereOf(w tmdb.Watch) *vodinfo.Where {
+	services := func(list []tmdb.Service) []vodinfo.Service {
+		out := make([]vodinfo.Service, 0, len(list))
+		for _, s := range list {
+			out = append(out, vodinfo.Service{Name: s.Name, Logo: s.Logo})
+		}
+		return out
+	}
+	return &vodinfo.Where{Link: w.Link, Stream: services(w.Stream), Free: services(w.Free), Rent: services(w.Rent), Buy: services(w.Buy)}
 }
 
 // Trending: the week's most talked-about titles on TMDB (ErrNotFound when TMDB is off).
@@ -270,6 +284,14 @@ func (f *Finder) OnService(ctx context.Context, provider int64, since time.Time)
 		return nil, tmdb.ErrNotFound
 	}
 	return f.TMDB.OnService(ctx, provider, since)
+}
+
+// SearchTitles: movies or series on TMDB by name (ErrNotFound when TMDB is off).
+func (f *Finder) SearchTitles(ctx context.Context, kind, query string) ([]tmdb.Listed, error) {
+	if !f.TMDBOn() {
+		return nil, tmdb.ErrNotFound
+	}
+	return f.TMDB.SearchTitles(ctx, kind, query)
 }
 
 // Providers: the streaming services in Brazil (ErrNotFound when TMDB is off).

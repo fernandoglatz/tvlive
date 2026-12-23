@@ -196,3 +196,33 @@ func TestConfigTrailers(t *testing.T) {
 		t.Error("a size that is not a number must be refused")
 	}
 }
+
+func TestConfigYTDLPProxyAndTrailerChannel(t *testing.T) {
+	t.Setenv("TVLIVE_DB", "/data/tvlive.db")
+	t.Setenv("TVLIVE_YTDLP_PROXY", "")
+	t.Setenv("TVLIVE_TRAILER_CHANNEL", "")
+	c, err := Load()
+	if err != nil || c.YTDLPProxy != "" || c.TrailerChannel != "@ingresso-com" {
+		t.Errorf("defaults = %q %q %v (no proxy, ingresso.com's channel)", c.YTDLPProxy, c.TrailerChannel, err)
+	}
+	t.Setenv("TVLIVE_YTDLP_PROXY", " socks5h://warp:1080 ")
+	t.Setenv("TVLIVE_TRAILER_CHANNEL", " @outro.canal ")
+	if c, err := Load(); err != nil || c.YTDLPProxy != "socks5h://warp:1080" || c.TrailerChannel != "@outro.canal" {
+		t.Errorf("values = %q %q %v", c.YTDLPProxy, c.TrailerChannel, err)
+	}
+	t.Setenv("TVLIVE_TRAILER_CHANNEL", "off")
+	if c, err := Load(); err != nil || c.TrailerChannel != "" {
+		t.Errorf("off = %q %v (TMDB's trailers only)", c.TrailerChannel, err)
+	}
+	t.Setenv("TVLIVE_TRAILER_CHANNEL", "ingresso com")
+	if _, err := Load(); err == nil {
+		t.Error("a channel that is not a handle must be refused")
+	}
+	t.Setenv("TVLIVE_TRAILER_CHANNEL", "")
+	for _, bad := range []string{"warp:1080", "ftp://warp:1080", "socks5h://"} {
+		t.Setenv("TVLIVE_YTDLP_PROXY", bad)
+		if _, err := Load(); err == nil {
+			t.Errorf("proxy %q must be refused", bad)
+		}
+	}
+}

@@ -467,6 +467,19 @@ test('tmdbDetails asks a title by its TMDB id with the name and year it was list
     assert.deepEqual(plain(await api.tmdbDetails('movie', 438631, 'Duna: Parte Dois', 2024)), { found: true, synopsis: 'x', play: null });
 });
 
+test('tmdbSearch asks the titles the playlist lacks for the typed name; posters go through tvlive; a failure rejects', async () => {
+    const seen = [];
+    const T = 'https://image.tmdb.org/t/p/';
+    const answer = { movies: [{ kind: 'movie', tmdbId: 693134, title: 'Duna: Parte Dois', year: 2024, poster: T + 'w185/d2.jpg', play: null }], series: [] };
+    const api = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/tmdb/search?q=duna%20p': [200, answer] }, seen), memoryStorage({ 'tvlive.token': 'tok' }));
+    const got = await api.tmdbSearch('duna p');
+    assert.equal(got.movies[0].poster, 'https://srv.test/api/tv/img/w185/d2.jpg?token=tok');
+    assert.equal(got.movies[0].title, 'Duna: Parte Dois');
+    assert.equal(seen[0].headers.Authorization, 'Bearer tok');
+    const down = Api.create('https://srv.test', fakeXhr({ 'GET /api/tv/tmdb/search?q=x': [502, { error: 'TMDB did not answer' }] }, []), memoryStorage({ 'tvlive.token': 't' }));
+    await assert.rejects(down.tmdbSearch('x'), (e) => e.code === 'server');
+});
+
 test('unlock posts the PIN and says how it went', async () => {
     const seen = [];
     const ok = Api.create('https://srv.test', fakeXhr({ 'POST /api/tv/unlock': [200, { ok: true }] }, seen), memoryStorage({ 'tvlive.token': 't' }));

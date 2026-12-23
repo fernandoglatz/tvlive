@@ -880,3 +880,27 @@ func nameOf(cat catalogJSON, id int64) string {
 	}
 	return ""
 }
+
+// 2026-12-21: Continuar assistindo showed "A Linha da Extinção" twice (its [L] and [4K]
+// copies were both watched): a film once, on the copy watched last, by its film name.
+func TestRecentListsAFilmOnceWhicheverCopiesWereWatched(t *testing.T) {
+	e, clock, sala, _, _, _, _ := clocked(t)
+	ids := e.oppenheimer()
+	watch := func(id int64) {
+		e.tvPost(sala, "/api/tv/tune", `{"vod":{"kind":"movie","id":`+itoa(id)+`}}`)
+		watchFor(e, clock, sala, 30*time.Second)
+	}
+	watch(ids["Oppenheimer [L]"])
+	watch(ids["Alien"])
+	watch(ids["Oppenheimer 4K [HDR]"])
+	tune(e, sala, 0, false)
+	var full []struct {
+		ID   int64
+		VOD  string
+		Name string
+	}
+	decodeJSON(t, e.tvGet(sala, "/api/tv/recent?full=1", nil), &full)
+	if len(full) != 2 || full[0].ID != ids["Oppenheimer 4K [HDR]"] || full[0].Name != "Oppenheimer" || full[1].Name != "Alien" {
+		t.Errorf("recent = %+v, want Oppenheimer once (the 4K, watched last; its film name), then Alien", full)
+	}
+}

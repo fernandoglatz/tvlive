@@ -15,6 +15,7 @@ import (
 	"fernandoglatz/tvlive/internal/config"
 	"fernandoglatz/tvlive/internal/logs"
 	"fernandoglatz/tvlive/internal/store"
+	"fernandoglatz/tvlive/internal/trailers"
 )
 
 func TestResetPasswordCommand(t *testing.T) {
@@ -117,5 +118,26 @@ func TestAlertsReachTheWebhookInOrderEvenWhileItFails(t *testing.T) {
 	defer mu.Unlock()
 	if len(order) != 2 || order[0] != "down" || order[1] != "up" {
 		t.Fatalf("order = %v", order)
+	}
+}
+
+func TestChannelTrailersFollowTheSettings(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg := config.Config{YTDLP: "yt-dlp", YTDLPProxy: "socks5h://warp:1080", TrailerChannel: "@ingresso-com"}
+	f, ok := channelTrailers(cfg, st, nil).(*trailers.Channel)
+	if !ok || f.Handle != "@ingresso-com" || f.Search != (trailers.YTDLP{Path: "yt-dlp", Proxy: "socks5h://warp:1080"}) {
+		t.Errorf("finder = %+v", f)
+	}
+	if c := trailerCache(cfg); c == nil || c.Fetcher != (trailers.YTDLP{Path: "yt-dlp", Proxy: "socks5h://warp:1080"}) {
+		t.Errorf("the trailer fetches go through the proxy too: %+v", c)
+	}
+	for _, off := range []config.Config{{YTDLP: "", TrailerChannel: "@ingresso-com"}, {YTDLP: "yt-dlp", TrailerChannel: ""}} {
+		if f := channelTrailers(off, st, nil); f != nil {
+			t.Errorf("%+v: finder %v, want none", off, f)
+		}
 	}
 }

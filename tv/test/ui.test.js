@@ -861,6 +861,23 @@ test('home first: the old list\'s panels are never visible; the search box still
     assert.match(css, /html\.home-first #search-input\s*\{[^}]*visibility:\s*visible/);
 });
 
+// 2026-12-21: the home (#shelf: full screen, opaque, after #list in the page) covered the
+// search box: what was typed never showed.
+test('home first: the search box is stacked over the home, under its bar', () => {
+    const rule = cssRule(uiCss(), 'html.home-first #search-input');
+    assert.match(rule, /position:\s*fixed/, 'out of the hidden list\'s column');
+    assert.match(rule, /z-index:\s*([3-9]|\d\d)/, 'over the home and its bar (z-index 2)');
+    const top = /top:\s*(\d+)px/.exec(rule);
+    assert.ok(top && Number(top[1]) >= 116, 'under the bar (40 + 76 px)');
+});
+
+test('home first on a phone: the search box fits the 1080 px wide screen', () => {
+    const rule = cssRule(uiCss(), 'html.portrait.home-first #search-input');
+    assert.match(rule, /left:\s*24px/);
+    assert.match(rule, /right:\s*24px/);
+    assert.match(rule, /width:\s*auto/, 'not the TV\'s 1100 px');
+});
+
 test('Atores: a compact home (no top area, the rows start under the bar)', () => {
     const doc = listDoc();
     const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
@@ -958,4 +975,17 @@ test('the web player\'s Back button: in the page, hidden at first, top left over
     assert.match(rule, /left:\s*24px/);
     assert.match(rule, /top:\s*24px/);
     assert.match(rule, /z-index:\s*9/);
+});
+
+test('the page of a title the playlist lacks says where to watch it under its details; none leaves no gap', () => {
+    const doc = listDoc();
+    const ui = W.TvLive.Ui.create(doc, setTimeout, clearTimeout, pt);
+    ui.showTitle({ name: 'Outro', meta: 'Drama', where: 'Onde assistir: Netflix', buttons: ['Voltar'] }, 0);
+    assert.equal(doc.nodes['title-where'].textContent, 'Onde assistir: Netflix');
+    ui.showTitle({ name: 'Duna', buttons: ['Assistir'] }, 0);
+    assert.equal(doc.nodes['title-where'].textContent, '', 'none left over from the page before');
+    assert.match(uiCss(), /#title-where:empty\s*\{\s*display:\s*none/);
+    const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'app.html'), 'utf8');
+    assert.ok(html.indexOf('id="title-meta"') < html.indexOf('id="title-where"') &&
+        html.indexOf('id="title-where"') < html.indexOf('id="title-synopsis"'), 'under the genre line, above the synopsis');
 });

@@ -41,14 +41,43 @@ type listedJSON struct {
 	BackdropPath  string  `json:"backdrop_path"`
 	Overview      string  `json:"overview"`
 	Popularity    float64 `json:"popularity"`
+	// GenreIDs: an empty list marks an event TMDB lists beside the films (a premiere's
+	// broadcast), not a title; nil (no field) is not known.
+	GenreIDs *[]int `json:"genre_ids"`
 }
 
 // list asks the first listPages pages of a TMDB list (kind "movie" | "series") in pt-BR,
-// each title once, in TMDB's order.
+// each title once, in TMDB's order, without the events listed as titles (no genres).
 func (c *Client) list(ctx context.Context, path, kind string, params url.Values) ([]Listed, error) {
+	return c.pages(ctx, path, kind, params, listPages)
+}
+
+// SearchTitles finds movies or series (kind "movie" | "series") by name in pt-BR: the first
+// page of TMDB's search, most relevant first, without adult titles, events (no genres) and
+// titles without a poster (obscure entries a TV card cannot show).
+func (c *Client) SearchTitles(ctx context.Context, kind, query string) ([]Listed, error) {
+	k, err := tmdbKind(kind)
+	if err != nil {
+		return nil, err
+	}
+	all, err := c.pages(ctx, "/search/"+k, kind, url.Values{"query": {query}, "include_adult": {"false"}}, 1)
+	if err != nil {
+		return nil, err
+	}
+	out := all[:0]
+	for _, l := range all {
+		if l.Poster != "" {
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
+// pages asks the first n pages of a TMDB list, as list tells.
+func (c *Client) pages(ctx context.Context, path, kind string, params url.Values, n int) ([]Listed, error) {
 	var out []Listed
 	seen := map[int64]bool{}
-	for page := 1; page <= listPages; page++ {
+	for page := 1; page <= n; page++ {
 		p := url.Values{"language": {"pt-BR"}, "page": {strconv.Itoa(page)}}
 		for k, v := range params {
 			p[k] = v
@@ -60,8 +89,8 @@ func (c *Client) list(ctx context.Context, path, kind string, params url.Values)
 			return nil, err
 		}
 		for _, r := range j.Results {
-			if seen[r.ID] {
-				continue
+			if seen[r.ID] || (r.GenreIDs != nil && len(*r.GenreIDs) == 0) {
+				continue // twice, or an event (2026-12-21: "Avengers: Doomsday World Premiere" trended with the film)
 			}
 			seen[r.ID] = true
 			l := Listed{Credit: Credit{Kind: kind, TMDBID: r.ID, Title: r.Title, Original: r.OriginalTitle,

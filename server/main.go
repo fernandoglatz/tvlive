@@ -96,20 +96,21 @@ func main() {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: web.NewRouter(&web.Server{
-			Store:     st,
-			Pairings:  &auth.Pairings{Store: st, Now: time.Now},
-			Accounts:  accounts,
-			Authz:     authz,
-			Refresher: refresher,
-			Cfg:       cfg,
-			EPG:       guide,
-			Logs:      book,
-			Alerts:    alerts,
-			VODInfo:   vodInfo(cfg),
-			Subtitles: subtitleFinder(cfg),
-			Intros:    &introdb.Client{HTTP: &http.Client{Timeout: 10 * time.Second}},
-			Trailers:  trailerCache(cfg),
-			Images:    &images.Cache{Dir: cfg.ImageDir, HTTP: &http.Client{Timeout: 15 * time.Second}},
+			Store:           st,
+			Pairings:        &auth.Pairings{Store: st, Now: time.Now},
+			Accounts:        accounts,
+			Authz:           authz,
+			Refresher:       refresher,
+			Cfg:             cfg,
+			EPG:             guide,
+			Logs:            book,
+			Alerts:          alerts,
+			VODInfo:         vodInfo(cfg),
+			Subtitles:       subtitleFinder(cfg),
+			Intros:          &introdb.Client{HTTP: &http.Client{Timeout: 10 * time.Second}},
+			Trailers:        trailerCache(cfg),
+			ChannelTrailers: channelTrailers(cfg, st, func(msg string) { book.Add(logs.Warn, "", msg) }),
+			Images:          &images.Cache{Dir: cfg.ImageDir, HTTP: &http.Client{Timeout: 15 * time.Second}},
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -227,5 +228,16 @@ func trailerCache(cfg config.Config) *trailers.Cache {
 	if cfg.YTDLP == "" {
 		return nil
 	}
-	return &trailers.Cache{Dir: cfg.TrailerDir, MaxBytes: int64(cfg.TrailerMaxMB) << 20, Fetcher: trailers.YTDLP{Path: cfg.YTDLP}}
+	return &trailers.Cache{Dir: cfg.TrailerDir, MaxBytes: int64(cfg.TrailerMaxMB) << 20,
+		Fetcher: trailers.YTDLP{Path: cfg.YTDLP, Proxy: cfg.YTDLPProxy}}
+}
+
+// channelTrailers finds the trailer channel's trailers of movies with yt-dlp (nil when
+// TVLIVE_YTDLP or TVLIVE_TRAILER_CHANNEL is off).
+func channelTrailers(cfg config.Config, st *store.Store, log func(string)) web.ChannelTrailerFinder {
+	if cfg.YTDLP == "" || cfg.TrailerChannel == "" {
+		return nil
+	}
+	return &trailers.Channel{Handle: cfg.TrailerChannel, Search: trailers.YTDLP{Path: cfg.YTDLP, Proxy: cfg.YTDLPProxy},
+		Store: st, Log: log}
 }

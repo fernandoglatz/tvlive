@@ -240,4 +240,12 @@ var migrations = []string{
 	// 23: a playlist whose channels the TVs see grouped by what they are (Esportes,
 	// Abertos, Notícias…) instead of its own groups.
 	`ALTER TABLE sources ADD COLUMN smart_groups INTEGER NOT NULL DEFAULT 0;`,
+	// 24: the trailers a YouTube channel (@ingresso-com) had for a movie, kept so it is
+	// searched once in a while: key is channel|name words|year, keys its video ids
+	// (comma-separated, best first; "" when it had none).
+	`CREATE TABLE channel_trailers (
+		key        TEXT    PRIMARY KEY,
+		keys       TEXT    NOT NULL,
+		checked_at INTEGER NOT NULL
+	);`,
 }

@@ -75,6 +75,40 @@
         return rows;
     }
 
+    // kindRows(data, kind, t): a tab's own Continuar assistindo and Favoritos (2026-12-21),
+    // from Início's data (recent, channel, favorites) but of the tab's kind only: kind.vod
+    // ('movie' | 'series') for Filmes and Séries, else kind.keep(channel) for Canais and
+    // Rádios. Empty rows left out.
+    function kindRows(data, kind, t) {
+        var rows = [];
+        var add = function (id, name, items) {
+            if (items.length) {
+                rows.push({ id: id, name: name, items: items });
+            }
+        };
+        var cont = [];
+        var recent = data.recent || [];
+        for (var i = 0; i < recent.length; i++) {
+            var e = typeof recent[i] === 'object' ? recent[i] : { id: recent[i] };
+            if (e.vod === 'movie' || e.vod === 'series') {
+                if (kind.vod === e.vod) {
+                    cont.push(titleCard(e.vod, e));
+                }
+                continue;
+            }
+            var ch = !kind.vod && data.channel ? data.channel(e.id) : null;
+            if (ch && kind.keep && kind.keep(ch)) {
+                cont.push(channelCard(ch));
+            }
+        }
+        add('continue', t('home.continue'), cont);
+        var fav = data.favorites || {};
+        var favs = kind.vod ? ((kind.vod === 'movie' ? fav.movies : fav.series) || []).map(function (x) { return titleCard(kind.vod, x); }) :
+            (fav.channels || []).filter(function (c) { return !!(kind.keep && kind.keep(c)); }).map(channelCard);
+        add('favorites', t('home.favorites'), favs);
+        return rows;
+    }
+
     // listRows(rows, shape, name): a tab's rows from the list's own rows (channels, titles,
     // actors, other TVs: [{id, name, group, …}]), grouped by their group in the list's order
     // (a group coming back later is a row of its own); name: one row for a list without groups.
@@ -258,5 +292,5 @@
         };
     }
 
-    root.TvLive.Home = { holdKeys: holdKeys, TABS: TABS, BUILT: BUILT, homeRows: homeRows, listRows: listRows, move: move, current: current, view: view };
+    root.TvLive.Home = { holdKeys: holdKeys, TABS: TABS, BUILT: BUILT, homeRows: homeRows, kindRows: kindRows, listRows: listRows, move: move, current: current, view: view };
 })(typeof window !== 'undefined' ? window : this);

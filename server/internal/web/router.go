@@ -71,6 +71,9 @@ type Server struct {
 	// Trailers keeps YouTube trailers as MP4s for the TVs whose browsers cannot embed
 	// YouTube's player (nil: none).
 	Trailers *trailers.Cache
+	// ChannelTrailers finds a YouTube channel's trailers of a movie, put before TMDB's
+	// (nil: TMDB's only).
+	ChannelTrailers ChannelTrailerFinder
 	// Images keeps TMDB's pictures for the TVs that cannot fetch them (nil: none).
 	Images *images.Cache
 	// VODInfo looks up movie and series details on the content guide (nil: none).
@@ -166,6 +169,7 @@ func NewRouter(s *Server) *gin.Engine {
 	tv.GET("/collection", s.tvCollection)
 	tv.GET("/trending", s.tvTrending)
 	tv.GET("/tmdb/details", s.tvTMDBDetails)
+	tv.GET("/tmdb/search", s.tvTMDBSearch)
 	tv.POST("/unlock", s.tvUnlock)
 	tv.GET("/trailer/:file", s.tvTrailer)
 	tv.GET("/trailer-ready/:key", s.tvTrailerReady)

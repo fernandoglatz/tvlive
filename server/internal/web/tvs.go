@@ -441,6 +441,11 @@ func (s *Server) tvRecentFull(c *gin.Context, tv store.TV, ids []int64, byID map
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	keyOf, _, err := s.films() // a film once, whichever of its copies were watched (2026-12-21)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
 	out := []recentJSON{}
 	seen := map[string]bool{}
 	for _, id := range ids {
@@ -468,8 +473,12 @@ func (s *Server) tvRecentFull(c *gin.Context, tv store.TV, ids []int64, byID map
 			entry = recentJSON{ID: t.ID, VOD: "series", Name: t.Name, Logo: t.Logo, Progress: fraction(series[t.ID])}
 		} else if t, err := s.Store.VODTitle(it.ID); err == nil {
 			entry.Logo = t.Logo
+			entry.Name = filmName(t.Name)
 		}
 		ref := entry.VOD + itoa(entry.ID)
+		if k, ok := keyOf[entry.ID]; ok && entry.VOD == "movie" {
+			ref = "film " + k // the copy watched last stands for its film
+		}
 		if !seen[ref] {
 			seen[ref] = true
 			out = append(out, entry)

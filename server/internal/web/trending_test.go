@@ -117,6 +117,10 @@ func (f *trendingInfo) ByTMDB(ctx context.Context, kind string, id int64) (vodin
 	return d, nil
 }
 
+func (f *trendingInfo) SearchTitles(ctx context.Context, kind, query string) ([]tmdb.Listed, error) {
+	return f.answer(ctx, "search "+kind+" "+query)
+}
+
 func listed(kind string, id int64, title string, year int) tmdb.Listed {
 	return tmdb.Listed{Credit: tmdb.Credit{Kind: kind, TMDBID: id, Title: title, Original: title, Year: year,
 		Poster: "http://img/" + itoa(id) + ".jpg"}, Overview: "Sobre " + title, Released: itoa(int64(year)) + "-01-01",

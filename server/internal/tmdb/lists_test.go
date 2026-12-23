@@ -39,12 +39,21 @@ func (f *listsTMDB) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/trending/tv/week":
 		w.Write([]byte(`{"results":[{"id":70523,"name":"Dark","original_name":"Dark","first_air_date":"2017-12-01","popularity":10}]}`))
 	case "/movie/now_playing":
-		w.Write([]byte(`{"results":[{"id":9,"title":"Cinema","original_title":"Cinema","release_date":"2026-12-01","popularity":5}]}`))
+		w.Write([]byte(`{"results":[{"id":9,"title":"Cinema","original_title":"Cinema","release_date":"2026-12-01","popularity":5,"genre_ids":[28]}]}`))
+	case "/trending/movie/day": // a week's list with an event entry (2026-12-21: the premiere's broadcast)
+		w.Write([]byte(`{"results":[{"id":1003596,"title":"Vingadores: Doutor Destino","original_title":"Avengers: Doomsday","release_date":"2026-12-15","popularity":1800,"genre_ids":[878,28,12]},
+			{"id":1870711,"title":"Avengers: Doomsday World Premiere","original_title":"Avengers: Doomsday World Premiere","release_date":"2026-12-14","popularity":35,"genre_ids":[]}]}`))
 	case "/discover/movie":
 		w.Write([]byte(`{"results":[{"id":20,"title":"Filme A","release_date":"2026-10-01","popularity":20},
 			{"id":21,"title":"Filme B","release_date":"2026-09-01","popularity":5}]}`))
 	case "/discover/tv":
 		w.Write([]byte(`{"results":[{"id":30,"name":"Série A","first_air_date":"2026-08-01","popularity":10}]}`))
+	case "/search/movie":
+		w.Write([]byte(`{"results":[{"id":1003596,"title":"Vingadores: Doutor Destino","original_title":"Avengers: Doomsday","release_date":"2026-12-15","poster_path":"/vd.jpg","backdrop_path":"/bvd.jpg","overview":"Os Vingadores…","popularity":1800,"genre_ids":[878]},
+			{"id":1870711,"title":"Avengers: Doomsday World Premiere","release_date":"2026-12-14","popularity":35,"genre_ids":[]},
+			{"id":5,"title":"Vingadores Sem Capa","release_date":"","poster_path":null,"popularity":1,"genre_ids":[18]}]}`))
+	case "/search/tv":
+		w.Write([]byte(`{"results":[{"id":70523,"name":"Dark","original_name":"Dark","first_air_date":"2017-12-01","poster_path":"/d.jpg","popularity":10,"genre_ids":[18]}]}`))
 	case "/watch/providers/movie":
 		w.Write([]byte(`{"results":[
 			{"provider_id":119,"provider_name":"Amazon Prime Video","logo_path":"/p.jpg","display_priorities":{"BR":3,"US":1}},
@@ -190,5 +199,62 @@ func TestListedKeepsTheReleaseDate(t *testing.T) {
 	}
 	if dates[1] != "2026-11-01" || dates[2] != "2025-01-01" {
 		t.Errorf("release dates = %v", dates)
+	}
+}
+
+// TMDB lists events beside the films (2026-12-21: "Avengers: Doomsday World Premiere", the
+// premiere's broadcast, trended with the film): they come without genres, and no playlist
+// has them, so they are left out. A title without the field at all is kept.
+func TestListsLeaveOutTitlesWithoutGenres(t *testing.T) {
+	c, _ := newListsClient(t)
+	got, err := c.list(context.Background(), "/trending/movie/day", "movie", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].TMDBID != 1003596 {
+		t.Errorf("got %+v, want the film only", got)
+	}
+	cinema, err := c.NowPlaying(context.Background())
+	if err != nil || len(cinema) != 1 {
+		t.Errorf("a film with genres stays: %+v %v", cinema, err)
+	}
+	trending, err := c.Trending(context.Background(), "movie")
+	if err != nil || len(trending) != 3 {
+		t.Errorf("titles without the genres field stay: %d %v", len(trending), err)
+	}
+}
+
+func TestSearchTitlesAsksOnePageWithoutAdultTitles(t *testing.T) {
+	c, f := newListsClient(t)
+	got, err := c.SearchTitles(context.Background(), "movie", "vingadores")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.queries) != 1 || f.paths[0] != "/search/movie" {
+		t.Fatalf("asked %v, want one page of /search/movie", f.paths)
+	}
+	q := f.queries[0]
+	if q.Get("query") != "vingadores" || q.Get("include_adult") != "false" || q.Get("language") != "pt-BR" || q.Get("page") != "1" {
+		t.Errorf("query = %v", q)
+	}
+	// the event (no genres) and the title without a poster are left out
+	if len(got) != 1 || got[0].TMDBID != 1003596 || got[0].Kind != "movie" || got[0].Title != "Vingadores: Doutor Destino" ||
+		got[0].Year != 2026 || got[0].Poster != "https://img/w185/vd.jpg" || got[0].Card != "https://img/w300/bvd.jpg" {
+		t.Errorf("got %+v", got)
+	}
+	tv, err := c.SearchTitles(context.Background(), "series", "dark")
+	if err != nil || len(tv) != 1 || tv[0].Kind != "series" || tv[0].Title != "Dark" || tv[0].Year != 2017 || f.paths[1] != "/search/tv" {
+		t.Errorf("series = %+v %v (%v)", tv, err, f.paths)
+	}
+	if _, err := c.SearchTitles(context.Background(), "episode", "x"); err == nil {
+		t.Error("an unknown kind must fail")
+	}
+}
+
+func TestSearchTitlesError(t *testing.T) {
+	c, f := newListsClient(t)
+	f.fail = true
+	if _, err := c.SearchTitles(context.Background(), "movie", "x"); err == nil || strings.Contains(err.Error(), "k3y-secret") {
+		t.Errorf("err = %v", err)
 	}
 }

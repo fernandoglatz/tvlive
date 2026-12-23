@@ -13,13 +13,15 @@ import (
 // fakeTMDB answers like api.themoviedb.org/3 for the paths the client uses; it checks the
 // key (v3 "api_key" or v4 Bearer) and records each request.
 type fakeTMDB struct {
-	key  string
-	seen []string
+	key      string
+	seen     []string
+	appended []string // each request's append_to_response
 }
 
 func (f *fakeTMDB) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f.seen = append(f.seen, r.URL.Path+"?"+q.Get("language"))
+	f.appended = append(f.appended, q.Get("append_to_response"))
 	if q.Get("api_key") != f.key && r.Header.Get("Authorization") != "Bearer "+f.key {
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"status_code":7,"status_message":"Invalid API key"}`))
@@ -42,7 +44,18 @@ func (f *fakeTMDB) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				{"site":"Vimeo","type":"Trailer","key":"vimeo","iso_639_1":"pt","official":true},
 				{"site":"YouTube","type":"Teaser","key":"ptTeaser001","iso_639_1":"pt","official":true},
 				{"site":"YouTube","type":"Trailer","key":"ptFanMade01","iso_639_1":"pt","official":false},
-				{"site":"YouTube","type":"Trailer","key":"ptTrailer01","iso_639_1":"pt","official":true}]}}`))
+				{"site":"YouTube","type":"Trailer","key":"ptTrailer01","iso_639_1":"pt","official":true}]},
+			"watch/providers":{"results":{
+				"US":{"link":"https://www.themoviedb.org/movie/438631/watch?locale=US","flatrate":[{"provider_id":15,"provider_name":"Hulu","logo_path":"/h.jpg","display_priority":1}]},
+				"BR":{"link":"https://www.themoviedb.org/movie/438631/watch?locale=BR",
+					"flatrate":[{"provider_id":1899,"provider_name":"HBO Max","logo_path":"/m.jpg","display_priority":7},
+						{"provider_id":8,"provider_name":"Netflix","logo_path":"/n.jpg","display_priority":0},
+						{"provider_id":1796,"provider_name":"Netflix Standard with Ads","logo_path":"/na.jpg","display_priority":1}],
+					"ads":[{"provider_id":300,"provider_name":"Pluto TV","logo_path":"/pl.jpg","display_priority":2},
+						{"provider_id":8,"provider_name":"Netflix","logo_path":"/n.jpg","display_priority":0}],
+					"rent":[{"provider_id":2,"provider_name":"Apple TV","logo_path":"/a.jpg","display_priority":4},
+						{"provider_id":3,"provider_name":"Google Play Movies","logo_path":"/g.jpg","display_priority":3}],
+					"buy":[{"provider_id":2,"provider_name":"Apple TV","logo_path":"/a.jpg","display_priority":4}]}}}}`))
 	case "/tv/70523":
 		w.Write([]byte(`{"id":70523,"name":"Dark","original_name":"Dark","overview":"Na cidade de Winden…","genres":[{"name":"Drama"}],
 			"first_air_date":"2017-12-01","last_air_date":"2020-06-27","episode_run_time":[53],"poster_path":"/d.jpg","backdrop_path":null,"vote_average":8.4,
@@ -348,5 +361,58 @@ func TestMovieKnowsItsCollectionAndTheCollectionItsFilms(t *testing.T) {
 	}
 	if _, err := c.Collection(context.Background(), 1); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown = %v", err)
+	}
+}
+
+func TestMovieSaysWhereToWatchItInBrazil(t *testing.T) {
+	c, f := newClient(t, "k3y-secret")
+	m, err := c.Movie(context.Background(), 438631, "pt-BR")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.appended[0] != "credits,videos,watch/providers" {
+		t.Errorf("append_to_response = %q: the services come in the same request", f.appended[0])
+	}
+	w := m.Watch
+	if w.Link != "https://www.themoviedb.org/movie/438631/watch?locale=BR" {
+		t.Errorf("link = %q, want Brazil's", w.Link)
+	}
+	names := func(list []Service) string {
+		var out []string
+		for _, s := range list {
+			out = append(out, s.Name)
+		}
+		return strings.Join(out, ",")
+	}
+	// TMDB's order; the plan with ads is the same service; a service by subscription is
+	// not listed again as free.
+	if got := names(w.Stream); got != "Netflix,HBO Max" {
+		t.Errorf("stream = %q", got)
+	}
+	if got := names(w.Free); got != "Pluto TV" {
+		t.Errorf("free = %q", got)
+	}
+	if got := names(w.Rent); got != "Google Play Movies,Apple TV" {
+		t.Errorf("rent = %q", got)
+	}
+	if got := names(w.Buy); got != "Apple TV" {
+		t.Errorf("buy = %q", got)
+	}
+	if w.Stream[0] != (Service{ID: 8, Name: "Netflix", Logo: "https://image.tmdb.org/t/p/w185/n.jpg"}) {
+		t.Errorf("netflix = %+v", w.Stream[0])
+	}
+}
+
+func TestSeriesWithoutServicesInBrazilSaysNone(t *testing.T) {
+	c, f := newClient(t, "k3y-secret")
+	s, err := c.TV(context.Background(), 70523, "pt-BR")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.appended[0] != "credits,videos,watch/providers" {
+		t.Errorf("append_to_response = %q", f.appended[0])
+	}
+	if s.Watch.Link != "" || len(s.Watch.Stream)+len(s.Watch.Free)+len(s.Watch.Rent)+len(s.Watch.Buy) != 0 {
+		t.Errorf("watch = %+v, want none", s.Watch)
 	}
 }

@@ -20,6 +20,7 @@ import (
 
 	"fernandoglatz/tvlive/internal/auth"
 	"fernandoglatz/tvlive/internal/channels"
+	"fernandoglatz/tvlive/internal/details"
 	"fernandoglatz/tvlive/internal/films"
 	"fernandoglatz/tvlive/internal/logs"
 	"fernandoglatz/tvlive/internal/presence"
@@ -437,6 +438,10 @@ func (s *Server) tvVODDetails(c *gin.Context) {
 		}
 		d["found"] = data != ""
 		vodinfo.RepairMap(d) // the guide lost the accents of some titles: kept as it came, served repaired
+		if kind == "movie" {
+			name, year := details.CleanName(t.Name)
+			s.withChannelTrailers(c.Request.Context(), kind, d, name, year)
+		}
 		c.JSON(http.StatusOK, d)
 	}
 	data, err := s.titleDetails(c.Request.Context(), kind, t, true)

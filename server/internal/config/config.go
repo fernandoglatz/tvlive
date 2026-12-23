@@ -5,11 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+// handleRe: a YouTube channel handle ("@ingresso-com").
+var handleRe = regexp.MustCompile(`^@[A-Za-z0-9._-]{1,100}$`)
 
 // Admin sign-in modes (TVLIVE_AUTH).
 const (
@@ -83,6 +88,12 @@ type Config struct {
 	YTDLP        string
 	TrailerDir   string
 	TrailerMaxMB int
+	// YTDLPProxy (TVLIVE_YTDLP_PROXY, e.g. "socks5h://warp:1080"; none by default): where
+	// yt-dlp goes out, when YouTube refuses the home address as a bot.
+	YTDLPProxy string
+	// TrailerChannel (TVLIVE_TRAILER_CHANNEL, default "@ingresso-com"; "off": none): a
+	// YouTube channel whose trailers of a movie go before TMDB's.
+	TrailerChannel string
 	// ImageDir (TVLIVE_IMAGE_DIR, default "images" beside the database) keeps TMDB's
 	// pictures for the TVs (fetched once, a few tens of MB at most).
 	ImageDir string
@@ -145,6 +156,23 @@ func Load() (Config, error) {
 			return c, fmt.Errorf("TVLIVE_TRAILER_MAX_MB: want a number of megabytes, got %q", v)
 		}
 		c.TrailerMaxMB = n
+	}
+	c.YTDLPProxy = strings.TrimSpace(os.Getenv("TVLIVE_YTDLP_PROXY"))
+	if c.YTDLPProxy != "" {
+		u, err := url.Parse(c.YTDLPProxy)
+		if err != nil || u.Host == "" || (u.Scheme != "socks5" && u.Scheme != "socks5h" && u.Scheme != "http" && u.Scheme != "https") {
+			return c, fmt.Errorf("TVLIVE_YTDLP_PROXY: want socks5h://host:port or http://host:port, got %q", c.YTDLPProxy)
+		}
+	}
+	switch c.TrailerChannel = strings.TrimSpace(os.Getenv("TVLIVE_TRAILER_CHANNEL")); c.TrailerChannel {
+	case "":
+		c.TrailerChannel = "@ingresso-com"
+	case "off":
+		c.TrailerChannel = ""
+	default:
+		if !handleRe.MatchString(c.TrailerChannel) {
+			return c, fmt.Errorf("TVLIVE_TRAILER_CHANNEL: want a channel handle (@name) or off, got %q", c.TrailerChannel)
+		}
 	}
 	if c.Auth == "" {
 		c.Auth = AuthLocal

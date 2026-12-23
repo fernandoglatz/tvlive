@@ -76,6 +76,27 @@ type Details struct {
 	// Episodes: a series' episodes the guide lists with a running time ("S01E01" →
 	// "00:37:00").
 	Episodes map[string]string `json:"episodes,omitempty"`
+	// Where: where it can be watched in Brazil, for a title found by its TMDB id (one the
+	// playlist may lack); nil for the playlist's own titles, whose details are kept and
+	// would go stale.
+	Where *Where `json:"where,omitempty"`
+}
+
+// Where is where a title can be watched in Brazil (TMDB's data, from JustWatch): by
+// subscription, free (also with ads), to rent, to buy; each list in TMDB's order, empty
+// when none (all empty: on no service).
+type Where struct {
+	Link   string    `json:"link,omitempty"`
+	Stream []Service `json:"stream"`
+	Free   []Service `json:"free"`
+	Rent   []Service `json:"rent"`
+	Buy    []Service `json:"buy"`
+}
+
+// Service is a streaming service or store, with its logo's address ("" when none).
+type Service struct {
+	Name string `json:"name"`
+	Logo string `json:"logo,omitempty"`
 }
 
 // Client asks the guide, one lookup at a time.

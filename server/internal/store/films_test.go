@@ -86,3 +86,42 @@ func TestMovieTMDBIDsSkipDetailsThatAreNotJSON(t *testing.T) {
 		t.Errorf("MovieTMDBIDs = %v, %v; want none and no error", got, err)
 	}
 }
+
+func TestMovieDatesGiveTheUploadAndTheReleaseYear(t *testing.T) {
+	s := openTemp(t)
+	src := mustSource(t, s, "m3u")
+	if err := s.UpsertVOD(src.ID, []VODEntry{
+		{Kind: "movie", Key: "m1", Name: "Godzilla II", Group: "G", URL: "http://h/movie/u/p/63449.mp4"},
+		{Kind: "movie", Key: "m2", Name: "Godzilla II [4K]", Group: "G", URL: "http://h/movie/u/p/2278.mp4"},
+		{Kind: "movie", Key: "m3", Name: "Duna", Group: "G", URL: "http://h/movie/u/p/1.mp4"},
+		{Kind: "movie", Key: "m4", Name: "Nada", Group: "G", URL: "http://h/movie/u/p/2.mp4"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetProviderDates(src.ID, ProviderDates{Movies: map[string]int64{"63449": 1617454492, "2278": 1588959681}}); err != nil {
+		t.Fatal(err)
+	}
+	ids := movieIDs(t, s)
+	if err := s.SetVODDetails(ids["m1"], true, `{"found":true,"tmdbId":373571,"released":"29/05/2019"}`, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetVODDetails(ids["m3"], true, `{"found":true,"released":"21 de Outubro de 2021"}`, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.MovieDates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := got[ids["m1"]]; d.Added != 1617454492 || d.Released != 2019 {
+		t.Errorf("Godzilla II = %+v", d)
+	}
+	if d := got[ids["m2"]]; d.Added != 1588959681 || d.Released != 0 {
+		t.Errorf("its 4K (no details) = %+v", d)
+	}
+	if d := got[ids["m3"]]; d.Released != 2021 {
+		t.Errorf("the guide's long date = %+v", d)
+	}
+	if _, ok := got[ids["m4"]]; ok {
+		t.Error("nothing known: left out")
+	}
+}

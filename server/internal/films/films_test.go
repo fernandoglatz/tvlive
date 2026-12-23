@@ -2,6 +2,7 @@ package films
 
 import (
 	"testing"
+	"time"
 
 	"fernandoglatz/tvlive/internal/store"
 )
@@ -58,7 +59,7 @@ func TestGroupRanksFourKDubbedFirstAndNeverMergesAKnownIDWithANameOnly(t *testin
 		movie(6, "Duna 4K"),  // not known: stays apart from 5
 		movie(7, "Duna [L]"), // not known: with 6
 	}
-	keyOf, copies := Group(titles, map[int64]int64{5: 841})
+	keyOf, copies := Group(titles, map[int64]int64{5: 841}, nil)
 	if keyOf[1] != keyOf[2] || keyOf[2] != keyOf[3] || keyOf[3] != keyOf[4] {
 		t.Fatalf("Oppenheimer's copies = %v", keyOf)
 	}
@@ -85,7 +86,7 @@ func TestGroupByNameOnlyWhenItLooksLikeOneFilm(t *testing.T) {
 		movie(11, "ది ప్యారడైజ్ 4K [DV][HDR]"), movie(12, "פינק ליידי"),
 		movie(13, "Pinóquio"), movie(14, "Pinóquio"), movie(15, "Pinóquio"), movie(16, "Pinóquio 4K"),
 	}
-	keyOf, _ := Group(titles, map[int64]int64{13: 0, 14: 0})
+	keyOf, _ := Group(titles, map[int64]int64{13: 0, 14: 0}, nil)
 	for _, ids := range [][2]int64{{1, 2}, {1, 4}, {13, 14}, {11, 12}} {
 		if keyOf[ids[0]] == keyOf[ids[1]] {
 			t.Errorf("titles %d and %d merged (%q): not one film for sure", ids[0], ids[1], keyOf[ids[0]])
@@ -97,7 +98,7 @@ func TestGroupByNameOnlyWhenItLooksLikeOneFilm(t *testing.T) {
 		}
 	}
 	tmdb := map[int64]int64{1: 9552, 2: 9552, 3: 9552, 4: 9552}
-	if keyOf, _ = Group(titles, tmdb); keyOf[1] != keyOf[4] || keyOf[2] != keyOf[3] {
+	if keyOf, _ = Group(titles, tmdb, nil); keyOf[1] != keyOf[4] || keyOf[2] != keyOf[3] {
 		t.Errorf("with one TMDB id they are one film: %q %q", keyOf[1], keyOf[4])
 	}
 }
@@ -113,7 +114,7 @@ func TestGroupMergesUnevenCopiesAndPutsTheNewestUploadFirst(t *testing.T) {
 		keyed(4, "Cara-de-Barro 4K", "449871"),
 		keyed(5, "Turbo", "1200"), keyed(6, "Turbo", "380001"), keyed(7, "Turbo [L]", "380000"),
 	}
-	keyOf, copies := Group(titles, nil)
+	keyOf, copies := Group(titles, nil, nil)
 	for _, id := range []int64{2, 3, 4} {
 		if keyOf[id] != keyOf[1] {
 			t.Errorf("Cara-de-Barro copy %d apart: %q vs %q", id, keyOf[id], keyOf[1])
@@ -183,7 +184,7 @@ func TestGroupLendsAKnownTMDBIDToItsNameSiblings(t *testing.T) {
 		keyed(3, "A Hora do Espanto", "1200"), keyed(4, "A Hora do Espanto", "415377"), keyed(5, "A Hora do Espanto [L]", "415376"),
 		keyed(6, "Duna", "2000"), keyed(7, "Duna 4K", "440001"), keyed(8, "Duna [L]", "440000"), // the 1984 film known; the 2021 one not
 	}
-	keyOf, copies := Group(titles, map[int64]int64{1: 1197662, 3: 11797, 4: 36648, 6: 841})
+	keyOf, copies := Group(titles, map[int64]int64{1: 1197662, 3: 11797, 4: 36648, 6: 841}, nil)
 	if keyOf[1] != "t:1197662" || keyOf[2] != keyOf[1] {
 		t.Errorf("Um Natal Diferente keys = %q %q, want both t:1197662", keyOf[1], keyOf[2])
 	}
@@ -204,8 +205,79 @@ func TestGroupLendsAKnownTMDBIDToItsNameSiblings(t *testing.T) {
 // Names with nothing left to compare (other scripts) never lend each other an id.
 func TestGroupNeverLendsBetweenNamesWithNothingToCompare(t *testing.T) {
 	keyed := func(id int64, name, key string) store.VODTitle { m := movie(id, name); m.Key = key; return m }
-	keyOf, _ := Group([]store.VODTitle{keyed(1, "ది ప్యారడైజ్", "500"), keyed(2, "פינק ליידי", "501")}, map[int64]int64{1: 77})
+	keyOf, _ := Group([]store.VODTitle{keyed(1, "ది ప్యారడైజ్", "500"), keyed(2, "פינק ליידי", "501")}, map[int64]int64{1: 77}, nil)
 	if keyOf[2] == keyOf[1] {
 		t.Errorf("two other-script titles merged: %q", keyOf[1])
+	}
+}
+
+// 2026-12-21 (Buscar showed "Godzilla II: Rei Dos Monstros" twice): the plain copy's details
+// gave it a TMDB id; its [4K] and [L] copies, uploaded a year before it, kept a film of
+// their own. A copy borrows the only id its name has when it was uploaded around that
+// film's release (a year before to five after); a film decades older never lends.
+func TestGroupLendsTheNamesOnlyIDToCopiesUploadedAroundItsRelease(t *testing.T) {
+	keyed := func(id int64, name, key string) store.VODTitle { m := movie(id, name); m.Key = key; return m }
+	year := func(y int) int64 { return time.Date(y, 5, 8, 12, 0, 0, 0, time.UTC).Unix() }
+	titles := []store.VODTitle{
+		keyed(1, "Godzilla II: Rei Dos Monstros", "63449"), keyed(2, "Godzilla II: Rei Dos Monstros [4K]", "2278"),
+		keyed(3, "Godzilla II: Rei dos Monstros [L]", "3237"),
+		keyed(4, "Duna", "2000"), keyed(5, "Duna 4K", "440001"), keyed(6, "Duna [L]", "440000"),
+	}
+	dates := map[int64]store.MovieDate{
+		1: {Added: year(2021), Released: 2019}, 2: {Added: year(2020)}, 3: {Added: year(2020)},
+		4: {Added: year(2019), Released: 1984}, 5: {Added: year(2021)}, 6: {Added: year(2021)},
+	}
+	keyOf, copies := Group(titles, map[int64]int64{1: 479455, 4: 841}, dates)
+	if keyOf[2] != "t:479455" || keyOf[3] != "t:479455" || len(copies["t:479455"]) != 3 {
+		t.Errorf("Godzilla II keys = %q %q %q, want one film", keyOf[1], keyOf[2], keyOf[3])
+	}
+	if keyOf[5] == keyOf[4] || keyOf[6] == keyOf[4] {
+		t.Errorf("Duna: the 1984 film lent its id to copies uploaded in 2021: %q %q", keyOf[5], keyOf[6])
+	}
+	// Without the dates (not known yet): as before, never.
+	if keyOf, _ = Group(titles, map[int64]int64{1: 479455}, nil); keyOf[2] == keyOf[1] {
+		t.Error("lent without knowing when it was uploaded")
+	}
+	// Two ids for the name (remakes known): only the copies uploaded with one borrow.
+	two := []store.VODTitle{keyed(1, "A Hora do Espanto", "1200"), keyed(2, "A Hora do Espanto", "415377"), keyed(3, "A Hora do Espanto [L]", "9000")}
+	twoDates := map[int64]store.MovieDate{1: {Added: year(2012), Released: 1985}, 2: {Added: year(2012), Released: 2011}, 3: {Added: year(2012)}}
+	if keyOf, _ = Group(two, map[int64]int64{1: 11797, 2: 36648}, twoDates); keyOf[3] == keyOf[1] || keyOf[3] == keyOf[2] {
+		t.Errorf("a name with two known films: the [L] copy borrowed %q", keyOf[3])
+	}
+}
+
+// An edition in brackets ("[Preto e Branco]", "[Versão Estendida]") is another version of
+// the film, never one of its copies; copy tags ([4K], [L], [HDR], [DV], [Hybrid], [Cinema])
+// are not editions.
+func TestEditionsAreFilmsOfTheirOwn(t *testing.T) {
+	for name, want := range map[string]string{
+		"Godzilla Minus One [Preto e Branco]":        "Preto e Branco",
+		"Godzilla Minus One [Preto e Branco] [L]":    "Preto e Branco",
+		"O Senhor dos Anéis [Versão Estendida] 4K":   "Versão Estendida",
+		"Godzilla Minus One 4K [DV][HDR]":            "",
+		"Duna [4K] [L]":                              "",
+		"Pecadores [Cinema]":                         "",
+		"Jogos Vorazes 4K [Hybrid]":                  "",
+		"Oppenheimer {Dual Audio}":                   "",
+		"[REC] 4: Apocalipse [L]":                    "", // brackets at the start: the title's own
+		"Todo Mundo em Pânico [Extended Edition] 4K": "Extended Edition",
+	} {
+		if got := Edition(name); got != want {
+			t.Errorf("Edition(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if Key("Godzilla Minus One [Preto e Branco]", 0) == Key("Godzilla Minus One", 0) {
+		t.Error("the black-and-white edition shares the film's name key")
+	}
+	if Key("Godzilla Minus One [Preto e Branco]", 940721) == Key("Godzilla Minus One", 940721) {
+		t.Error("the black-and-white edition shares the film's TMDB key")
+	}
+	if Key("Godzilla Minus One [Preto e Branco] [L]", 0) != Key("Godzilla Minus One [Preto e Branco]", 0) {
+		t.Error("the edition's own copies are one film")
+	}
+	keyOf, _ := Group([]store.VODTitle{movie(1, "Godzilla Minus One"), movie(2, "Godzilla Minus One [Preto e Branco]"),
+		movie(3, "Godzilla Minus One [L]"), movie(4, "Godzilla Minus One [Preto e Branco] [L]")}, nil, nil)
+	if keyOf[1] == keyOf[2] || keyOf[1] != keyOf[3] || keyOf[2] != keyOf[4] {
+		t.Errorf("keys %q %q %q %q: the film and its black-and-white edition, two copies each", keyOf[1], keyOf[3], keyOf[2], keyOf[4])
 	}
 }

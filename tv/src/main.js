@@ -143,18 +143,26 @@
     var search = doc.getElementById('search-input');
     var IME_DONE = 65376;
     var IME_CANCEL = 65385;
+    // searchDone(): typing is over (once, though a key and the keyboard closing both tell it).
+    var searchDone = function () {
+        if (app && search.style.display !== 'none') {
+            app.searchDone();
+        }
+    };
     search.addEventListener('input', function () { if (app) { app.searchInput(search.value); } });
     search.addEventListener('keydown', function (ev) {
         var done = web ? web.searchDoneKey(ev.keyCode) : // Backspace edits the text there
+            platform.searchDoneKey ? platform.searchDoneKey(ev.keyCode) :
             ev.keyCode === IME_DONE || ev.keyCode === 13 || ev.keyCode === IME_CANCEL || platform.isBackKey(ev.keyCode);
         if (done) {
             ev.preventDefault();
-            if (app) {
-                app.searchDone();
-            }
+            searchDone();
         }
         ev.stopPropagation();
     });
+    if (platform.onKeyboardHidden) {
+        platform.onKeyboardHidden(searchDone); // webOS: Back closing the keyboard ends the search at once
+    }
     search.addEventListener('keyup', function (ev) { ev.stopPropagation(); });
 
     var keyName = platform.keyName;

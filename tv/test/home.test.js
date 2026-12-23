@@ -238,3 +238,22 @@ test('holdKeys: OK let go after 0.6 s without repeats is a hold (no key repeat o
     y.d.up('Enter');
     assert.deepEqual(y.fired, ['Enter'], 'shorter: a press');
 });
+
+// 2026-12-21: Canais, Filmes, Séries and Rádios open on their own Continuar assistindo and
+// Favoritos (the user's request), each with that tab's kind only.
+test('a tab\'s Continuar assistindo and Favoritos: only its kind; empty rows left out', () => {
+    const radio = { id: 13, number: 3, name: '89 FM', logo: '', radio: true };
+    const all = Object.assign({}, CHANNELS, { 13: radio });
+    const d = data({ recent: [{ id: 7, vod: 'series', name: 'Dark' }, 11, 13, { id: 1, vod: 'movie', name: 'Terra' }, 99],
+        channel: (id) => all[id] || null,
+        favorites: { channels: [CHANNELS[12], radio], movies: [{ id: 2, name: 'Duna' }], series: [] } });
+    const rows = (kind) => plain(Home.kindRows(d, kind, t)).map((r) => [r.id, r.name, r.items.map((i) => i.title)]);
+    const tv = (c) => !c.radio;
+    assert.deepEqual(rows({ keep: tv }), [['continue', 'Continuar assistindo', ['Globo']], ['favorites', 'Favoritos', ['SBT']]]);
+    assert.deepEqual(rows({ keep: (c) => !!c.radio }), [['continue', 'Continuar assistindo', ['89 FM']], ['favorites', 'Favoritos', ['89 FM']]]);
+    assert.deepEqual(rows({ vod: 'movie' }), [['continue', 'Continuar assistindo', ['Terra']], ['favorites', 'Favoritos', ['Duna']]]);
+    assert.deepEqual(rows({ vod: 'series' }), [['continue', 'Continuar assistindo', ['Dark']]], 'no starred series: no Favoritos');
+    const shapes = plain(Home.kindRows(d, { vod: 'movie' }, t))[0].items.map((i) => [i.vod, i.shape]);
+    assert.deepEqual(shapes, [['movie', 'tall']]);
+    assert.deepEqual(plain(Home.kindRows(data({ recent: [], favorites: {} }), { vod: 'movie' }, t)), [], 'nothing: no rows');
+});

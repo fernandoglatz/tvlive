@@ -2027,19 +2027,79 @@
                 var group = names[groups[g].id] ? t(names[groups[g].id]) : groups[g].name;
                 var list = groups[g].rows || [];
                 for (var i = 0; i < list.length; i++) {
-                    var row = list[i];
-                    var p = row.play || null;
-                    var label = row.title + (row.year ? ' (' + row.year + ')' : '');
-                    if (p) {
-                        label = '\u25B6 ' + label + (p.locked ? ' \u00B7 ' + t('trending.pin') : '');
-                    }
-                    rows.push({ id: p ? p.id : null, number: 4000000 + rows.length, name: label, title: row.title, year: row.year || 0,
-                        logo: row.poster || '', card: row.card || '', backdrop: row.backdrop || '', group: group,
-                        vod: p ? p.kind : row.kind, tmdb: row.tmdbId, tmdbKind: row.kind,
-                        play: p, locked: !!(p && p.locked) });
+                    rows.push(tmdbRow(list[i], group, 4000000 + rows.length));
                 }
             }
             return rows;
+        }
+
+        // tmdbRow(row, group, number): a list row for a title from TMDB ({kind, tmdbId, title,
+        // year, poster, card, backdrop, play}): "▶ Duna (2021)" when the playlist has it ("·
+        // com PIN" when blocked here), else the name and year.
+        function tmdbRow(row, group, number) {
+            var p = row.play || null;
+            var label = row.title + (row.year ? ' (' + row.year + ')' : '');
+            if (p) {
+                label = '\u25B6 ' + label + (p.locked ? ' \u00B7 ' + t('trending.pin') : '');
+            }
+            return { id: p ? p.id : null, number: number, name: label, title: row.title, year: row.year || 0,
+                logo: row.poster || '', card: row.card || '', backdrop: row.backdrop || '', group: group,
+                vod: p ? p.kind : row.kind, tmdb: row.tmdbId, tmdbKind: row.kind,
+                play: p, locked: !!(p && p.locked) };
+        }
+
+        // elsewhereRows(r): Buscar's titles the playlist lacks, from TMDB ({movies, series}),
+        // in rows of their own after the playlist's (2026-12-22); their page says where to
+        // watch them. Numbers apart from the others'.
+        function elsewhereRows(r) {
+            var rows = [];
+            var kinds = [[(r && r.movies) || [], t('search.moviesElsewhere')], [(r && r.series) || [], t('search.seriesElsewhere')]];
+            for (var k = 0; k < kinds.length; k++) {
+                for (var i = 0; i < kinds[k][0].length; i++) {
+                    rows.push(tmdbRow(kinds[k][0][i], kinds[k][1], 6000000 + rows.length));
+                }
+            }
+            return rows;
+        }
+
+        // WHERE_MAX: the services each list of whereLine names.
+        var WHERE_MAX = 4;
+
+        // whereLine(d): where a title the playlist lacks can be watched in Brazil, from its
+        // TMDB details' where ({stream, free, rent, buy: [{name}]}): "Onde assistir: Netflix ·
+        // Grátis: Pluto TV · Alugar ou comprar: Apple TV"; on no service, it says so; '' when
+        // the details do not say (an older server).
+        function whereLine(d) {
+            var w = d && d.where;
+            if (!w) {
+                return '';
+            }
+            var names = function () {
+                var out = [];
+                for (var a = 0; a < arguments.length; a++) {
+                    var list = arguments[a] || [];
+                    for (var i = 0; i < list.length; i++) {
+                        if (list[i] && list[i].name && out.indexOf(list[i].name) < 0) {
+                            out.push(list[i].name);
+                        }
+                    }
+                }
+                return out.length > WHERE_MAX ? out.slice(0, WHERE_MAX).join(', ') + '\u2026' : out.join(', ');
+            };
+            var parts = [];
+            var stream = names(w.stream);
+            var free = names(w.free);
+            var shop = names(w.rent, w.buy);
+            if (stream) {
+                parts.push(t('where.stream', { list: stream }));
+            }
+            if (free) {
+                parts.push(t('where.free', { list: free }));
+            }
+            if (shop) {
+                parts.push(t('where.shop', { list: shop }));
+            }
+            return parts.length ? parts.join(' \u00B7 ') : t('where.none');
         }
 
         // --- Em alta: a screen like a streaming app's home, opened by OK on its menu entry
@@ -2081,8 +2141,14 @@
                         return;
                     }
                     fill(r);
-                    if (shelf.tab !== 'home') {
-                        return; // another tab shows: Início is built when it comes back
+                    if (shelf.tab !== 'home') { // another tab shows: Início is built when it comes back;
+                        if (TOP_KINDS[shelf.tab]) { // this one's Continuar assistindo and Favoritos follow
+                            buildTab(shelf.tab, null);
+                            if (shelf.shown) {
+                                drawShelf();
+                            }
+                        }
+                        return;
                     }
                     shelf.loading = false;
                     buildHome(null);
@@ -2283,6 +2349,22 @@
             return [];
         }
 
+        // TOP_KINDS: the tabs that open on their own Continuar assistindo and Favoritos, and
+        // which titles or channels are theirs (2026-12-21).
+        var TOP_KINDS = { channels: { keep: isTvChannel }, radios: { keep: isRadio }, movies: { vod: 'movie' }, series: { vod: 'series' } };
+
+        // topRows(tab): the tab's Continuar assistindo and Favoritos (Início's data, its kind
+        // only); none for the other tabs.
+        function topRows(tab) {
+            var kind = TOP_KINDS[tab];
+            if (!kind || !homeData) {
+                return [];
+            }
+            return Home.kindRows({ recent: homeData.recent, channel: byId,
+                favorites: { channels: (chs ? chs.list() : []).filter(function (c) { return c.favorite; }),
+                    movies: vodFavs.movie || [], series: vodFavs.series || [] } }, kind, t);
+        }
+
         // otherCards(): Outras TVs' cards, one per other TV (also one playing nothing): named
         // by the TV, "Online · 25 min" / "Offline"; what it plays (or played last) behind it,
         // so OK does what it did on its row (watch the same channel, open the title).
@@ -2371,9 +2453,14 @@
             if (rows) {
                 tabCache[tab] = rows;
             }
-            s.loading = rows === null;
-            s.rows = rows || [];
+            // Not kept with the rows (what was watched and starred changes often); none when
+            // the catalog failed: its message, and OK asks again.
+            var failed = (tab === 'movies' || tab === 'series') && rows !== null && !rows.length && catalogFailed[vodKind(tab)];
+            var top = failed ? [] : topRows(tab);
+            s.loading = rows === null && !top.length;
+            s.rows = top.concat(rows || []);
             s.message = s.loading || s.rows.length || tab === 'info' ? '' : tab === 'actors' && actors ? t(actorsEmpty()) :
+                tab === 'search' && query ? t('list.noResults') : // typed, nothing found (the hint only before typing)
                 (tab === 'movies' || tab === 'series') && catalogFailed[vodKind(tab)] ? t('msg.vodFailed') : t(TAB_EMPTY[tab] || 'list.noResults');
             placeCursor(want);
         }
@@ -2571,6 +2658,7 @@
                 fillDetails(shown, d, item.title, item.logo);
                 shown.backdrop = shown.backdrop || item.backdrop || '';
                 shown.people = castLine(shown.cast);
+                shown.after = item.id == null ? whereLine(d) : ''; // not in the playlist: where to watch it
                 schedulePreview(item, d); // its trailer behind the top, after a rest
             };
             if (detailsCache[key]) {
@@ -3038,6 +3126,10 @@
         }
 
         var homeReturn = null; // {row, key}: the card the picture was opened from (Back returns to it)
+        // filePage: the title page a movie or series was started from ({kind, item, back,
+        // episodes}): Back from the picture (and its end) reopens it, with its own Back chain
+        // (an actor, the page before), instead of the home (2026-12-21).
+        var filePage = null;
 
         // --- The channel strip: OK while a channel plays (home first): the current group's
         // channels over the bottom of the picture; ←/→ choose, ↑/↓ another group, OK tunes,
@@ -3289,6 +3381,7 @@
         function leaveToHome() {
             var ch = !file && playingUrl && chs ? chs.current() : null;
             var started = channelStarted;
+            var ret = takeFilePage(file);
             endFile();
             forgetFile();
             tuneSeq++;
@@ -3303,6 +3396,43 @@
             player.stop();
             tell(0);
             openHome(homeReturn);
+            if (ret) {
+                pageOverHome(ret.kind, ret.item, ret.episode, ret.back);
+            }
+        }
+
+        // pageOverHome(kind, item, episodeId, back): a title's page straight after its file
+        // stopped or ended: the home is there under it (for Back) but hidden, the title's
+        // loading screen until the page draws (2026-12-21: the home showed for a second);
+        // when the page cannot come, the home.
+        function pageOverHome(kind, item, episodeId, back) {
+            hideShelf();
+            ui.showLoading({ number: '', name: item.title || item.name || '' });
+            openTitle(kind, item, episodeId, back, true);
+        }
+
+        // keepFilePage(p, episodes): the page p starts a title from (episodes: from its
+        // episodes view). Its Back keeps going where it went, but never to a paused file (it
+        // ends now) nor to a trailer behind the home (it stops).
+        function keepFilePage(p, episodes) {
+            var back = p.back;
+            if (back && back.file) {
+                back = deps.homeFirst ? { shelf: true } : null;
+            } else if (back && back.shelf && back.preview) {
+                back = { shelf: true };
+            }
+            filePage = { kind: p.kind, item: p.item, back: back, episodes: !!episodes };
+        }
+
+        // takeFilePage(f): the page file f (playing, or just ended) was started from (null
+        // when there is none, or f is another title); used once.
+        function takeFilePage(f) {
+            var p = filePage;
+            filePage = null;
+            if (!p || !f || !titleOf(p, f)) {
+                return null;
+            }
+            return { kind: p.kind, item: p.item, back: p.back, episode: p.episodes && f.kind === 'episode' ? f.id : null };
         }
 
         // keepBehind(ch, key, started): the channel playing goes on as the live preview of its
@@ -3589,7 +3719,7 @@
         // An item with info (a title the playlist lacks: {tmdb, title, year}) opens in info
         // mode: TMDB's details, no playback buttons; when TMDB's answer says the playlist
         // has it after all, its own page opens instead.
-        function openTitle(kind, item, episodeId, back) {
+        function openTitle(kind, item, episodeId, back, overHome) {
             var seq = ++titleSeq;
             var ask = item.info ? Promise.resolve(null) : kind === 'movie' ? movieAnswer(item) : api.vodSeries(item.id);
             var from = mode;
@@ -3597,8 +3727,14 @@
             ask.then(function (answer) {
                 if (seq === titleSeq) {
                     ui.hideBusy();
+                    if (overHome) {
+                        ui.hideLoading();
+                    }
                 }
                 if (seq !== titleSeq || !(nav && ui.isListOpen()) || choice || exitChoice !== null) {
+                    if (overHome && seq === titleSeq && shelf && !shelf.shown) {
+                        drawShelf(); // the page will not draw (a dialog came up): the home
+                    }
                     return;
                 }
                 if (!item.title && !item.name && answer && answer.name) {
@@ -3607,7 +3743,7 @@
                 // The screen it was opened from stays up until the page is there (the old list
                 // under the home must never show while the page is asked).
                 var previewKey = back && back.shelf && back.preview && preview && preview.key === back.preview ? back.preview : '';
-                if (back && back.shelf) {
+                if ((back && back.shelf) || overHome) {
                     hideShelf(!!previewKey); // its trailer goes on behind the page
                 }
                 if (back && back.person && person) {
@@ -3631,6 +3767,7 @@
                     }
                     if (page === shown) {
                         fillDetails(shown.view, d, item.title || item.name, item.logo);
+                        shown.view.where = item.info && !(d && d.play) ? whereLine(d) : ''; // the playlist lacks it: where to watch it
                         addDetailButtons(shown, d);
                         schedulePagePreview(shown, d); // its trailer behind the page, after a rest
                         if (item.info && d && d.play && d.play.locked && !shown.unlock) { // blocked here: Assistir asks the PIN
@@ -3649,7 +3786,10 @@
                 if (seq === titleSeq) {
                     ui.hideBusy();
                     flash(t('msg.vodFailed'));
-                    if (back && back.shelf && shelf) {
+                    if (overHome) {
+                        ui.hideLoading();
+                    }
+                    if (((back && back.shelf) || overHome) && shelf) {
                         drawShelf();
                     }
                 }
@@ -4240,7 +4380,7 @@
             }
             var v = page.view;
             ui.showTitle({ name: v.name, meta: v.meta, synopsis: v.synopsis, cast: v.cast, image: v.image, loading: v.loading,
-                backdrop: v.backdrop || '', buttons: labels,
+                backdrop: v.backdrop || '', buttons: labels, where: v.where || '',
                 preview: !!(preview && page.previewKey && page.previewKey === preview.key) }, page.index); // the trailer behind the page
         }
 
@@ -4279,13 +4419,16 @@
 
         // playingTitle(p): the page is of the movie (any of its copies) or series playing.
         function playingTitle(p) {
-            if (!file) {
-                return false;
-            }
+            return !!file && titleOf(p, file);
+        }
+
+        // titleOf(p, f): file f is the page's movie (any of its copies) or one of its series'
+        // episodes.
+        function titleOf(p, f) {
             if (p.kind === 'movie') {
-                return file.kind === 'movie' && (file.film === p.item.id || file.id === p.item.id);
+                return f.kind === 'movie' && (f.film === p.item.id || f.id === p.item.id);
             }
-            return file.kind === 'episode' && file.series === p.item.id;
+            return f.kind === 'episode' && f.series === p.item.id;
         }
 
         function pickTitle(id) {
@@ -4386,11 +4529,13 @@
                 // episode does, with the series as its list.
                 useSeries(p.answer, p.item);
                 leaveForFile(p);
+                keepFilePage(p, false);
                 startFile('episode', episodes.items[Vod.resumeIndex(episodes.items)], 'episodes', true, backTo(p));
                 return;
             }
             var info = p.answer;
             leaveForFile(p);
+            keepFilePage(p, false);
             beginFile('movie', copyItem(p.item, info), info, id === 'resume' ? info.position : 0, p.from, false, backTo(p));
         }
 
@@ -4689,6 +4834,7 @@
                 return;
             }
             useSeries(p.answer, p.item);
+            keepFilePage(p, true);
             closeTitle();
             hidePauseInfo();
             dismissList(); // at once: the list must not show while the episode starts
@@ -4857,22 +5003,30 @@
                 if (id !== foundSeq) {
                     return;
                 }
-                // Movies and series, and the actors TMDB finds, asked at once; shown when
-                // both have answered (a failed one adds nothing).
-                var waiting = 2;
+                // Movies and series, the titles the playlist lacks (TMDB) and the actors TMDB
+                // finds, asked at once; shown when all have answered (a failed one adds nothing).
+                var waiting = api.tmdbSearch ? 3 : 2;
                 var titles = null;
+                var elsewhere = null;
                 var people = null;
                 var answered = function () {
-                    if (--waiting > 0 || id !== foundSeq || (!titles && !people)) {
+                    if (--waiting > 0 || id !== foundSeq || (!titles && !elsewhere && !people)) {
                         return;
                     }
-                    found = { query: text, rows: searchRows(titles).concat(actorRows(people, t('list.actors'))) };
-                    if (nav && mode === 'search' && query === text) {
+                    found = { query: text, rows: searchRows(titles).concat(elsewhereRows(elsewhere), actorRows(people, t('list.actors'))) };
+                    if (query !== text) {
+                        return;
+                    }
+                    if (nav && mode === 'search') {
                         rebuild();
                         drawList();
                     }
+                    refreshTab('search'); // the home's Buscar: its rows were built before this answer (2026-12-21)
                 };
                 api.vodSearch(q).then(function (r) { titles = r; answered(); }, answered);
+                if (api.tmdbSearch) {
+                    api.tmdbSearch(q).then(function (r) { elsewhere = r; answered(); }, answered);
+                }
                 api.actorSearch(q).then(function (r) { people = r; answered(); }, answered);
             }, SEARCH_WAIT_MS);
         }
@@ -6031,6 +6185,7 @@
             player.stop();
             tell(0);
             fileBack = true;
+            var ret = takeFilePage(f);
             var where = fileMenu(f);
             // A title the PIN opened: the unlock ended with it (the server refuses its page
             // now), so no page: the list (the home, home first) stays.
@@ -6038,12 +6193,12 @@
                 pinTitle.kind === 'series' && pinTitle.id === f.series);
             pinTitle = null;
             var back = null;
-            if (deps.homeFirst) { // home first: its page over the home, Back returns to the home
+            if (deps.homeFirst) { // home first: its page over the home, Back goes where the page it started from went (the home)
                 openHome(homeReturn);
                 if (unlocked) {
                     return;
                 }
-                back = { shelf: true }; // the home stays until the page draws
+                back = (ret && ret.back) || { shelf: true };
             } else {
                 openListOn(where.mode, where.number);
                 if (unlocked) {
@@ -6051,10 +6206,11 @@
                 }
             }
             // Its page over the list, as if picked there: watch it again, another episode…
+            var open = deps.homeFirst ? pageOverHome : openTitle; // home first: straight to the page, the home hidden under it
             if (f.kind === 'movie') {
-                openTitle('movie', { id: f.film || f.id, number: where.number, name: f.name }, null, back);
+                open('movie', { id: f.film || f.id, number: where.number, name: f.name }, null, back);
             } else if (f.series) {
-                openTitle('series', { id: f.series, number: where.number, name: f.seriesName || '' }, null, back);
+                open('series', { id: f.series, number: where.number, name: f.seriesName || '' }, null, back);
             }
         }
 

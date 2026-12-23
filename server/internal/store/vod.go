@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -433,6 +435,43 @@ func (s *Store) VODCopyPicks(owner string) (map[string]int64, error) {
 			return nil, err
 		}
 		out[film] = id
+	}
+	return out, rows.Err()
+}
+
+// MovieDate is when a movie was uploaded to the provider (Unix seconds, 0 when not known)
+// and the release year its details give (0 when none: not looked up, or no date).
+type MovieDate struct {
+	Added    int64
+	Released int
+}
+
+var yearAtEnd = regexp.MustCompile(`((?:19|20)\d{2})\D*$`)
+
+// MovieDates is each shown movie's upload time and release year (films lend a TMDB id
+// by them: a copy uploaded around a film's release is one of its copies).
+func (s *Store) MovieDates() (map[int64]MovieDate, error) {
+	rows, err := s.db.Query(`SELECT t.id, t.added_at, CASE WHEN json_valid(d.data) THEN COALESCE(json_extract(d.data, '$.released'), '') ELSE '' END
+		FROM vod_titles t LEFT JOIN vod_details d ON d.title_id = t.id
+		WHERE t.kind = 'movie' AND t.missing = 0`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]MovieDate{}
+	for rows.Next() {
+		var id, added int64
+		var released string
+		if err := rows.Scan(&id, &added, &released); err != nil {
+			return nil, err
+		}
+		d := MovieDate{Added: added}
+		if m := yearAtEnd.FindStringSubmatch(released); m != nil { // "29/05/2019", "21 de Outubro de 2021"
+			d.Released, _ = strconv.Atoi(m[1])
+		}
+		if d.Added > 0 || d.Released > 0 {
+			out[id] = d
+		}
 	}
 	return out, rows.Err()
 }

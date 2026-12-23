@@ -35,7 +35,10 @@ func (f *fakeTMDB) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			`","genres":[{"name":"Ficção científica"}],"release_date":"2021-10-21","runtime":155,"poster_path":"/p.jpg",
 			"backdrop_path":"/b.jpg","vote_average":7.8,"credits":{"cast":[{"name":"Zendaya","character":"Chani","profile_path":"/z.jpg"},
 			{"name":"A"},{"name":"B"},{"name":"C"},{"name":"D"},{"name":"E"},{"name":"F"},{"name":"G"},{"name":"H"}],
-			"crew":[{"job":"Director","name":"Denis Villeneuve"}]}}`))
+			"crew":[{"job":"Director","name":"Denis Villeneuve"}]},
+			"watch/providers":{"results":{"BR":{"link":"https://www.themoviedb.org/movie/438631/watch?locale=BR",
+				"flatrate":[{"provider_id":8,"provider_name":"Netflix","logo_path":"/n.jpg","display_priority":0}],
+				"rent":[{"provider_id":2,"provider_name":"Apple TV","logo_path":"/a.jpg","display_priority":4}]}}}}`))
 	case "/search/movie":
 		w.Write([]byte(`{"results":[{"id":999,"title":"Duna Antiga","original_title":"Dune","release_date":"1984-12-14"},
 			{"id":438631,"title":"Duna","original_title":"Dune","release_date":"2021-10-21"}]}`))
@@ -231,10 +234,40 @@ func TestByTMDBMovieHasTheSameShapeAsLookup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if want.Where != nil {
+		t.Errorf("lookup where = %+v: a playlist title's details are kept, the services would go stale", want.Where)
+	}
+	if got.Where == nil {
+		t.Fatal("by id: no where")
+	}
+	got.Where = nil // the rest is the same as a lookup's
 	a, _ := json.Marshal(want)
 	b, _ := json.Marshal(got)
 	if string(a) != string(b) {
 		t.Errorf("by id:\n%s\nby lookup:\n%s", b, a)
+	}
+}
+
+func TestByTMDBSaysWhereToWatchIt(t *testing.T) {
+	f := &fakeTMDB{movieOverview: map[string]string{"pt-BR": "Paul Atreides…"}, tvOverview: map[string]string{"pt-BR": "Em Winden…"}}
+	fd := finder(t, f, &fakeGuide{}, 0)
+	d, err := fd.ByTMDB(context.Background(), "movie", 438631)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := d.Where
+	if w == nil || w.Link != "https://www.themoviedb.org/movie/438631/watch?locale=BR" || len(w.Stream) != 1 ||
+		w.Stream[0] != (vodinfo.Service{Name: "Netflix", Logo: "https://image.tmdb.org/t/p/w185/n.jpg"}) ||
+		len(w.Rent) != 1 || w.Rent[0].Name != "Apple TV" || len(w.Free) != 0 || len(w.Buy) != 0 {
+		t.Errorf("where = %+v", w)
+	}
+	s, err := fd.ByTMDB(context.Background(), "series", 70523)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(s.Where)
+	if string(raw) != `{"stream":[],"free":[],"rent":[],"buy":[]}` {
+		t.Errorf("nowhere = %s, want empty lists (known: on no service)", raw)
 	}
 }
 

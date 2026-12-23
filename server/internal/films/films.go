@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"fernandoglatz/tvlive/internal/channels"
 	"fernandoglatz/tvlive/internal/details"
@@ -23,10 +24,11 @@ type Copy struct {
 }
 
 var (
-	uhdRe    = regexp.MustCompile(`(?i)\b(4k|uhd|2160p)\b`)
-	hdrRe    = regexp.MustCompile(`(?i)\b(hdr|hdr10|dv|dolby vision)\b`)
-	subsRe   = regexp.MustCompile(`(?i)\[l\]|\blegendado\b|\bleg\b`)
-	nonAlnum = regexp.MustCompile(`[^a-z0-9]+`)
+	bracketRe = regexp.MustCompile(`\[([^\]]*)\]|\{([^}]*)\}`)
+	uhdRe     = regexp.MustCompile(`(?i)\b(4k|uhd|2160p)\b`)
+	hdrRe     = regexp.MustCompile(`(?i)\b(hdr|hdr10|dv|dolby vision)\b`)
+	subsRe    = regexp.MustCompile(`(?i)\[l\]|\blegendado\b|\bleg\b`)
+	nonAlnum  = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
 // Parse reads a copy's tags from its playlist name.
@@ -34,18 +36,50 @@ func Parse(name string) Copy {
 	return Copy{UHD: uhdRe.MatchString(name), HDR: hdrRe.MatchString(name), Subtitled: subsRe.MatchString(name)}
 }
 
+// copyWords: what a bracket tag says about a copy (quality, audio, a cinema recording);
+// a tag with any other word names an edition.
+var copyWords = map[string]bool{"l": true, "leg": true, "legendado": true, "dublado": true, "dub": true, "dual": true,
+	"audio": true, "nacional": true, "4k": true, "uhd": true, "fhd": true, "full": true, "hd": true, "sd": true, "hdr": true,
+	"hdr10": true, "dv": true, "dolby": true, "vision": true, "hybrid": true, "cinema": true, "2160p": true, "1080p": true,
+	"720p": true, "h265": true, "hevc": true, "imax": true, "ts": true, "cam": true, "telesync": true}
+
+// Edition is the edition a name's brackets give ("Godzilla Minus One [Preto e Branco]" →
+// "Preto e Branco"; several joined with " · "), "" when its tags only tell the copy
+// ([4K], [L], [HDR], [DV], [Hybrid], [Cinema]…): another version of the film, not a copy.
+func Edition(name string) string {
+	var eds []string
+	for _, at := range bracketRe.FindAllStringIndex(name, -1) {
+		if strings.TrimSpace(name[:at[0]]) == "" {
+			continue // opening the name: the title's own ("[REC] 4: Apocalipse")
+		}
+		tag := strings.TrimSpace(name[at[0]+1 : at[1]-1])
+		for _, w := range strings.Fields(nonAlnum.ReplaceAllString(channels.Fold(tag), " ")) {
+			if !copyWords[w] {
+				eds = append(eds, tag)
+				break
+			}
+		}
+	}
+	return strings.Join(eds, " · ")
+}
+
 // Key is the film a title is a copy of: "t:<TMDB id>" when known, else
-// "n:<name without tags, accents and punctuation>|<the year its name says, 0 when none>".
+// "n:<name without tags, accents and punctuation>|<the year its name says, 0 when none>";
+// an edition adds "|e:<edition>" (the black-and-white cut is not a copy of the film).
 func Key(name string, tmdb int64) string {
+	ed := ""
+	if e := Edition(name); e != "" {
+		ed = "|e:" + strings.TrimSpace(nonAlnum.ReplaceAllString(channels.Fold(e), " "))
+	}
 	if tmdb > 0 {
-		return "t:" + strconv.FormatInt(tmdb, 10)
+		return "t:" + strconv.FormatInt(tmdb, 10) + ed
 	}
 	if k, ok := nameKeys.Load(name); ok {
 		return k.(string)
 	}
 	clean, year := details.CleanName(name)
 	n := strings.TrimSpace(nonAlnum.ReplaceAllString(channels.Fold(clean), " "))
-	k := "n:" + n + "|" + strconv.Itoa(year)
+	k := "n:" + n + "|" + strconv.Itoa(year) + ed
 	nameKeys.Store(name, k)
 	return k
 }
@@ -57,8 +91,11 @@ var nameKeys sync.Map
 // lentIDs gives a title without a TMDB id the one of a same-name copy uploaded with it (the
 // provider numbers uploads in order: keys at most uploadedWith apart), so a film whose
 // details were looked up on one copy only is still one film (2026-12-16: Novidades showed
-// "Um Natal Diferente" twice). A remake uploaded long after never borrows. Title id → id.
-func lentIDs(titles []store.VODTitle, tmdb map[int64]int64) map[int64]int64 {
+// "Um Natal Diferente" twice). A remake uploaded long after never borrows. Else, when the
+// name has one known id only and its copies do not look like several films, a title
+// uploaded around that film's release borrows it (2026-12-21: "Godzilla II" in Buscar
+// twice: its [4K] and [L] copies were uploaded a year before the plain one). Title id → id.
+func lentIDs(titles []store.VODTitle, tmdb map[int64]int64, dates map[int64]store.MovieDate) map[int64]int64 {
 	type known struct {
 		key, id int64
 	}
@@ -90,8 +127,45 @@ func lentIDs(titles []store.VODTitle, tmdb map[int64]int64) map[int64]int64 {
 			}
 		}
 	}
+	if len(dates) == 0 {
+		return out
+	}
+	// The release year of each known id, and each name's titles (for the remakes check).
+	released := map[int64]int{}
+	named := map[string][]store.VODTitle{}
+	for _, t := range titles {
+		if id := tmdb[t.ID]; id > 0 && dates[t.ID].Released > 0 {
+			released[id] = dates[t.ID].Released
+		}
+		named[Key(t.Name, 0)] = append(named[Key(t.Name, 0)], t)
+	}
+	for _, t := range titles {
+		if tmdb[t.ID] > 0 || out[t.ID] > 0 || dates[t.ID].Added <= 0 {
+			continue
+		}
+		name := Key(t.Name, 0)
+		ids := map[int64]bool{}
+		for _, kn := range byName[name] {
+			ids[kn.id] = true
+		}
+		if len(ids) != 1 || crowded(named[name]) {
+			continue
+		}
+		var id int64
+		for only := range ids {
+			id = only
+		}
+		up := time.Unix(dates[t.ID].Added, 0).UTC().Year()
+		if r := released[id]; r > 0 && up >= r-1 && up <= r+releaseSpan {
+			out[t.ID] = id
+		}
+	}
 	return out
 }
+
+// releaseSpan: how many years after a film's release a copy of the same name is still
+// taken for one of its copies (a 4K or Dolby Vision copy comes later; a remake, decades).
+const releaseSpan = 5
 
 // uploadedWith: how far apart (in the provider's keys) copies uploaded together can be.
 const uploadedWith = 50
@@ -132,10 +206,11 @@ func rank(c Copy) int {
 
 // Group keys each title (keyOf: title id → film key, from its TMDB id when tmdb has it)
 // and lists each film's copies best first (copies: film key → titles; ties in list order).
-func Group(titles []store.VODTitle, tmdb map[int64]int64) (keyOf map[int64]string, copies map[string][]store.VODTitle) {
+// dates (may be nil): when each was uploaded and its film released, for lending ids.
+func Group(titles []store.VODTitle, tmdb map[int64]int64, dates map[int64]store.MovieDate) (keyOf map[int64]string, copies map[string][]store.VODTitle) {
 	keyOf = make(map[int64]string, len(titles))
 	copies = map[string][]store.VODTitle{}
-	lent := lentIDs(titles, tmdb)
+	lent := lentIDs(titles, tmdb, dates)
 	for _, t := range titles {
 		id := tmdb[t.ID]
 		if id <= 0 {

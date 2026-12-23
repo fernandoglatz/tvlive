@@ -160,3 +160,32 @@ test('the version told is the interface running: the server\'s when it came from
     const webos = { PalmSystem: {}, TvLive: { Config: { version: '0.37.1' }, Running: { version: '0.38.0', remote: true } } };
     assert.equal(Platform.detect(webos).appVersion(), '0.38.0');
 });
+
+// 2026-12-21, the LG projector: Back first closes webOS's on-screen keyboard (no key event
+// for the page) and the search box kept every key: a second Back was needed. The keyboard
+// closing is told by keyboardStateChange; ↑/↓ in the box leave it too.
+test('webOS: the on-screen keyboard closing is told, once per close, and only a close', () => {
+    const listeners = {};
+    const target = (name) => ({ addEventListener: (type, fn) => { (listeners[name + ' ' + type] = listeners[name + ' ' + type] || []).push(fn); } });
+    const w = Object.assign(target('window'), { PalmSystem: {}, document: target('document') });
+    const p = Platform.detect(w);
+    let hidden = 0;
+    p.onKeyboardHidden(() => { hidden++; });
+    const fire = (where, detail) => (listeners[where + ' keyboardStateChange'] || []).forEach((fn) => fn({ detail }));
+    fire('window', { visibility: true });
+    assert.equal(hidden, 0, 'shown: nothing');
+    fire('window', { visibility: false });
+    assert.equal(hidden, 1);
+    fire('document', { visibility: false });
+    assert.equal(hidden, 2, 'heard on the document too (main.js acts once: the box is gone)');
+    fire('window', {});
+    assert.equal(hidden, 2, 'no detail: nothing');
+});
+
+test('the keys that finish typing a search: webOS Back, OK, ↑/↓; Tizen Back, OK, the IME\'s Done and Cancel', () => {
+    const lg = Platform.detect({ PalmSystem: {} });
+    assert.deepEqual([461, 13, 38, 40, 37, 39, 65, 8].map((c) => lg.searchDoneKey(c)), [true, true, true, true, false, false, false, false]);
+    const tv = Platform.detect({ tizen: { tvinputdevice: { registerKey: () => {} } }, webapis: {} });
+    assert.deepEqual([10009, 13, 65376, 65385, 38, 40, 65].map((c) => tv.searchDoneKey(c)), [true, true, true, true, false, false, false]);
+    assert.equal(typeof tv.onKeyboardHidden, 'undefined', 'Tizen: its IME sends Done / Cancel keys');
+});

@@ -46,7 +46,11 @@ func (s *Server) films() (map[int64]string, map[string][]store.VODTitle, error) 
 	if err != nil {
 		return nil, nil, err
 	}
-	idx.keyOf, idx.copies = films.Group(titles, tmdb)
+	dates, err := s.Store.MovieDates()
+	if err != nil {
+		return nil, nil, err
+	}
+	idx.keyOf, idx.copies = films.Group(titles, tmdb, dates)
 	idx.version, idx.at, idx.built = v, s.now(), true
 	return idx.keyOf, idx.copies, nil
 }
@@ -131,7 +135,8 @@ func (f filmView) filmProgress(id int64) float64 {
 }
 
 // filmName is a film's name without its copy's tags ("Oppenheimer 4K [HDR]" →
-// "Oppenheimer"), the year kept when its name has one ("Duna (2021)").
+// "Oppenheimer"), the year kept when its name has one ("Duna (2021)"), and its edition
+// ("Godzilla Minus One (Preto e Branco)": another version, never shown as the film).
 func filmName(name string) string {
 	if n, ok := filmNames.Load(name); ok {
 		return n.(string)
@@ -140,8 +145,13 @@ func filmName(name string) string {
 	n := clean
 	if clean == "" {
 		n = name
-	} else if year > 0 {
-		n = clean + " (" + strconv.Itoa(year) + ")"
+	} else {
+		if ed := films.Edition(name); ed != "" {
+			n += " (" + ed + ")"
+		}
+		if year > 0 {
+			n += " (" + strconv.Itoa(year) + ")"
+		}
 	}
 	filmNames.Store(name, n)
 	return n

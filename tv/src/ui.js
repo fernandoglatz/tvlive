@@ -677,7 +677,7 @@
                 show(el('strip'), true);
             },
             hideStrip: function () { show(el('strip'), false); },
-            // showTitle({name, meta, synopsis, cast, image, loading, buttons: [label]}, index):
+            // showTitle({name, meta, where, synopsis, cast, image, loading, buttons: [label]}, index):
             // the title page, with one button highlighted.
             showTitle: function (v, index) {
                 show(el('title-eps'), false);
@@ -695,6 +695,7 @@
                 }
                 text(el('title-name'), v.name);
                 text(el('title-meta'), v.meta || '');
+                text(el('title-where'), v.where || ''); // a title the playlist lacks: where to watch it
                 text(el('title-synopsis'), v.loading ? t('epg.loading') : v.synopsis || '');
                 text(el('title-cast'), v.cast ? t('title.cast', { cast: v.cast }) : '');
                 fill(el('title-buttons'), v.buttons, function (li, label) { li.textContent = label; });

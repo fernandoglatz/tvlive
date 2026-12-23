@@ -392,6 +392,7 @@ func (s *Server) tvTMDBDetails(c *gin.Context) {
 	vodinfo.RepairMap(out)
 	out["found"] = true
 	out["play"] = match(tmdb.Credit{Kind: kind, TMDBID: id, Title: c.Query("title"), Year: year})
+	s.withChannelTrailers(c.Request.Context(), kind, out, c.Query("title"), year)
 	c.JSON(http.StatusOK, out)
 }
 

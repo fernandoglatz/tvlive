@@ -384,6 +384,11 @@
                 return getJSON('/api/tv/tmdb/details?kind=' + encodeURIComponent(kind) + '&id=' + encodeURIComponent(id) +
                     '&title=' + encodeURIComponent(title || '') + '&year=' + encodeURIComponent(year || 0), 'details', 20000);
             },
+            // tmdbSearch(q): the movies and series TMDB finds by name that the playlist does
+            // not play here ({movies, series: [rows as trending's]}).
+            tmdbSearch: function (q) {
+                return getJSON('/api/tv/tmdb/search?q=' + encodeURIComponent(q), 'search', 20000);
+            },
             // unlock(kind, id, pin): the admin PIN for a blocked title: {ok: true}, {wrong:
             // true, left} or {wait} (seconds before another try).
             unlock: function (kind, id, pin) {

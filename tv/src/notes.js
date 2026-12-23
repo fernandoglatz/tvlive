@@ -6,6 +6,50 @@
     root.TvLive = root.TvLive || {};
     root.TvLive.Notes = [
         {
+            version: '0.67.6', date: '2026-12-22',
+            pt: ['Um trailer que o YouTube recusa por um instante é tentado de novo na hora, e não fica uma hora sem tocar'],
+            en: ['A trailer YouTube refuses for a moment is tried again at once, instead of staying off for an hour']
+        },
+        {
+            version: '0.67.5', date: '2026-12-22',
+            pt: ['Filmes e séries que a sua lista não tem dizem onde assistir: em Filmes em alta, Séries em alta e na página do título aparecem os streamings (Netflix, Max…), os grátis e onde alugar ou comprar',
+                'A busca também acha filmes e séries que a sua lista não tem, em fileiras próprias, com onde assistir'],
+            en: ['Movies and series your playlist lacks say where to watch them: Trending movies, Trending series and the title\'s page show the streaming services (Netflix, Max…), the free ones and where to rent or buy',
+                'Search also finds movies and series your playlist lacks, in rows of their own, with where to watch them']
+        },
+        {
+            version: '0.67.4', date: '2026-12-21',
+            pt: ['Voltar durante um filme vai direto para a página dele, sem mostrar o início antes',
+                'Continuar assistindo mostra um filme uma vez só, mesmo quando mais de uma cópia dele foi assistida'],
+            en: ['Back during a movie goes straight to its page, without showing the home first',
+                'Continuar assistindo shows a movie once, even when more than one of its copies was watched']
+        },
+        {
+            version: '0.67.3', date: '2026-12-21',
+            pt: ['Canais, Filmes, Séries e Rádios começam com o seu Continuar assistindo e os seus Favoritos'],
+            en: ['Canais, Filmes, Séries and Rádios start with their own Continuar assistindo and Favoritos']
+        },
+        {
+            version: '0.67.2', date: '2026-12-21',
+            pt: ['Um filme aparece uma vez só na busca e nas listas, mesmo com cópias enviadas em anos diferentes',
+                'Edições como Preto e Branco aparecem com o nome da edição',
+                'Na TV LG, um Voltar fecha o teclado e a busca; ↑ e ↓ também saem da caixa de busca'],
+            en: ['A movie shows once in search and in the lists, even with copies uploaded in different years',
+                'Editions such as Preto e Branco (black and white) show with the edition\'s name',
+                'On the LG TV, one Back closes the keyboard and the search; ↑ and ↓ also leave the search box']
+        },
+        {
+            version: '0.67.1', date: '2026-12-21',
+            pt: ['Voltar durante um filme ou episódio volta para a página de onde ele começou, e dali cada Voltar refaz o caminho (o ator, a página anterior, o início)',
+                'Os trailers voltaram a carregar, e os filmes usam primeiro os trailers dublados e legendados do canal Ingresso.com',
+                'Em alta não mostra mais eventos que o TMDB lista como filmes, como a transmissão de uma estreia mundial',
+                'Buscar no início mostra o que é digitado e encontra filmes, séries e atores, além de canais, rádios e câmeras'],
+            en: ['Back during a movie or episode returns to the page it was started from, and from there each Back retraces the way (the actor, the page before, the home)',
+                'Trailers load again, and movies use the dubbed and subtitled trailers of the Ingresso.com channel first',
+                'Em alta no longer shows events TMDB lists as movies, such as a world premiere\'s broadcast',
+                'Buscar on the home shows what is typed and finds movies, series and actors, besides channels, radios and cameras']
+        },
+        {
             version: '0.66.12', date: '2026-12-17',
             pt: ['O guia só troca o tvg-id de um canal pelo nome quando há com o que comparar'],
             en: ['The guide only swaps a channel\'s tvg-id for its name when there is something to compare']

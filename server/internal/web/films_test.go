@@ -197,3 +197,61 @@ func TestVODCopiesMarkAnOlderUploadOfTheSameKind(t *testing.T) {
 		t.Errorf("only the older dubbed upload is marked: %+v", got.Copies)
 	}
 }
+
+// 2026-12-21, Buscar for "godz": Godzilla II twice (its plain copy's details gave it a TMDB
+// id; the [4K] and [L] copies were uploaded a year before it), and Godzilla Minus One twice
+// under the same name (the second was the black-and-white edition).
+func TestSearchGodzilla(t *testing.T) {
+	e := newEnv(t)
+	src, _ := e.s.CreateSource(store.Source{Kind: "m3u", Name: "iptv", URL: "http://x"})
+	if err := e.s.UpsertVOD(src.ID, []store.VODEntry{
+		{Kind: "movie", Key: "63449", Name: "Godzilla II: Rei Dos Monstros", Group: "Filmes", URL: "http://h/movie/u/p/63449.mp4"},
+		{Kind: "movie", Key: "2278", Name: "Godzilla II: Rei Dos Monstros [4K]", Group: "Filmes | 4K", URL: "http://h/movie/u/p/2278.mp4"},
+		{Kind: "movie", Key: "3237", Name: "Godzilla II: Rei dos Monstros [L]", Group: "Filmes | Legendados", URL: "http://h/movie/u/p/3237.mp4"},
+		{Kind: "movie", Key: "206593", Name: "Godzilla Minus One", Group: "Filmes", URL: "http://h/movie/u/p/206593.mp4"},
+		{Kind: "movie", Key: "206595", Name: "Godzilla Minus One [L]", Group: "Filmes | Legendados", URL: "http://h/movie/u/p/206595.mp4"},
+		{Kind: "movie", Key: "234146", Name: "Godzilla Minus One [Preto e Branco]", Group: "Filmes", URL: "http://h/movie/u/p/234146.mp4"},
+		{Kind: "movie", Key: "234147", Name: "Godzilla Minus One [Preto e Branco] [L]", Group: "Filmes | Legendados", URL: "http://h/movie/u/p/234147.mp4"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.SetProviderDates(src.ID, store.ProviderDates{Movies: map[string]int64{
+		"63449": 1617454492, "2278": 1588959681, "3237": 1588960941, // 2021, 2020, 2020
+		"206593": 1717527514, "206595": 1717527538, "234146": 1722527504, "234147": 1722527516}}); err != nil {
+		t.Fatal(err)
+	}
+	movies, _, _ := e.s.VODCatalog("movie")
+	ids := map[string]int64{}
+	for _, m := range movies {
+		ids[m.Name] = m.ID
+	}
+	if err := e.s.SetVODDetails(ids["Godzilla II: Rei Dos Monstros"], true, `{"found":true,"tmdbId":373571,"released":"29/05/2019","source":"tmdb-pt-BR"}`, e.srv.now()); err != nil {
+		t.Fatal(err)
+	}
+	ana := e.pairTVAs("ana@example.com", "Sala")
+	var got struct {
+		Movies []struct {
+			ID   int64
+			Name string
+		}
+	}
+	decodeJSON(t, e.tvGet(ana, "/api/tv/vod/search?q=godz", nil), &got)
+	names := []string{}
+	for _, m := range got.Movies {
+		names = append(names, m.Name)
+	}
+	want := map[string]bool{"Godzilla II: Rei Dos Monstros": true, "Godzilla Minus One": true, "Godzilla Minus One (Preto e Branco)": true}
+	if len(names) != 3 {
+		t.Fatalf("search = %q, want each film once and the edition named", names)
+	}
+	for _, n := range names {
+		if !want[n] {
+			t.Errorf("search = %q, want %v", names, want)
+		}
+	}
+	for _, m := range got.Movies {
+		if m.Name == "Godzilla II: Rei Dos Monstros" && m.ID != ids["Godzilla II: Rei Dos Monstros [4K]"] {
+			t.Errorf("Godzilla II on copy %d, want its 4K (the best)", m.ID)
+		}
+	}
+}

@@ -254,6 +254,9 @@ function harness(opts) {
         actorSearchCalls: [],
         actorSearchAnswer: { actors: [] },
         actorSearch: (q) => { api.actorSearchCalls.push(q); return api.actorSearchAnswer instanceof Error ? Promise.reject(api.actorSearchAnswer) : Promise.resolve(JSON.parse(JSON.stringify(api.actorSearchAnswer))); },
+        tmdbSearchCalls: [],
+        tmdbSearchAnswer: { movies: [], series: [] }, // an Error: TMDB did not answer
+        tmdbSearch: (q) => { api.tmdbSearchCalls.push(q); return api.tmdbSearchAnswer instanceof Error ? Promise.reject(api.tmdbSearchAnswer) : Promise.resolve(JSON.parse(JSON.stringify(api.tmdbSearchAnswer))); },
         searchCalls: [],
         searchAnswer: { movies: [], series: [] },
         vodSearch: (q) => { api.searchCalls.push(q); return Promise.resolve(JSON.parse(JSON.stringify(api.searchAnswer))); },
@@ -6612,7 +6615,7 @@ test('Em alta: only the cards near the cursor are drawn, the window following it
 
 function homeHarness(opts) {
     const h = trendingHarness(opts);
-    h.api.recentAnswer = [{ id: 7, vod: 'series', name: 'Dark', logo: 'http://p/dark', progress: 0.3 }, 22,
+    h.api.recentAnswer = opts && opts.recentAnswer ? opts.recentAnswer : [{ id: 7, vod: 'series', name: 'Dark', logo: 'http://p/dark', progress: 0.3 }, 22,
         { id: 1, vod: 'movie', name: 'Terra Revolta', logo: '' }];
     h.api.newsAnswer = { days: 14, channels: [], movies: [{ id: 2, name: 'Duna', added: 5 }], series: [] };
     return h;
@@ -6662,7 +6665,7 @@ test('OK on a tab goes into its rows (never the old list); ⚙ opens Sobre, Back
     press(h, 'Enter');
     assert.ok(h.ui.shelf, 'still the home');
     assert.equal(h.ui.shelf.bar.focus, false, 'in its rows');
-    assert.deepEqual(shelfAt(h), ['Abertos', 'Globo']);
+    assert.deepEqual(shelfAt(h), ['Continuar assistindo', 'SBT'], 'its own Continuar assistindo first (2026-12-21)');
     h.app.key('ArrowUp');
     for (let i = 0; i < 7; i++) h.app.key('ArrowRight'); // ⚙
     assert.equal(tabAt(h), 'info');
@@ -6777,7 +6780,7 @@ test('homeFirst: Back on a channel returns to its card, the channel going on beh
 });
 
 test('homeFirst: after Back from a channel, resting on another channel previews that one', async () => {
-    const h = await homeStart({ stayInBar: true });
+    const h = await homeStart({ stayInBar: true, recentAnswer: [] }); // Canais opens on its groups
     h.app.key('ArrowRight'); // Canais
     h.app.key('ArrowDown'); // Globo
     press(h, 'Enter');
@@ -6806,7 +6809,8 @@ test('homeFirst: the channel behind its card stops on a tab change too, and afte
     const stops = stopsOf(h);
     h.app.key('ArrowUp'); // the bar: the card stays the top's
     assert.equal(stopsOf(h), stops, 'still on');
-    h.app.key('ArrowRight'); // Canais
+    h.app.key('ArrowRight'); // Canais: SBT first again (its Continuar assistindo): it may go on
+    h.app.key('ArrowRight'); // Filmes
     assert.equal(stopsOf(h), stops + 1, 'another tab: it stops');
 
     const c = await homeStart();
@@ -6864,7 +6868,7 @@ test('homeFirst: Back on a channel stops it when the playlist has no place for i
     assert.deepEqual(shelfAt(z), ['Continuar assistindo', 'SBT'], 'back on the card it came from');
 });
 
-test('homeFirst: Back on a movie saves where it stopped and returns to the home', async () => {
+test('homeFirst: Back on a movie saves where it stopped and returns to its page, then the home', async () => {
     const h = await homeStart();
     h.app.key('ArrowRight');
     h.app.key('ArrowRight'); // Terra Revolta
@@ -6883,12 +6887,14 @@ test('homeFirst: Back on a movie saves where it stopped and returns to the home'
     await tick();
     await tick();
     assert.deepEqual(h.api.progressCalls.slice(-1)[0].slice(0, 3), ['movie', 1, 600], 'where it stopped is saved');
+    assert.match(h.ui.title ? h.ui.title.name : '', /^Terra Revolta/, 'first its page (2026-12-21)');
+    press(h, 'Back');
     assert.ok(h.ui.shelf, 'the home again');
     assert.deepEqual(shelfAt(h), ['Continuar assistindo', 'Terra Revolta']);
 });
 
 // 2026-12-17: with the timeline up, Back only hides it; the movie goes on.
-test('homeFirst: Back with the timeline up hides it, the movie going on; Back again returns to the home', async () => {
+test('homeFirst: Back with the timeline up hides it, the movie going on; Back again returns to its page', async () => {
     const h = await homeStart();
     h.app.key('ArrowRight');
     h.app.key('ArrowRight'); // Terra Revolta
@@ -6907,8 +6913,10 @@ test('homeFirst: Back with the timeline up hides it, the movie going on; Back ag
     assert.equal(h.ui.vodbar, null, 'the timeline goes');
     assert.equal(h.ui.shelf, null, 'still the movie');
     assert.equal(h.log.filter((l) => l === 'player stop').length, stops, 'it goes on');
-    press(h, 'Back'); // no timeline: the home
+    press(h, 'Back'); // no timeline: its page, then the home
     for (let i = 0; i < 4; i++) await tick();
+    assert.match(h.ui.title ? h.ui.title.name : '', /^Terra Revolta/, 'its page');
+    press(h, 'Back');
     assert.ok(h.ui.shelf, 'the home again');
 });
 
@@ -7120,8 +7128,10 @@ test('homeFirst: the home opens at once with the rows of last time, then brings 
 
 // --- Every tab a screen (steps 2–5) ---
 
+// homeOnTab(tab, prep): the home on tab, nothing in Recentes, so the tab's own rows come
+// first (its Continuar assistindo and Favoritos: tabWith).
 async function homeOnTab(tab, prep) {
-    const h = await homeStart(Object.assign({ stayInBar: true }, {}));
+    const h = await homeStart(Object.assign({ stayInBar: true }, { recentAnswer: [] }));
     if (prep) prep(h);
     const order = ['search', 'home', 'channels', 'movies', 'series', 'radios', 'cameras', 'actors', 'tvs', 'info'];
     const steps = order.indexOf(tab) - 1;
@@ -7342,7 +7352,7 @@ test('the pointer on a tab shows that tab\'s screen, not only its name', async (
     const h = await homeStart({ stayInBar: true });
     h.app.point('home-tab', 2, false); // Canais
     assert.equal(tabAt(h), 'channels');
-    assert.deepEqual(h.ui.shelf.rows.map((r) => r.name), ['Abertos']);
+    assert.deepEqual(h.ui.shelf.rows.map((r) => r.name), ['Continuar assistindo', 'Abertos']);
 });
 
 test('the strip: OK on the channel already playing hides it, nothing restarts; Guide again hides it too', async () => {
@@ -7420,10 +7430,11 @@ test('Filmes when the catalog cannot be loaded: says so; OK tries again', async 
     for (let i = 0; i < 3; i++) await tick();
     assert.equal(h.ui.shelf.loading, false);
     assert.equal(h.ui.shelf.message, 'Não foi possível abrir agora');
+    assert.deepEqual(h.ui.shelf.rows, [], 'only the message (not Continuar assistindo): OK asks again');
     h.api.vodCatalogs = { movie: MOVIES };
     press(h, 'Enter'); // again
     for (let i = 0; i < 3; i++) await tick();
-    assert.deepEqual(h.ui.shelf.rows.map((r) => r.name), ['Drama', 'Ação']);
+    assert.deepEqual(h.ui.shelf.rows.map((r) => r.name), ['Continuar assistindo', 'Drama', 'Ação']);
 });
 
 test('homeFirst: Back from a channel picked in Canais returns to Canais, on its card', async () => {
@@ -7499,7 +7510,7 @@ test('Canais: the top reads name, number and time, the programme, then what come
 
 // oldMenu(h): the old list is what shows: open, with nothing of the home over it.
 const oldMenu = (h) => h.ui.listOpen && !h.ui.shelf && !h.ui.title && !h.ui.titleEps && !h.ui.person && !h.ui.about &&
-    !h.ui.choice && !h.ui.exit && !h.ui.strip;
+    !h.ui.choice && !h.ui.exit && !h.ui.strip && (h.ui.loading === null || h.ui.loading === undefined);
 
 test('homeFirst: opening a card keeps the home up until its page draws, never the old list', async () => {
     const h = await homeStart();
@@ -8606,3 +8617,431 @@ test('a page without a trailer plays nothing behind it', async () => {
     assert.deepEqual(h.player.files, []);
 });
 
+
+// --- 2026-12-21: Back from a movie returns to the page it was started from, and that
+// page's own Back chain (the actor, the page before) is kept ---
+
+async function homeChainToDuna() {
+    const h = await homeStart();
+    h.api.vodDetails = () => Promise.resolve(Object.assign({}, DUNA_DETAILS, { people: CAST }));
+    h.api.personAnswer = { name: 'Timothée Chalamet', credits: [{ kind: 'movie', title: 'Duna', year: 2021, play: { kind: 'movie', id: 2 } }] };
+    h.api.playAnswers['movie 2'] = { url: 'http://h/2.mp4', proxy: '/p/2', name: 'Duna', position: 0, duration: 9000, next: 0 };
+    h.app.key('ArrowRight');
+    h.app.key('ArrowRight'); // Terra Revolta
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    assert.match(h.ui.title.name, /^Terra Revolta/);
+    h.app.key('ArrowRight'); // Elenco
+    press(h, 'Enter');
+    press(h, 'Enter'); // Timothée
+    await tick();
+    assert.equal(h.ui.person.name, 'Timothée Chalamet');
+    press(h, 'Enter'); // Duna, from his films
+    await tick();
+    await tick();
+    assert.match(h.ui.title.name, /^Duna/);
+    press(h, 'Enter'); // Assistir
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(h.player.files.slice(-1), ['http://h/2.mp4 @0']);
+    return h;
+}
+
+test('homeFirst: Back from a movie started on a page opened from an actor returns to that page, then each step back', async () => {
+    const h = await homeChainToDuna();
+    h.player.status = { position: 600, duration: 9000 };
+    press(h, 'Back');
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(h.api.progressCalls.slice(-1)[0].slice(0, 3), ['movie', 2, 600], 'where it stopped is saved');
+    assert.ok(h.log.lastIndexOf('player stop') > h.log.lastIndexOf('player playFile'), 'the movie stops');
+    assert.match(h.ui.title ? h.ui.title.name : '', /^Duna/, 'its page again');
+    assert.equal(h.ui.shelf, null, 'the page in front of the home');
+    press(h, 'Back'); // Duna's page → Timothée
+    assert.equal(h.ui.person && h.ui.person.name, 'Timothée Chalamet');
+    press(h, 'Back'); // Timothée → Terra Revolta's page
+    await tick();
+    await tick();
+    assert.match(h.ui.title ? h.ui.title.name : '', /^Terra Revolta/);
+    press(h, 'Back'); // → the home, on the card it came from
+    assert.equal(h.ui.title, null);
+    assert.deepEqual(shelfAt(h), ['Continuar assistindo', 'Terra Revolta']);
+});
+
+test('homeFirst: a movie started from an actor\'s title that ends shows that page; Back returns to the actor', async () => {
+    const h = await homeChainToDuna();
+    h.app.fileEnded();
+    for (let i = 0; i < 4; i++) await tick();
+    assert.match(h.ui.title ? h.ui.title.name : '', /^Duna/);
+    assert.equal(h.ui.shelf, null, 'the page in front of the home');
+    press(h, 'Back');
+    assert.equal(h.ui.person && h.ui.person.name, 'Timothée Chalamet');
+});
+
+test('homeFirst: Back from another title than the page\'s (started elsewhere since) returns to the home', async () => {
+    const h = await homeChainToDuna();
+    // Duna's page is kept for Duna only: a movie resumed from somewhere else is not it.
+    h.api.playAnswers['movie 1'] = { url: 'http://h/1.mp4', proxy: '/p/1', name: 'Terra Revolta', position: 0, duration: 6000, next: 0 };
+    h.app.fileEnded();
+    for (let i = 0; i < 4; i++) await tick();
+    press(h, 'Back'); // → Timothée
+    press(h, 'Back'); // → Terra Revolta's page
+    await tick();
+    await tick();
+    press(h, 'Back'); // → the home
+    h.app.key('ArrowLeft'); // SBT, then back on Terra Revolta: started from its card's page
+    h.app.key('ArrowRight');
+    press(h, 'Enter');
+    await tick();
+    await tick();
+    press(h, 'Enter'); // Assistir
+    for (let i = 0; i < 4; i++) await tick();
+    press(h, 'Back');
+    for (let i = 0; i < 4; i++) await tick();
+    assert.match(h.ui.title ? h.ui.title.name : '', /^Terra Revolta/, 'its own page, never Duna\'s');
+    press(h, 'Back');
+    assert.deepEqual(shelfAt(h), ['Continuar assistindo', 'Terra Revolta']);
+});
+
+test('homeFirst: an episode picked in a series\' episodes: Back returns to the episodes, on it; then the page, then the home', async () => {
+    const h = await homeStart();
+    press(h, 'Enter'); // Dark's page (Continuar assistindo)
+    await tick();
+    await tick();
+    h.app.key('ArrowRight'); // Episódios
+    press(h, 'Enter');
+    await tick();
+    assert.ok(h.ui.titleEps, 'the episodes');
+    const picked = h.ui.titleEps.episodes.filter((e) => e.selected).map((e) => e.label);
+    assert.equal(picked.length, 1);
+    press(h, 'Enter'); // that episode
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(h.player.files.length, 1, 'it plays');
+    assert.equal(h.ui.titleEps, null);
+    press(h, 'Back');
+    for (let i = 0; i < 4; i++) await tick();
+    assert.ok(h.ui.titleEps, 'the episodes again');
+    assert.deepEqual(h.ui.titleEps.episodes.filter((e) => e.selected).map((e) => e.label), picked, 'on the episode that played');
+    assert.equal(h.ui.shelf, null, 'in front of the home');
+    press(h, 'Back'); // → the series' page
+    assert.equal(h.ui.titleEps, null);
+    assert.ok(h.ui.title, 'the page');
+    press(h, 'Back'); // → the home
+    assert.equal(h.ui.title, null);
+    assert.ok(h.ui.shelf, 'the home');
+});
+
+// 2026-12-21: the home's Buscar kept the rows of the first keystrokes (channels only): the
+// movies, series and actors the server found later never showed.
+const searchRowsOf = (h) => h.ui.shelf.rows.map((r) => [r.name, r.items.map((i) => i.title)]);
+
+test('Buscar on the home: the movies, series and actors found show under the channels, the keyboard still up', async () => {
+    const h = await homeOnTab('search');
+    press(h, 'Enter'); // the search box
+    h.api.searchAnswer = { movies: [{ id: 2, name: 'Duna', logo: '' }], series: [{ id: 7, name: 'Dark', logo: '' }] };
+    h.api.actorSearchAnswer = { actors: [{ id: 10, name: 'Bruno Garcia', photo: '', titles: 3 }] };
+    h.app.searchInput('g');
+    h.app.searchInput('gl');
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(searchRowsOf(h).map((r) => r[0]), ['Abertos'], 'the channels at once');
+    await h.runTimers(400);
+    for (let i = 0; i < 4; i++) await tick();
+    const names = searchRowsOf(h).map((r) => r[0]);
+    assert.ok(names.indexOf('Filmes') > 0 && names.indexOf('Séries') > 0 && names.indexOf('Atores') > 0, 'found: ' + JSON.stringify(searchRowsOf(h)));
+    h.app.searchDone();
+    assert.deepEqual(searchRowsOf(h).map((r) => r[0]), names, 'the same rows once the keyboard closes');
+    assert.equal(h.ui.shelf.bar.focus, false, 'the cursor on the results');
+});
+
+test('Buscar on the home: the keyboard closed before the server answered: its movies and series still show', async () => {
+    const h = await homeOnTab('search');
+    press(h, 'Enter');
+    h.api.searchAnswer = { movies: [{ id: 2, name: 'Duna', logo: '' }], series: [] };
+    h.app.searchInput('du');
+    h.app.searchDone(); // before the 400 ms pause
+    assert.equal(h.ui.shelf.message, 'Nada encontrado', 'no channel is called "du"');
+    await h.runTimers(400);
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(searchRowsOf(h), [['Filmes', ['Duna']]]);
+    assert.equal(h.ui.shelf.message, '');
+});
+
+test('Buscar on the home: radios are found too', async () => {
+    const h = await homeOnTab('search', (x) => { x.api.channelAnswers = [RADIOS()]; });
+    press(h, 'Enter');
+    h.app.searchInput('cbn');
+    for (let i = 0; i < 3; i++) await tick();
+    assert.ok(searchRowsOf(h).some((r) => r[1].indexOf('CBN') >= 0), JSON.stringify(searchRowsOf(h)));
+});
+
+// --- 2026-12-21: Canais, Filmes, Séries and Rádios start with their Continuar assistindo
+// and Favoritos (that tab's kind only) ---
+
+const firstRows = (h, n) => h.ui.shelf.rows.slice(0, n).map((r) => [r.name, r.items.map((i) => i.title)]);
+
+// tabWith(tab, before): the home on tab, before(h) run before the app starts (its answers).
+async function tabWith(tab, before) {
+    const h = homeHarness({ homeFirst: true });
+    if (before) before(h);
+    h.app.start();
+    for (let i = 0; i < 4; i++) await tick();
+    const steps = ['search', 'home', 'channels', 'movies', 'series', 'radios'].indexOf(tab) - 1;
+    for (let i = 0; i < steps; i++) h.app.key('ArrowRight');
+    for (let i = 0; i < 4; i++) await tick();
+    return h;
+}
+
+test('Filmes and Séries start with their own Continuar assistindo and Favoritos', async () => {
+    const h = await tabWith('movies', (x) => {
+        x.api.vodFavsAnswer = { movies: [{ id: 2, name: 'Duna', logo: '' }], series: [{ id: 7, name: 'Dark', logo: '' }] };
+    });
+    assert.equal(tabAt(h), 'movies');
+    assert.deepEqual(firstRows(h, 2), [['Continuar assistindo', ['Terra Revolta']], ['Favoritos', ['Duna']]]);
+    assert.ok(h.ui.shelf.rows.length > 2, 'then the catalog\'s rows');
+    h.app.key('ArrowRight'); // Séries
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(tabAt(h), 'series');
+    assert.deepEqual(firstRows(h, 2), [['Continuar assistindo', ['Dark']], ['Favoritos', ['Dark']]]);
+});
+
+test('Canais starts with the channels watched and starred, never radios or movies', async () => {
+    const h = await tabWith('channels');
+    assert.deepEqual(firstRows(h, 1), [['Continuar assistindo', ['SBT']]], 'SBT (id 22) is in Recentes; Dark and Terra Revolta are not channels');
+    assert.equal(h.ui.shelf.rows[1].name, 'Abertos', 'no starred channel: no Favoritos, then the groups');
+});
+
+test('Rádios starts with the radios listened to and starred', async () => {
+    const h = await tabWith('radios', (x) => {
+        x.api.channelAnswers = [RADIOS().map((c) => (c.id === 24 ? Object.assign({}, c, { favorite: true }) : c))];
+        x.api.recentAnswer = [23, 22];
+    });
+    assert.deepEqual(firstRows(h, 2), [['Continuar assistindo', ['89 FM']], ['Favoritos', ['CBN']]]);
+});
+
+test('a movie starred from its card menu on Filmes shows in Filmes\' Favoritos at once', async () => {
+    const h = await tabWith('movies');
+    assert.deepEqual(firstRows(h, 1), [['Continuar assistindo', ['Terra Revolta']]]);
+    h.app.key('ArrowDown');
+    h.app.key('ArrowDown'); // the catalog's first row, its first film
+    const film = h.ui.shelf.rows[1].items[0].title;
+    h.app.key('EnterHold'); // the card menu
+    assert.ok(h.ui.choice, 'the card menu');
+    press(h, 'Enter'); // ★ Favoritar
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(firstRows(h, 2)[1], ['Favoritos', [film]]);
+});
+
+test('a tab shown before Recentes answered gets its Continuar assistindo when it comes', async () => {
+    let answer;
+    const h = await tabWith('movies', (x) => {
+        x.api.recent = () => new Promise((ok) => { answer = ok; });
+    });
+    assert.equal(tabAt(h), 'movies');
+    assert.ok(!h.ui.shelf.rows.some((r) => r.name === 'Continuar assistindo'), 'not yet');
+    answer([{ id: 1, vod: 'movie', name: 'Terra Revolta', logo: '' }, 22]);
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(firstRows(h, 1), [['Continuar assistindo', ['Terra Revolta']]]);
+    assert.equal(tabAt(h), 'movies', 'still Filmes');
+});
+
+
+// 2026-12-21: Back from a movie showed the home for a second before its page: the page is
+// asked first (a loading screen with the title), the home never flashes.
+test('homeFirst: Back from a movie goes straight to its page, the home never showing meanwhile', async () => {
+    const h = await homeOnTerra();
+    press(h, 'Enter'); // Assistir
+    for (let i = 0; i < 4; i++) await tick();
+    let answer;
+    h.api.vodPlay = () => new Promise((ok) => { answer = ok; }); // the page's answer, slow
+    press(h, 'Back');
+    assert.equal(h.ui.shelf, null, 'not the home');
+    assert.equal(h.ui.loadingName, 'Terra Revolta', 'its loading screen');
+    assert.equal(oldMenu(h), false, 'never the old list');
+    for (let i = 0; i < 4; i++) await tick(); // which copy plays, then its answer (slow)
+    assert.equal(h.ui.shelf, null, 'still not the home');
+    answer({ url: 'http://h/1.mp4', proxy: '/p/1', name: 'Terra Revolta', position: 600, duration: 6000, next: 0 });
+    for (let i = 0; i < 4; i++) await tick();
+    assert.match(h.ui.title ? h.ui.title.name : '', /^Terra Revolta/, 'its page');
+    assert.equal(h.ui.loading, null, 'the loading screen goes');
+    assert.equal(h.ui.shelf, null);
+    press(h, 'Back');
+    assert.ok(h.ui.shelf, 'then the home');
+});
+
+test('homeFirst: Back from a movie whose page cannot be asked shows the home', async () => {
+    const h = await homeOnTerra();
+    press(h, 'Enter');
+    for (let i = 0; i < 4; i++) await tick();
+    h.api.vodPlay = () => Promise.reject(new Error('down'));
+    press(h, 'Back');
+    for (let i = 0; i < 4; i++) await tick();
+    assert.ok(h.ui.shelf, 'the home');
+    assert.equal(h.ui.loading, null);
+    assert.equal(h.ui.title, null);
+});
+
+test('homeFirst: a movie that ends goes straight to its page too', async () => {
+    const h = await homeOnTerra();
+    press(h, 'Enter');
+    for (let i = 0; i < 4; i++) await tick();
+    let answer;
+    h.api.vodPlay = () => new Promise((ok) => { answer = ok; });
+    h.app.fileEnded();
+    assert.equal(h.ui.shelf, null, 'not the home');
+    assert.equal(oldMenu(h), false);
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(h.ui.shelf, null, 'still not the home');
+    answer({ url: 'http://h/1.mp4', proxy: '/p/1', name: 'Terra Revolta', position: 0, duration: 6000, next: 0 });
+    for (let i = 0; i < 4; i++) await tick();
+    assert.match(h.ui.title ? h.ui.title.name : '', /^Terra Revolta/);
+    assert.equal(h.ui.loading, null);
+});
+
+// --- Where to watch (2026-12-22): a title the playlist lacks says which services have it
+// in Brazil (on top of the home and on its page), and Buscar finds such titles too ---
+
+const WHERE = () => ({ stream: [{ name: 'Netflix', logo: 'n.png' }, { name: 'HBO Max' }], free: [{ name: 'Pluto TV' }],
+    rent: [{ name: 'Apple TV' }], buy: [{ name: 'Apple TV' }, { name: 'Google Play Movies' }] });
+const WHERE_LINE = 'Onde assistir: Netflix, HBO Max \u00B7 Grátis: Pluto TV \u00B7 Alugar ou comprar: Apple TV, Google Play Movies';
+
+test('Em alta: a title the playlist lacks says where to watch it, on top', async () => {
+    const h = trendingHarness();
+    h.api.tmdbDetailsAnswers['movie 1'] = { found: true, synopsis: 's', play: null, where: WHERE() };
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    await h.runTimers(300);
+    await tick();
+    assert.equal(h.ui.shelf.details.after || '', '', 'Duna is in the playlist: nothing to tell');
+    h.app.key('ArrowRight'); // Outro
+    await h.runTimers(300);
+    await tick();
+    assert.equal(h.ui.shelf.details.after, WHERE_LINE);
+});
+
+test('Em alta: a title on no service says so; details without the services (an older server) say nothing', async () => {
+    const h = trendingHarness();
+    h.api.tmdbDetailsAnswers['movie 1'] = { found: true, synopsis: 's', play: null, where: { stream: [], free: [], rent: [], buy: [] } };
+    h.api.tmdbDetailsAnswers['movie 9'] = { found: true, synopsis: 's', play: null };
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    h.app.key('ArrowRight'); // Outro
+    await h.runTimers(300);
+    await tick();
+    assert.equal(h.ui.shelf.details.after, 'Não está em nenhum streaming no Brasil');
+    h.app.key('ArrowDown'); // Séries em alta
+    h.app.key('ArrowDown'); // Nos cinemas
+    await h.runTimers(300);
+    await tick();
+    assert.equal(shelfAt(h)[1], 'No Cinema');
+    assert.equal(h.ui.shelf.details.after || '', '');
+});
+
+test('Em alta: each list keeps to four services', async () => {
+    const h = trendingHarness();
+    const many = ['A', 'B', 'C', 'D', 'E', 'F'].map((n) => ({ name: n }));
+    h.api.tmdbDetailsAnswers['movie 1'] = { found: true, play: null, where: { stream: many, free: [], rent: [], buy: [] } };
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    h.app.key('ArrowRight');
+    await h.runTimers(300);
+    await tick();
+    assert.equal(h.ui.shelf.details.after, 'Onde assistir: A, B, C, D\u2026');
+});
+
+test('the page of a title the playlist lacks says where to watch it', async () => {
+    const h = await outroPage((x) => { x.api.tmdbDetailsAnswers['movie 1'].where = WHERE(); });
+    assert.equal(h.ui.title.name, 'Outro');
+    assert.equal(h.ui.title.where, WHERE_LINE);
+});
+
+test('the page of a playlist title says nothing of services', async () => {
+    const h = trendingHarness();
+    h.app.start();
+    await tick();
+    await toTrending(h);
+    press(h, 'Enter'); // Duna
+    await tick();
+    await tick();
+    assert.equal(h.ui.title.name, 'Duna');
+    assert.equal(h.ui.title.where || '', '');
+});
+
+const ELSEWHERE = () => ({
+    movies: [{ kind: 'movie', tmdbId: 693134, title: 'Duna: Parte Dois', year: 2024, poster: 'http://img/d2.jpg', card: 'http://img/w300/d2.jpg',
+        backdrop: '', overview: 'Paul…', play: null },
+    { kind: 'movie', tmdbId: 5, title: 'Proibido', year: 2025, poster: '', overview: '', play: { kind: 'movie', id: 9, locked: true } }],
+    series: [{ kind: 'series', tmdbId: 90228, title: 'Duna: A Profecia', year: 2024, poster: 'http://img/p.jpg', overview: '', play: null }] });
+
+test('Buscar also lists the movies and series the playlist lacks, after its own; OK opens the page that says where to watch', async () => {
+    const h = trendingHarness();
+    h.api.searchAnswer = { movies: [{ id: 2, name: 'Duna' }], series: [] };
+    h.api.tmdbSearchAnswer = ELSEWHERE();
+    h.api.actorSearchAnswer = { actors: [{ id: 10, name: 'Zendaya', photo: '', titles: 1 }] };
+    h.api.tmdbDetailsAnswers['movie 693134'] = { found: true, synopsis: 'Parte dois', play: null, where: WHERE() };
+    h.app.start();
+    await tick();
+    await searchFor(h, 'duna');
+    assert.deepEqual(h.api.tmdbSearchCalls, ['duna'], 'asked with the others');
+    h.app.searchDone();
+    assert.deepEqual(h.ui.view.groups.items.map((g) => g.name), ['Filmes', 'Filmes fora da sua lista', 'Séries fora da sua lista', 'Atores']);
+    h.app.key('ArrowRight'); // the groups
+    h.app.key('ArrowDown'); // Filmes fora da sua lista
+    press(h, 'Enter');
+    assert.deepEqual(h.ui.view.channels.items.map((c) => c.name), ['Duna: Parte Dois', '\u25B6 Proibido \u00B7 com PIN'], 'the list shows the year apart');
+    press(h, 'Enter'); // Duna: Parte Dois
+    for (let i = 0; i < 4; i++) await tick();
+    assert.deepEqual(h.api.tmdbDetailsCalls.slice(-1), [['movie', 693134, 'Duna: Parte Dois', 2024]]);
+    assert.equal(h.ui.title.synopsis, 'Parte dois');
+    assert.equal(h.ui.title.where, WHERE_LINE);
+    assert.deepEqual(h.ui.title.buttons, ['Voltar'], 'nothing to play');
+});
+
+test('Buscar: TMDB not answering leaves the playlist\'s titles', async () => {
+    const h = trendingHarness();
+    h.api.searchAnswer = { movies: [{ id: 2, name: 'Duna' }], series: [] };
+    h.api.tmdbSearchAnswer = err('server');
+    h.app.start();
+    await tick();
+    await searchFor(h, 'duna');
+    h.app.searchDone();
+    assert.deepEqual(h.ui.view.groups.items.map((g) => g.name), ['Filmes']);
+});
+
+test('Buscar: only TMDB answering still shows its titles', async () => {
+    const h = trendingHarness();
+    h.api.vodSearch = () => Promise.reject(new Error('server'));
+    h.api.actorSearchAnswer = err('server');
+    h.api.tmdbSearchAnswer = ELSEWHERE();
+    h.app.start();
+    await tick();
+    await searchFor(h, 'duna');
+    h.app.searchDone();
+    assert.deepEqual(h.ui.view.groups.items.map((g) => g.name), ['Filmes fora da sua lista', 'Séries fora da sua lista']);
+});
+
+test('Buscar on the home: the titles the playlist lacks show too, and on top they say where to watch', async () => {
+    const h = await homeOnTab('search', (x) => {
+        x.api.tmdbDetailsCalls = [];
+        x.api.tmdbDetails = (kind, id, title, year) => {
+            x.api.tmdbDetailsCalls.push([kind, id, title, year]);
+            return Promise.resolve({ found: true, synopsis: 'TMDB ' + id, play: null, where: WHERE() });
+        };
+    });
+    press(h, 'Enter');
+    h.api.tmdbSearchAnswer = ELSEWHERE();
+    h.app.searchInput('duna');
+    await h.runTimers(400);
+    for (let i = 0; i < 4; i++) await tick();
+    h.app.searchDone();
+    const rows = searchRowsOf(h);
+    assert.deepEqual(rows.filter((r) => /fora da sua lista/.test(r[0])),
+        [['Filmes fora da sua lista', ['Duna: Parte Dois', 'Proibido']], ['Séries fora da sua lista', ['Duna: A Profecia']]]);
+    const at = rows.findIndex((r) => r[0] === 'Filmes fora da sua lista');
+    for (let i = 0; i < at; i++) h.app.key('ArrowDown');
+    await h.runTimers(1000);
+    for (let i = 0; i < 3; i++) await tick();
+    assert.deepEqual(h.api.tmdbDetailsCalls.slice(-1), [['movie', 693134, 'Duna: Parte Dois', 2024]]);
+    assert.equal(h.ui.shelf.details.after, WHERE_LINE);
+});

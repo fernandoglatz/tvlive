@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,6 +55,79 @@ type Title struct {
 	Trailers []string
 	// Collection: the film series a movie belongs to (ID 0 when none).
 	Collection CollectionRef
+	// Watch: where it can be watched in Brazil (empty when nowhere).
+	Watch Watch
+}
+
+// Watch is where a title can be watched in Brazil, as TMDB tells it (its data comes from
+// JustWatch): by subscription, free (also with ads), to rent or to buy. Each list in TMDB's
+// order, each service once.
+type Watch struct {
+	Link                    string // TMDB's page of the title's services in Brazil
+	Stream, Free, Rent, Buy []Service
+}
+
+// Service is a streaming service or store; Logo is its w185 picture ("" when none).
+type Service struct {
+	ID         int64
+	Name, Logo string
+}
+
+// watchRegion: the country whose services are told.
+const watchRegion = "BR"
+
+type serviceJSON struct {
+	ID       int64  `json:"provider_id"`
+	Name     string `json:"provider_name"`
+	Logo     string `json:"logo_path"`
+	Priority int    `json:"display_priority"`
+}
+
+type watchJSON struct {
+	Link     string        `json:"link"`
+	Flatrate []serviceJSON `json:"flatrate"`
+	Free     []serviceJSON `json:"free"`
+	Ads      []serviceJSON `json:"ads"`
+	Rent     []serviceJSON `json:"rent"`
+	Buy      []serviceJSON `json:"buy"`
+}
+
+// adsPlanRe: a service's plan with ads ("Netflix Standard with Ads"), the same service.
+var adsPlanRe = regexp.MustCompile(`(?i)\s+(standard\s+|basic\s+)?with\s+ads$`)
+
+// watchOf is Brazil's services from TMDB's answer.
+func (c *Client) watchOf(regions map[string]watchJSON) Watch {
+	r, ok := regions[watchRegion]
+	if !ok {
+		return Watch{}
+	}
+	services := func(skip map[string]bool, lists ...[]serviceJSON) []Service {
+		var all []serviceJSON
+		for _, l := range lists {
+			all = append(all, l...)
+		}
+		sort.SliceStable(all, func(a, b int) bool { return all[a].Priority < all[b].Priority })
+		var out []Service
+		seen := map[string]bool{}
+		for _, j := range all {
+			name := strings.TrimSpace(adsPlanRe.ReplaceAllString(j.Name, ""))
+			if name == "" || seen[name] || skip[name] {
+				continue
+			}
+			seen[name] = true
+			out = append(out, Service{ID: j.ID, Name: name, Logo: c.image("w185", j.Logo)})
+		}
+		return out
+	}
+	w := Watch{Link: r.Link, Stream: services(nil, r.Flatrate)}
+	streamed := map[string]bool{}
+	for _, s := range w.Stream {
+		streamed[s.Name] = true
+	}
+	w.Free = services(streamed, r.Free, r.Ads)
+	w.Rent = services(nil, r.Rent)
+	w.Buy = services(nil, r.Buy)
+	return w
 }
 
 // CollectionRef names a film series (a TMDB collection).
@@ -192,6 +266,9 @@ type titleJSON struct {
 		ID   int64  `json:"id"`
 		Name string `json:"name"`
 	} `json:"belongs_to_collection"`
+	WatchProviders struct {
+		Results map[string]watchJSON `json:"results"`
+	} `json:"watch/providers"`
 }
 
 // get asks TMDB path with params into v. Its errors never carry the address (it may hold
@@ -290,6 +367,7 @@ func (c *Client) title(j titleJSON) Title {
 	if j.BelongsTo != nil && j.BelongsTo.ID > 0 {
 		t.Collection = CollectionRef{ID: j.BelongsTo.ID, Name: j.BelongsTo.Name}
 	}
+	t.Watch = c.watchOf(j.WatchProviders.Results)
 	t.Trailers = trailersOf(j.Videos.Results)
 	if len(t.Trailers) > 0 {
 		t.Trailer = t.Trailers[0]
@@ -329,7 +407,7 @@ func (c *Client) title(j titleJSON) Title {
 // Movie is a movie's details in lang ("pt-BR"…).
 func (c *Client) Movie(ctx context.Context, id int64, lang string) (Title, error) {
 	var j titleJSON
-	err := c.get(ctx, "/movie/"+strconv.FormatInt(id, 10), url.Values{"language": {lang}, "append_to_response": {"credits,videos"},
+	err := c.get(ctx, "/movie/"+strconv.FormatInt(id, 10), url.Values{"language": {lang}, "append_to_response": {"credits,videos,watch/providers"},
 		"include_video_language": {"pt,en,null"}}, &j)
 	if err != nil {
 		return Title{}, err
@@ -340,7 +418,7 @@ func (c *Client) Movie(ctx context.Context, id int64, lang string) (Title, error
 // TV is a series' details in lang.
 func (c *Client) TV(ctx context.Context, id int64, lang string) (Title, error) {
 	var j titleJSON
-	err := c.get(ctx, "/tv/"+strconv.FormatInt(id, 10), url.Values{"language": {lang}, "append_to_response": {"credits,videos"},
+	err := c.get(ctx, "/tv/"+strconv.FormatInt(id, 10), url.Values{"language": {lang}, "append_to_response": {"credits,videos,watch/providers"},
 		"include_video_language": {"pt,en,null"}}, &j)
 	if err != nil {
 		return Title{}, err

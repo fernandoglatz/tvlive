@@ -76,6 +76,9 @@
             name: 'tizen',
             keyName: keyNamer(TIZEN_KEYS),
             isBackKey: function (code) { return code === 10009; },
+            // searchDoneKey(code): keys that finish typing a search: Back, OK and the IME's
+            // Done (65376) and Cancel (65385).
+            searchDoneKey: function (code) { return code === 10009 || code === 13 || code === 65376 || code === 65385; },
             ignoredKey: function () { return false; },
             // The TV hands these keys to the app only once registered.
             setup: function () {
@@ -181,6 +184,23 @@
             name: 'webos',
             keyName: keyNamer(WEBOS_KEYS),
             isBackKey: function (code) { return code === 461; },
+            // searchDoneKey(code): keys that finish typing a search: Back, OK, and ↑/↓ (Back
+            // closing the on-screen keyboard leaves the box focused: the arrows leave it).
+            searchDoneKey: function (code) { return code === 461 || code === 13 || code === 38 || code === 40; },
+            // onKeyboardHidden(fn): the on-screen keyboard closed; Back closes it without a key
+            // event for the page (2026-12-21: the projector needed Back twice). webOS tells
+            // it on the window or the document: fn may hear one close twice.
+            onKeyboardHidden: function (fn) {
+                var heard = function (e) {
+                    if (e && e.detail && e.detail.visibility === false) {
+                        fn();
+                    }
+                };
+                w.addEventListener('keyboardStateChange', heard, false);
+                if (w.document && w.document.addEventListener) {
+                    w.document.addEventListener('keyboardStateChange', heard, false);
+                }
+            },
             // The Magic Remote's pointer appearing / hiding (1536 / 1537): not a button.
             ignoredKey: function (code) { return code === 1536 || code === 1537; },
             setup: function () { /* webOS hands every key to the app */ },
